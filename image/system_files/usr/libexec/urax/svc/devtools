@@ -1,0 +1,88 @@
+#!/usr/bin/python3
+"""svc/devtools: Settings > Developer (new category).
+
+Ops:
+  status                   ssh on?, remote desktop on?, containers, this PC's addresses
+  ssh-set {on}             SSH server (administrator; polkit rule for sshd only)
+  rdp-set {on}             remote desktop for this profile (KRDP, Plasma's own server)
+  box-create {distro}      a Distrobox container (ubuntu | arch | debian | fedora)
+  box-enter {name}         open a terminal inside it
+  logs {unit?}             last lines of the system log (or one UraxOS service)
+"""
+import json
+import re
+import socket
+import subprocess
+import sys
+
+IMAGES = {'ubuntu': 'docker.io/library/ubuntu:24.04', 'arch': 'docker.io/library/archlinux:latest',
+          'debian': 'docker.io/library/debian:stable', 'fedora': 'registry.fedoraproject.org/fedora-toolbox:latest'}
+
+
+def sh(*cmd, timeout=60):
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    return r.returncode, r.stdout.strip()
+
+
+def active(unit, user=False):
+    return sh('systemctl', *(['--user'] if user else []), 'is-active', '--quiet', unit)[0] == 0
+
+
+def boxes():
+    code, out = sh('distrobox', 'list', '--no-color')
+    names = []
+    for line in out.splitlines()[1:]:
+        parts = [p.strip() for p in line.split('|')]
+        if len(parts) >= 2:
+            names.append({'n': parts[1], 'status': parts[2] if len(parts) > 2 else ''})
+    return names
+
+
+def addresses():
+    _, out = sh('hostname', '-I')
+    return out.split()
+
+
+def main():
+    r = json.load(sys.stdin)
+    op = r.get('op')
+    if op == 'status':
+        out = {'ok': True, 'result': {'ssh': active('sshd'), 'rdp': active('app-org.kde.krdpserver.service', True) or active('plasma-krdp_server', True),
+                                      'boxes': boxes(), 'ips': addresses(), 'host': socket.gethostname()}}
+    elif op == 'ssh-set':
+        code, _ = sh('systemctl', 'start' if r.get('on') else 'stop', 'sshd.service')
+        out = {'ok': code == 0, 'error': None if code == 0 else 'Only the administrator profile can change this'}
+    elif op == 'rdp-set':
+        unit = 'plasma-krdp_server.service'
+        code, _ = sh('systemctl', '--user', 'enable' if r.get('on') else 'disable', '--now', unit)
+        out = {'ok': code == 0, 'error': None if code == 0 else 'Remote desktop is not available'}
+    elif op == 'box-create':
+        d = r.get('distro')
+        if d not in IMAGES:
+            out = {'ok': False, 'error': 'unknown distro'}
+        else:
+            code, txt = sh('distrobox', 'create', '--yes', '--name', d, '--image', IMAGES[d], timeout=1800)
+            out = {'ok': code == 0, 'error': None if code == 0 else txt[-300:]}
+    elif op == 'box-enter':
+        n = r.get('name', '')
+        if not re.fullmatch(r'[\w.-]+', n):
+            out = {'ok': False}
+        else:
+            subprocess.Popen(['konsole', '-e', 'distrobox', 'enter', n], start_new_session=True)
+            out = {'ok': True}
+    elif op == 'logs':
+        unit = r.get('unit')
+        args = ['journalctl', '-b', '--no-pager', '-n', '200']
+        if unit and re.fullmatch(r'[\w@.-]+', unit):
+            args += ['-u', unit]
+        out = {'ok': True, 'result': sh(*args)[1]}
+    else:
+        out = {'ok': False, 'error': 'unknown op'}
+    print(json.dumps(out))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as e:
+        print(json.dumps({'ok': False, 'error': f'{type(e).__name__}: {e}'}))

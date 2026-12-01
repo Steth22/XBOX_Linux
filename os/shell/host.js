@@ -756,6 +756,30 @@
   } };
   QRALL.splice(Math.max(0, QRALL.findIndex(r => r.t === 'Sound')), 0, mediaRow);
 
+  // 25) Developer: SSH, remote desktop, Linux containers (Distrobox), system log.
+  const dev2 = (op, x) => U.svc('devtools', Object.assign({ op }, x || {}));
+  let DEV = null;
+  const loadDev = () => dev2('status').then(r => { if (r.ok) { DEV = r.result; put({ sshOn: DEV.ssh, rdpOn: DEV.rdp }); redraw(); } });
+  setTimeout(loadDev, 6000);
+  watch('sshOn', v => dev2('ssh-set', { on: v }).then(r => { if (!r.ok) { toast(r.error); put({ sshOn: !v }); } else toast('SSH ' + (v ? 'on' : 'off')); }));
+  watch('rdpOn', v => dev2('rdp-set', { on: v }).then(r => { if (!r.ok) { toast(r.error); put({ rdpOn: !v }); } else toast('Remote desktop ' + (v ? 'on' : 'off')); }));
+  SC.splice(SC.indexOf(cat('About')), 0, {
+    n: 'Developer', d: 'SSH, remote desktop, Linux containers and logs',
+    i: '<path d="M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/>',
+    r: () => {
+      if (!DEV) return [inf('Developer', 'Reading…')];
+      const rows = [inf('This PC', DEV.host + (DEV.ips.length ? ' • ' + DEV.ips[0] : '')),
+        tg('SSH (remote terminal)', 'sshOn'), tg('Remote desktop (RDP)', 'rdpOn'), hd('Linux containers (Distrobox)')];
+      DEV.boxes.forEach(b => rows.push(ac(b.n + ' • ' + b.status, () => dev2('box-enter', { name: b.n }))));
+      rows.push(ac('New container', () => dgOpen({ t: 'New Linux container', x: 'Runs another Linux inside UraxOS, with its own apps.', list: true,
+        btns: ['ubuntu', 'arch', 'debian', 'fedora'].map(d => ({ t: d[0].toUpperCase() + d.slice(1), f() { dgClose(); toast('Creating ' + d + '… this can take a few minutes'); dev2('box-create', { distro: d }).then(r => { toast(r.ok ? d + ' is ready' : 'Could not create it'); loadDev(); }); } }))
+          .concat([{ t: 'Cancel', dn: 1, f() { dgClose(); } }]) })));
+      rows.push(hd('Logs'));
+      rows.push(ac('System log (this start)', () => dev2('logs').then(r => dgOpen({ t: 'System log', html: () => '<pre style="text-align:left;max-height:50vh;overflow:auto;font-size:14px;white-space:pre-wrap">' + (r.result || '').replace(/[<>&]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c])) + '</pre>', btns: [{ t: 'Close', f() { dgClose(); } }] }))));
+      return rows;
+    }
+  });
+
   wifiConnect = n => connect(n, '');
   wifiJoin = function (n) {
     if (!n.lock || n.saved) { connect(n, ''); return; }
