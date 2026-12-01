@@ -143,18 +143,23 @@ local function open(player)
 	local at = m:GetPivot().Position
 	-- 3 to 5 rolls
 	local got, over = {}, {}
+	-- the same thing rolled twice shows as one line
+	local function note(list, id, n)
+		for _, g in ipairs(list) do if g.id == id then g.n += n return end end
+		table.insert(list, { id = id, n = n })
+	end
 	for _ = 1, rng:NextInteger(3, 5) do
 		local l = pick()
 		if l[1] == "coins" then
 			local n = rng:NextInteger(l[2], l[3])
 			room.coins += n
-			table.insert(got, { id = "coins", n = n })
+			note(got, "coins", n)
 		else
 			local id = l[1] == "book" and randomBook() or l[1]
 			local n = rng:NextInteger(l[2], l[3])
 			local rest = Inventory.add(room.inv, id, n)
-			if n - rest > 0 then table.insert(got, { id = id, n = n - rest }) end
-			if rest > 0 then table.insert(over, { id = id, n = rest }) end
+			if n - rest > 0 then note(got, id, n - rest) end
+			if rest > 0 then note(over, id, rest) end
 		end
 	end
 	if #over > 0 then require(script.Parent.Loot).drop(at, over, player.UserId) end

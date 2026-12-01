@@ -15,6 +15,7 @@ local Items = require(Shared:WaitForChild("Items"))
 local UI = require(script.Parent:WaitForChild("UI"))
 local Icons = require(script.Parent:WaitForChild("Icons"))
 local ItemView = require(script.Parent:WaitForChild("ItemView"))
+local MapImage = require(script.Parent:WaitForChild("MapImage"))
 local Effects = require(script.Parent:WaitForChild("Effects"))
 local Bestiary = require(Shared:WaitForChild("Bestiary"))
 local Biomes = require(Shared:WaitForChild("Biomes"))
@@ -1190,6 +1191,23 @@ function M.start(gui, remotes)
 
 	---------------------------------------------------------------- world map (only what you have explored)
 	local mapPoisList, mapExplored, mapExplored2, caveMask, maskN = {}, "", "", "", 96
+	local mapVersion = 0 -- goes up whenever the explored cells change
+	-- the map as one smooth picture (nil on a device that can't make one: then the cells are drawn as frames)
+	local mapPic = MapImage.new()
+	-- puts the picture of a layer into `parent` (size x size pixels); nil when it can't
+	local function mapPicture(parent, size, layer, z)
+		local img = mapPic and mapPic:image(layer)
+		if not img then return nil end
+		mapPic:setExplored(layer, layer == "under" and mapExplored2 or mapExplored)
+		local lbl = Instance.new("ImageLabel")
+		lbl.Name = "MapPicture"
+		lbl.Size = UDim2.fromOffset(size, size)
+		lbl.BackgroundTransparency = 1
+		lbl.ImageContent = Content.fromObject(img)
+		lbl.ZIndex = z
+		lbl.Parent = parent
+		return lbl
+	end
 	-- which map to show: the caves map once you are deep underground
 	local function currentLayer()
 		local char = player.Character
@@ -1364,8 +1382,7 @@ function M.start(gui, remotes)
 		local cell = SIZE / N
 		local H = Biomes.HALF
 		local ex = layer == "under" and mapExplored2 or mapExplored
-		local seen = 0
-		for i = 1, #ex do if ex:sub(i, i) == "1" then seen += 1 end end
+		local _, seen = string.gsub(ex, "1", "")
 		UI.text({ Text = Locale.f(lang, "explored", math.floor(seen / (N * N) * 100 + 0.5)), Size = UDim2.new(0.6, 0, 0, 22), TextXAlignment = UI.align(lang), Position = UDim2.fromScale(lang == "ar" and 0.4 or 0, 0), TextSize = 15, TextColor3 = c.dim, ZIndex = 53, Parent = content })
 		-- switch between the surface and cave maps
 		UI.button({ Text = T(layer == "under" and "mapSurface" or "mapCaves"), Size = UDim2.fromOffset(120, 24), AnchorPoint = Vector2.new(lang == "ar" and 0 or 1, 0), Position = UDim2.new(lang == "ar" and 0 or 1, 0, 0, -2), TextSize = 14, BackgroundColor3 = c.card2, TextColor3 = c.text, ZIndex = 54, Parent = content }, function()
@@ -1391,8 +1408,8 @@ function M.start(gui, remotes)
 			local i = cz * N + cx + 1
 			return ex:sub(i, i) == "1"
 		end
-		-- the explored cells of this layer
-		mapCells = drawLayer(canvas, cell, layer, 54, {})
+		-- the explored cells of this layer: one picture, or (if the device can't) strips of frames
+		if not mapPicture(canvas, SIZE, layer, 54) then mapCells = drawLayer(canvas, cell, layer, 54, {}) end
 		-- the mine rails, where you have been
 		if layer == "under" then
 			for line in string.gmatch(ReplicatedStorage:GetAttribute("RailLines") or "", "[^|]+") do
@@ -1596,12 +1613,17 @@ function M.start(gui, remotes)
 	local canvasU = UI.frame({ Size = UDim2.fromOffset(2 * H2 * K, 2 * H2 * K), BackgroundTransparency = 1, ZIndex = 2, Visible = false, Parent = mini })
 	local canvas = canvasS
 	local miniCells, miniCellsU, miniPois = {}, {}, {}
+	local miniPicS, miniPicU = nil, nil -- the map pictures (false: the device can't, draw frames instead)
+	local miniUnder = nil
 	local function miniPos(x, z) return UDim2.fromOffset((x + H2) * K, (z + H2) * K) end
 	local function refreshMini()
 		local N = Config.MAP_CELLS
 		local cw = 2 * H2 / N
-		drawLayer(canvasS, cw * K, "surface", 3, miniCells)
-		drawLayer(canvasU, cw * K, "under", 3, miniCellsU)
+		if miniPicS == nil then miniPicS = mapPicture(canvasS, 2 * H2 * K, "surface", 3) or false end
+		if not miniPicS then drawLayer(canvasS, cw * K, "surface", 3, miniCells) end
+		-- the caves picture is only made once you go underground
+		if miniPicU == nil and (miniUnder or not mapPic) then miniPicU = mapPicture(canvasU, 2 * H2 * K, "under", 3) or false end
+		if miniPicU == false then drawLayer(canvasU, cw * K, "under", 3, miniCellsU) end
 		for idx, poi in ipairs(mapPoisList) do
 			local cx = math.floor((poi[2] + H2) / cw)
 			local cz = math.floor((poi[3] + H2) / cw)
@@ -1626,21 +1648,21 @@ function M.start(gui, remotes)
 	UI.corner(mnose, 3)
 	local north = UI.text({ Text = "N", Size = UDim2.fromOffset(20, 18), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 2), TextSize = 14, TextColor3 = Color3.fromRGB(255, 120, 110), TextStrokeTransparency = 0.3, ZIndex = 9, Parent = mini })
 	local miniOthers = {}
-	local lastExplored = ""
-	local miniUnder = nil
+	local lastVersion = -1
 	RunService.Heartbeat:Connect(function()
 		local char = player.Character
 		local hrp = char and char:FindFirstChild("HumanoidRootPart")
 		if not hrp or not mini.Visible then return end
-		local sig = mapExplored .. mapExplored2
-		if sig ~= lastExplored then
-			lastExplored = sig
+		-- a counter, not a comparison of the two 9216-letter strings every frame
+		if mapVersion ~= lastVersion then
+			lastVersion = mapVersion
 			refreshMini()
 		end
 		local p = hrp.Position
 		local under = p.Y < -26
 		if under ~= miniUnder then
 			miniUnder = under
+			if under then refreshMini() end
 			canvasS.Visible, canvasU.Visible = not under, under
 			mini.BackgroundColor3 = under and Color3.fromRGB(26, 24, 28) or Color3.fromRGB(16, 18, 22)
 			north.Text = under and (lang == "ar" and "كهوف" or "CAVES") or "N"
@@ -3126,12 +3148,16 @@ function M.start(gui, remotes)
 			if type(b) == "table" then
 				mapExplored, mapExplored2, caveMask, maskN = b[1] or "", b[2] or "", b[3] or "", b[4] or 96
 			end
+			mapVersion += 1
+			if mapPic then mapPic:setExplored("surface", mapExplored) mapPic:setExplored("under", mapExplored2) end
 			if modalKind == "map" then mapModal() end
 			return
 		end
 		if key == "explored" then
 			mapExplored = a or mapExplored
 			mapExplored2 = b or mapExplored2
+			mapVersion += 1
+			if mapPic then mapPic:setExplored("surface", mapExplored) mapPic:setExplored("under", mapExplored2) end
 			return
 		end
 		if key == "deathBy" then

@@ -44,6 +44,7 @@ FILES = [
  ("StarterPlayer/StarterPlayerScripts/Client/UI","ModuleScript","client/UI.lua"),
  ("StarterPlayer/StarterPlayerScripts/Client/Icons","ModuleScript","client/Icons.lua"),
  ("StarterPlayer/StarterPlayerScripts/Client/ItemView","ModuleScript","client/ItemView.lua"),
+ ("StarterPlayer/StarterPlayerScripts/Client/MapImage","ModuleScript","client/MapImage.lua"),
  ("StarterPlayer/StarterPlayerScripts/Client/Effects","ModuleScript","client/Effects.lua"),
  ("StarterPlayer/StarterPlayerScripts/Client/LobbyUI","ModuleScript","client/LobbyUI.lua"),
  ("StarterPlayer/StarterPlayerScripts/Client/WorldUI","ModuleScript","client/WorldUI.lua"),

@@ -296,7 +296,9 @@ function H.build(designKey, lvl, opts)
 	-- the ladder: against the back wall on the right, with a wide opening above it in every upper floor
 	local lx0, lx1 = hw - 7, hw - 3.6
 	local lz = hd - 1 - 0.55
-	local hx0, hx1, hz0 = lx0 - 1.6, hw - 1, hd - 5.2
+	-- the opening reaches 6.4 studs out from the back wall: a climbing character leans back, and with less
+	-- room its head catches on the edge of the floor above
+	local hx0, hx1, hz0 = lx0 - 1.6, hw - 1, hd - 6.4
 	for f = 2, F do
 		local y = (f - 1) * FH
 		newPart(shell, Vector3.new(hx0 - (-hw + 1), 0.8, D - 2), CFrame.new((-hw + 1 + hx0) / 2, y - 0.4, 0), d.floor, M.WoodPlanks)
@@ -529,7 +531,7 @@ function H.build(designKey, lvl, opts)
 		lamp(inside, at(2, hw / 2, -hd + 1, math.pi) * CFrame.new(0, 9, 0))
 		tableAt(inside, at(2, -hw + 4, -hd + 3.2), 3.2, 2.2)
 		chair(inside, at(2, -hw + 4, -hd + 5.4, 0), d.trim)
-		plant(inside, at(2, hw - 2.2, hd - 7))
+		plant(inside, at(2, hw - 2.2, hd - 8.6))
 		if lvl >= 4 then
 			bed(inside, at(2, -hw + 2.8, hd - 11.2, math.pi))
 			addChest(2, hw - 1.9, -hd + 6.6, RIGHT)

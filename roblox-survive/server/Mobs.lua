@@ -1175,6 +1175,38 @@ local function blockedBy(from, dir, len)
 	return false
 end
 
+-- player houses stand on a raised base, but creatures follow the terrain under it, so the wall rays of a tall
+-- creature pass above the foundation and through an open door. Each house's footprint (its foundation, plus
+-- the steps in front) is a zone creatures never step into, whatever the door does.
+local houseBoxes, houseBoxesAt = {}, -math.huge
+local function houseAt(pos, pad, withSteps)
+	if os.clock() - houseBoxesAt > 2 then
+		houseBoxesAt = os.clock()
+		table.clear(houseBoxes)
+		local f = workspace:FindFirstChild("Houses")
+		for _, m in ipairs(f and f:GetChildren() or {}) do
+			local base = m:FindFirstChild("Foundation", true)
+			if base then
+				table.insert(houseBoxes, { cf = base.CFrame, hx = base.Size.X / 2, hz = base.Size.Z / 2, top = (m:GetAttribute("Height") or 40) + 4 })
+			end
+		end
+	end
+	for _, b in ipairs(houseBoxes) do
+		local r = b.cf:PointToObjectSpace(pos)
+		-- the front (door and steps) is local -Z
+		if math.abs(r.X) < b.hx + pad and r.Z < b.hz + pad and r.Z > -b.hz - pad - (withSteps and 5 or 0) and r.Y > -12 and r.Y < b.top then
+			return b
+		end
+	end
+	return nil
+end
+
+-- a step from p along dir: blocked by a wall, or it would walk into a house
+local function blockedMove(p, dir, len, pad)
+	if blockedBy(p, dir, len) then return true end
+	return houseAt(p + dir * len, pad, true) ~= nil and houseAt(p, pad, true) == nil
+end
+
 local function moveStep(s, dt)
 	if not s.dest then return end
 	local p = s.at
@@ -1189,11 +1221,12 @@ local function moveStep(s, dt)
 	local dir = flat.Unit
 	local stepLen = math.min(d, speed * dt)
 	-- walls of houses, camps and outposts block creatures: try to slide along them, else stop
-	if blockedBy(p, dir, stepLen + 1.2 + (s.def.size or 1) * 0.6) then
+	local pad = (s.def.size or 1) * 0.6
+	if blockedMove(p, dir, stepLen + 1.2 + pad, pad) then
 		local found = nil
 		for _, ang in ipairs({ 45, -45, 80, -80 }) do
 			local alt = CFrame.Angles(0, math.rad(ang), 0):VectorToWorldSpace(dir)
-			if not blockedBy(p, alt, stepLen + 1.2) then found = alt break end
+			if not blockedMove(p, alt, stepLen + 1.2, pad) then found = alt break end
 		end
 		if not found then s.dest = nil return end
 		dir = found
@@ -1293,6 +1326,9 @@ function stepOne(m, s)
 					if d > def.reach * 0.7 then s.dest = tr.Position s.pace = 1 else s.dest = nil end
 					-- no hitting through a wall (a player inside a house is safe)
 					local walled = d > 0.5 and blockedBy(pos, (Vector3.new(tr.Position.X, pos.Y, tr.Position.Z) - pos).Unit, d)
+					-- a player inside a house can't be reached from outside it, even through the open door
+					local inHouse = houseAt(tr.Position, 0, false)
+					if inHouse and houseAt(pos, 0, false) ~= inHouse then walled = true end
 					if walled then s.dest = nil end
 					if not walled and d <= def.reach + (def.boss and 2 or 0) and now >= s.nextAttack and now >= (s.frozenUntil or 0) then
 						s.nextAttack = now + (def.boss and 1.8 or 1.2)

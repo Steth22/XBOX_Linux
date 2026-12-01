@@ -1,7 +1,8 @@
--- Samples the finished terrain into a small picture for the in-game map: one character per map cell
--- (96 x 96), holding the ground material and a hill shade. Stored as workspace attributes
--- TerrainMap / TerrainMapN. Character = 48 + palette * 4 + shade.
-local N = 96
+-- Samples the finished terrain into a picture for the in-game map: one character per sample
+-- (256 x 256, one every 12 studs), holding the ground material and a hill shade. Stored as workspace
+-- attributes TerrainMap / TerrainMapN. Character = 48 + palette * 4 + shade. The client draws it smoothly
+-- into an EditableImage (client/MapImage.lua), so the map is a picture, not blocks.
+local N = 256
 local HALF = 1536
 local CELL = 2 * HALF / N
 local Y0, Y1 = -12, 288
@@ -14,6 +15,7 @@ local PAL = {
 }
 local pal, height = {}, {}
 for cz = 0, N - 1 do
+	if cz % 16 == 0 then task.wait() end -- keep Studio responsive
 	local z = -HALF + (cz + 0.5) * CELL
 	local z0 = math.floor(z / 4) * 4
 	local region = Region3.new(Vector3.new(-HALF, Y0, z0), Vector3.new(HALF, Y1, z0 + 4)):ExpandToGrid(4)
@@ -127,11 +129,14 @@ for _, folderName in ipairs({ "Villages", "BanditCamps", "Camp", "Outposts" }) d
 	end
 end
 local out = table.create(N * N)
+-- the shade compares with the ground about 32 studs to the north-west, whatever the sample spacing,
+-- so slopes look the same as before and 4-stud voxel steps don't speckle it
+local SH = math.max(1, math.floor(32 / CELL + 0.5))
 for cz = 0, N - 1 do
 	for cx = 0, N - 1 do
 		local i = cz * N + cx + 1
 		-- light from the north-west: slopes facing it are brighter
-		local j = (math.max(cz - 1, 0)) * N + math.max(cx - 1, 0) + 1
+		local j = (math.max(cz - SH, 0)) * N + math.max(cx - SH, 0) + 1
 		local d = height[i] - height[j]
 		local shade = d < -8 and 0 or d < 0 and 1 or d < 8 and 2 or 3
 		if pal[i] <= 1 then shade = 2 end
@@ -147,6 +152,7 @@ local CPAL = { [M.Ground] = 3, [M.Rock] = 3, [M.Slate] = 4, [M.Snow] = 5, [M.Gla
 local CY0, CY1 = -148, -28
 local cave = table.create(N * N)
 for cz = 0, N - 1 do
+	if cz % 16 == 0 then task.wait() end
 	local z = -HALF + (cz + 0.5) * CELL
 	local z0 = math.floor(z / 4) * 4
 	local region = Region3.new(Vector3.new(-HALF, CY0, z0), Vector3.new(HALF, CY1, z0 + 4)):ExpandToGrid(4)
