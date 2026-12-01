@@ -1,0 +1,85 @@
+#!/usr/bin/python3
+"""svc/downloads: everything downloading right now, from any app, for the taskbar button.
+
+Sources:
+  - Steam: appmanifest_*.acf with BytesToDownload > BytesDownloaded (all library folders)
+  - browsers: unfinished files in ~/Downloads (.part, .crdownload, .download, .partial)
+  - Flatpak: running `flatpak install/update` processes
+Op: list -> [{"n", "src", "done", "total", "pct"}]
+"""
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+HOME = Path.home()
+PARTIAL = ('.part', '.crdownload', '.download', '.partial')
+
+
+def steam_libraries() -> list:
+    roots = [HOME / '.local/share/Steam', HOME / '.steam/steam',
+             HOME / '.var/app/com.valvesoftware.Steam/.local/share/Steam']
+    libs = []
+    for r in roots:
+        vdf = r / 'steamapps' / 'libraryfolders.vdf'
+        if vdf.exists():
+            libs.append(r / 'steamapps')
+            for p in re.findall(r'"path"\s+"([^"]+)"', vdf.read_text(errors='ignore')):
+                libs.append(Path(p) / 'steamapps')
+    libs.append(Path('/var/lib/urax/games/steamapps'))
+    return list(dict.fromkeys(l for l in libs if l.exists()))
+
+
+def steam() -> list:
+    out = []
+    for lib in steam_libraries():
+        for acf in lib.glob('appmanifest_*.acf'):
+            t = acf.read_text(errors='ignore')
+            get = lambda k: (re.search(rf'"{k}"\s+"([^"]*)"', t) or [None, ''])[1]
+            total, done = int(get('BytesToDownload') or 0), int(get('BytesDownloaded') or 0)
+            if total and done < total:
+                out.append({'n': get('name') or acf.stem, 'src': 'Steam', 'done': done, 'total': total})
+    return out
+
+
+def browser() -> list:
+    out = []
+    d = HOME / 'Downloads'
+    if d.exists():
+        for f in d.iterdir():
+            if f.suffix in PARTIAL and f.is_file():
+                name = f.name[: -len(f.suffix)]
+                out.append({'n': name, 'src': 'Browser', 'done': f.stat().st_size, 'total': 0})
+    return out
+
+
+def flatpak() -> list:
+    try:
+        ps = subprocess.run(['pgrep', '-a', 'flatpak'], capture_output=True, text=True, timeout=3).stdout
+    except (subprocess.TimeoutExpired, FileNotFoundError):
+        return []
+    out = []
+    for line in ps.splitlines():
+        m = re.search(r'flatpak (install|update)\b.*?([\w.-]+\.[\w.-]+)?\s*$', line)
+        if m:
+            out.append({'n': m.group(2) or 'App update', 'src': 'Store', 'done': 0, 'total': 0})
+    return out
+
+
+def main():
+    req = json.load(sys.stdin)
+    if req.get('op') != 'list':
+        print(json.dumps({'ok': False, 'error': 'unknown op'}))
+        return
+    items = steam() + browser() + flatpak()
+    for i in items:
+        i['pct'] = round(100 * i['done'] / i['total']) if i['total'] else None
+    print(json.dumps({'ok': True, 'result': items}))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as e:
+        print(json.dumps({'ok': False, 'error': f'{type(e).__name__}: {e}'}))

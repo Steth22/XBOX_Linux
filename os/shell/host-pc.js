@@ -125,7 +125,7 @@
     const vis = el => el && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden';
     const box = el => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; };
     setInterval(() => {
-      const full = pcStart || pcFly || vis($('#pcctx')) || (typeof dgOn !== 'undefined' && dgOn) ||
+      const full = pcStart || pcFly || (window.uxFlyOpen && window.uxFlyOpen()) || vis($('#pcctx')) || (typeof dgOn !== 'undefined' && dgOn) ||
         $('#pclock').classList.contains('on') || $('#pctv').classList.contains('on');
       let rects;
       if (full) rects = [{ x: 0, y: 0, w: innerWidth, h: innerHeight }];
@@ -143,6 +143,111 @@
     const reserve = () => { const px = Math.ceil(innerHeight - $('#pctb').getBoundingClientRect().top); if (px !== ex) { ex = px; U.setExclusive(px); } };
     setInterval(reserve, 1000);
     reserve();
+  }
+
+  // ---- taskbar surface: notifications, camera/mic indicator, downloads, accessory batteries ----
+  if (SURF === 'bar') {
+    window.uraxCommon.notifications();
+    window.uraxCommon.privacy($('#pc'), 'left:24px;top:24px');
+
+    const fly = document.createElement('div');
+    fly.id = 'uxfly';
+    fly.style.cssText = 'position:absolute;right:12px;bottom:76px;width:420px;z-index:10001;background:rgba(14,22,40,.96);backdrop-filter:blur(30px);border:1px solid #2A3A55;border-radius:10px;box-shadow:0 30px 90px rgba(0,0,0,.6);padding:18px 20px;display:none;color:#E8F1FB;font-size:16px';
+    $('#pc').appendChild(fly);
+    window.uxFlyOpen = () => fly.style.display !== 'none';
+    let flyKind = null;
+    const flyShow = (kind, html) => { flyKind = kind; fly.innerHTML = html; fly.style.display = 'block'; };
+    const flyHide = () => { flyKind = null; fly.style.display = 'none'; };
+    document.addEventListener('click', e => { if (!fly.contains(e.target) && !e.target.closest('.uxtb')) flyHide(); });
+
+    const ICON = {
+      dl: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#E8F1FB" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
+      pad: '<path d="M6 9h12a4 4 0 0 1 0 8c-1.5 0-2.3-1-3-2H9c-.7 1-1.5 2-3 2a4 4 0 0 1 0-8zM8 11v3M6.5 12.5h3"/>',
+      kb: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M9 10h.01M12 10h.01M15 10h.01M18 10h.01M7 14h10"/>',
+      mouse: '<rect x="7" y="3" width="10" height="18" rx="5"/><path d="M12 7v3"/>',
+      audio: '<path d="M4 14v-2a8 8 0 0 1 16 0v2M4 14h3v5H4zM17 14h3v5h-3z"/>',
+      other: '<rect x="7" y="2.5" width="10" height="19" rx="2"/>'
+    };
+    const ico = (ty, s) => '<svg viewBox="0 0 24 24" width="' + (s || 20) + '" height="' + (s || 20) + '" fill="none" stroke="#E8F1FB" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + (ICON[ty] || ICON.other) + '</svg>';
+    const gb = b => (b / 1073741824).toFixed(b > 1e10 ? 0 : 1) + ' GB';
+
+    let DL = [], BATS = [];
+    const dev = (op, x) => U.svc('devices', Object.assign({ op }, x || {}));
+    function poll() {
+      U.svc('downloads', { op: 'list' }).then(r => { DL = (r.ok && r.result) || []; pcTray(); if (flyKind === 'dl') dlFly(); });
+      dev('batteries').then(r => { BATS = (r.ok && r.result) || []; pcTray(); if (flyKind === 'bat') batList(); });
+    }
+    setInterval(poll, 15000);
+    setTimeout(poll, 1500);
+
+    function dlFly() {
+      const rows = DL.length ? DL.map(d => '<div style="padding:10px 0;border-bottom:1px solid #2A3A55"><div style="display:flex;justify-content:space-between;gap:12px"><b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + d.n + '</b><span style="color:#9FB3C8">' + d.src + '</span></div>' +
+        '<div style="height:6px;border-radius:3px;background:#2A3A55;margin-top:8px;overflow:hidden"><i style="display:block;height:100%;width:' + (d.pct == null ? 100 : d.pct) + '%;background:#4FB3F6;' + (d.pct == null ? 'opacity:.4' : '') + '"></i></div>' +
+        '<small style="color:#9FB3C8">' + (d.total ? gb(d.done) + ' of ' + gb(d.total) + ' • ' + d.pct + '%' : (d.done ? gb(d.done) + ' so far' : 'In progress')) + '</small></div>').join('')
+        : '<div style="color:#9FB3C8;padding:8px 0">Nothing is downloading</div>';
+      flyShow('dl', '<div style="font-weight:700;font-size:18px;margin-bottom:6px">Downloads</div>' + rows);
+    }
+
+    // Battery panel for one device: name, %, time left, link, last 12 h + next 12 h.
+    function batGraph(d) {
+      const W = 380, H = 110, now = Date.now() / 1000, x = t => W / 2 + (t - now) / (12 * 3600) * (W / 2), y = p => H - 8 - p / 100 * (H - 16);
+      const past = (d.hist || []).map(s => x(s[0]).toFixed(1) + ',' + y(s[1]).toFixed(1)).join(' ');
+      let fut = '';
+      if (!d.charging && d.hoursLeft) {
+        const end = Math.max(0, d.pct - d.pct / d.hoursLeft * 12), tEnd = Math.min(12, d.hoursLeft);
+        fut = '<polyline points="' + x(now) + ',' + y(d.pct) + ' ' + x(now + tEnd * 3600) + ',' + y(d.pct > 0 && tEnd < 12 ? 0 : end) + '" fill="none" stroke="' + (end < 15 ? '#e8503a' : '#7cc86a') + '" stroke-width="2.5" stroke-dasharray="5 5"/>';
+      }
+      const grid = [25, 50, 75].map(p => '<line x1="0" x2="' + W + '" y1="' + y(p) + '" y2="' + y(p) + '" stroke="#2A3A55" stroke-dasharray="2 4"/>').join('');
+      return '<svg width="' + W + '" height="' + H + '" style="display:block;margin-top:6px">' + grid +
+        '<line x1="' + W / 2 + '" x2="' + W / 2 + '" y1="0" y2="' + H + '" stroke="#3a4b63" stroke-dasharray="2 4"/>' +
+        (past ? '<polyline points="' + past + '" fill="none" stroke="#7cc86a" stroke-width="2.5" stroke-dasharray="5 4"/>' : '') + fut +
+        '<circle cx="' + W / 2 + '" cy="' + y(d.pct) + '" r="5" fill="#7cc86a"/></svg>' +
+        '<div style="display:flex;justify-content:space-between;color:#9FB3C8;font-size:13px"><span>12h ago</span><span>Now</span><span>in 12h</span></div>';
+    }
+    function batPanel(d) {
+      const left = d.charging ? 'charging' : (d.hoursLeft ? 'about ' + Math.round(d.hoursLeft) + ' h left' : '');
+      flyShow('batone', '<div style="display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px">' + ico(d.ty, 22) + d.n + '</div>' +
+        '<div style="font-size:40px;font-weight:800;margin-top:10px">' + d.pct + '%</div><div style="color:#cfdced">' + left + '</div>' +
+        '<div style="height:8px;border-radius:4px;background:#3a4b63;margin:12px 0 8px;overflow:hidden"><i style="display:block;height:100%;width:' + d.pct + '%;background:' + (d.pct < 15 ? '#e8503a' : '#7cc86a') + '"></i></div>' +
+        '<div style="color:#9FB3C8">' + d.link + '</div><div style="color:#9FB3C8;margin-top:14px">Last 12 hours and the next 12 (forecast)</div>' + batGraph(d));
+    }
+    function batList() {
+      const rows = BATS.map((d, k) => '<div style="display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid #2A3A55">' + ico(d.ty, 24) +
+        '<div style="flex:1;min-width:0"><b>' + d.n + '</b><br><small style="color:#9FB3C8">' + d.pct + '% • ' + d.link + '</small></div>' +
+        (d.mac ? '<button data-k="' + k + '" class="uxdc" style="border:1px solid #2A3A55;background:none;color:#E8F1FB;border-radius:6px;padding:6px 12px;cursor:pointer;font:inherit">Disconnect</button>' : '') + '</div>').join('');
+      flyShow('bat', '<div style="font-weight:700;font-size:18px;margin-bottom:6px">Devices</div>' + (rows || '<div style="color:#9FB3C8">No rechargeable devices</div>'));
+      fly.querySelectorAll('.uxdc').forEach(b => b.onclick = e => {
+        e.stopPropagation();
+        const d = BATS[+b.dataset.k];
+        dev('bt-disconnect', { mac: d.mac }).then(r => { toast(r.ok ? d.n + ' disconnected' : 'Could not disconnect ' + d.n); poll(); });
+      });
+    }
+
+    // Our buttons sit at the start of the design's tray.
+    const _tray = pcTray;
+    pcTray = function () {
+      _tray();
+      const tray = $('#pctray');
+      if (!tray) return;
+      const wrap = document.createElement('span');
+      wrap.style.cssText = 'display:flex;align-items:center;gap:4px';
+      const dl = document.createElement('button');
+      dl.className = 'ptr uxtb';
+      dl.title = 'Downloads';
+      dl.innerHTML = ICON.dl + (DL.length ? '<i class="pdot">' + DL.length + '</i>' : '');
+      dl.onclick = e => { e.stopPropagation(); flyKind === 'dl' ? flyHide() : dlFly(); };
+      wrap.appendChild(dl);
+      if (BATS.length) {
+        const b = document.createElement('button');
+        b.className = 'ptr uxtb';
+        b.innerHTML = BATS.slice(0, 3).map((d, k) => '<span data-k="' + k + '" style="display:flex;align-items:center;gap:4px">' + ico(d.ty) + '<span>' + d.pct + '%</span></span>').join('');
+        b.querySelectorAll('[data-k]').forEach(s => s.onmouseenter = () => { if (flyKind !== 'bat') batPanel(BATS[+s.dataset.k]); });
+        b.onmouseleave = () => { if (flyKind === 'batone') flyHide(); };
+        b.onclick = e => { e.stopPropagation(); flyKind === 'bat' ? flyHide() : batList(); };
+        wrap.appendChild(b);
+      }
+      tray.insertBefore(wrap, tray.firstChild);
+    };
   }
 
   // ---- system state (same switches as Console Mode) ----

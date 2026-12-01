@@ -121,6 +121,7 @@ int main(int argc, char *argv[]) {
     addScript(page, "qwebchannel", readFile(":/qtwebchannel/qwebchannel.js"), QWebEngineScript::DocumentCreation);
     addScript(page, "urax-bridge", "window.__URAX_SYS=" + sys + ";\n" + readFile(uiDir + "/bridge.js"), QWebEngineScript::DocumentCreation);
     const QString host = desktop ? "/host-pc.js" : (greeter ? "/host-greeter.js" : "/host.js");
+    if (!greeter) addScript(page, "urax-common", readFile(uiDir + "/host-common.js"), QWebEngineScript::DocumentReady);
     addScript(page, "urax-host", readFile(uiDir + host), QWebEngineScript::DocumentReady);
     page->load(QUrl::fromLocalFile(uiDir + "/index.html"));
     return view;

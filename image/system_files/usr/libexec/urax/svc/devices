@@ -106,10 +106,36 @@ def batteries() -> list:
             hours = float(ttl.group(1)) / (60 if ttl.group(2) == 'minutes' else 1)
         native = (re.search(r'native-path:\s+(\S+)', info) or [None, ''])[1].lower()
         bluetooth = 'bluez' in native or re.search(r'([0-9a-f]{2}[:_]){5}[0-9a-f]{2}', native)
+        mac = re.search(r'([0-9a-f]{2}[:_]){5}[0-9a-f]{2}', native)
         out.append({'n': name, 'ty': KIND.get(kind, 'other'), 'pct': round(float(pct.group(1))),
                     'charging': state == 'charging', 'hoursLeft': hours, 'path': path,
+                    'mac': mac.group(0).replace('_', ':').upper() if mac else None,
                     'link': 'Bluetooth' if bluetooth else '2.4 GHz receiver'})
-    return out
+    return with_history(out)
+
+
+HISTORY = Path.home() / '.local' / 'state' / 'uraxos' / 'batteries.json'
+HOURS = 12
+
+
+def with_history(devs: list) -> list:
+    """Keep a sample every 5 minutes per device, return the last 12 hours with each device
+    (for the taskbar graph: past 12 h + forecast)."""
+    import time
+    now = time.time()
+    try:
+        hist = json.loads(HISTORY.read_text())
+    except (FileNotFoundError, ValueError):
+        hist = {}
+    for d in devs:
+        h = hist.setdefault(d['path'], [])
+        if not h or now - h[-1][0] >= 300:
+            h.append([int(now), d['pct']])
+        hist[d['path']] = [s for s in h if now - s[0] <= HOURS * 3600]
+        d['hist'] = hist[d['path']]
+    HISTORY.parent.mkdir(parents=True, exist_ok=True)
+    HISTORY.write_text(json.dumps(hist))
+    return devs
 
 
 # ---------- light bar (hid-sony / hid-playstation LEDs) ----------

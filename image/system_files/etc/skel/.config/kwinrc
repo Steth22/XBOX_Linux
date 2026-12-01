@@ -1,0 +1,6 @@
+[Effect-overview]
+# Hot corner: pushing the pointer into the top-left corner opens Task view (all windows).
+BorderActivate=9
+
+[ElectricBorders]
+TopLeft=None

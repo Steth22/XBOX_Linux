@@ -194,41 +194,10 @@
   let lbSeen = S.lb;
   setInterval(() => { if (S.lb !== lbSeen) { lbSeen = S.lb; lightbar(profileColor()); } }, 1000);
 
-  // 10) Real notifications from every app (urax-notifyd owns org.freedesktop.Notifications).
-  //     Console Mode shows them while it is on screen; PC Mode's taskbar shows them otherwise.
-  const nsvc = (op, x) => U.svc('notify', Object.assign({ op }, x || {}));
-  let nAfter = -1;
-  (function waitLoop() {
-    nsvc('wait', { after: Math.max(nAfter, 0) }).then(r => {
-      const list = (r.ok && r.result) || [];
-      const first = nAfter < 0;  // first answer = backlog: history only, no pop-ups
-      list.forEach(it => {
-        nAfter = Math.max(nAfter, it.id);
-        const n = { app: it.app, ty: it.ty, t: it.t, x: it.x, src: it.src, sticky: it.urgent ? 1 : 0, at: it.at,
-          open: () => nsvc('action', { id: it.id, key: 'default' }) };
-        if (first || document.hidden) { n.seen = false; nHist.unshift(n); if (nHist.length > 10) nHist.pop(); }
-        else nNotify(n);
-      });
-      if (first && !list.length) nAfter = 0;
-      setTimeout(waitLoop, r.ok ? 50 : 5000);
-    });
-  })();
-
-  // 11) Camera / microphone in use: icon + what is used, in the corner opposite the cards.
-  const priv = document.createElement('div');
-  priv.id = 'uxpriv';
-  priv.style.cssText = 'position:absolute;left:56px;top:118px;z-index:30;display:none;gap:10px;align-items:center;padding:8px 16px;border-radius:999px;background:rgba(14,22,40,.62);backdrop-filter:blur(24px);border:1px solid #2A3A55;color:#E8F1FB;font:600 20px/1 inherit;pointer-events:none';
-  stage.appendChild(priv);
-  const MIC = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#ffb04f" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
-  const CAM = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#7cc86a" stroke-width="2" stroke-linecap="round"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3"/></svg>';
-  setInterval(() => nsvc('privacy').then(r => {
-    const p = (r.ok && r.result) || { mic: [], cam: [] };
-    const parts = [];
-    if (p.cam.length) parts.push(CAM + '<span>Camera • ' + p.cam[0] + '</span>');
-    if (p.mic.length) parts.push(MIC + '<span>Microphone • ' + p.mic[0] + '</span>');
-    priv.innerHTML = parts.join('');
-    priv.style.display = parts.length ? 'flex' : 'none';
-  }), 3000);
+  // 10) Real notifications and 11) the camera/microphone indicator: shared with PC Mode.
+  const nsvc = window.uraxCommon.nsvc;
+  window.uraxCommon.notifications();
+  window.uraxCommon.privacy(stage, 'left:56px;top:118px');
 
   // 12) What's new after a system update: stays until OK; More shows the full list.
   setTimeout(() => nsvc('whatsnew').then(r => {
