@@ -165,6 +165,10 @@ button{font-family:inherit}
 #qs .qr>span[dir]{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;display:block}
 #nwrap{position:absolute;left:0;top:160px;width:500px;z-index:9;display:flex;flex-direction:column;gap:0;pointer-events:none;transform:translateX(-104%);opacity:0;transition:transform 1.5s cubic-bezier(.16,.84,.3,1),opacity 1s;direction:ltr;text-align:left;filter:drop-shadow(0 16px 40px rgba(0,0,0,.5))}
 #nwrap.on{transform:none;opacity:1;pointer-events:auto}
+/* owner decision 2026-12-01: cards sit where Windows shows them (bottom right), glass look; phone notifications at the top right */
+#nwrap{left:auto;right:0;top:auto;bottom:150px;transform:translateX(104%)}#nwrap.top{top:110px;bottom:auto}
+#ncard,#nrep{background:rgba(14,22,40,.62);backdrop-filter:blur(30px) saturate(1.4);-webkit-backdrop-filter:blur(30px) saturate(1.4);border-right:0;border-left:3px solid #2A3A55}
+.pcon #nwrap{bottom:84px}.pcon #nwrap.top{top:24px;bottom:auto}
 #ncard,#nrep{background:rgba(12,19,34,.98);border-right:3px solid #2A3A55;transition:border-color .3s}
 #ncard{display:flex;gap:18px;padding:20px 24px;border-top:3px solid #2A3A55}
 #nwrap.fo #ncard,#nwrap.fo #nrep{border-color:var(--blue)}
@@ -764,7 +768,7 @@ function libSortStep(){if(!libOpen||libDet)return;libSort=(libSort+1)%3;libDraw(
 
 /* ===== Notifications (UB = Home button) and floating player ===== */
 let nMode=0,nCur=null,nQ=[],nTmr=null,nRi=0,nDi=0,nLog=[];
-const NAPP={Discord:['#5865f2','D'],YouTube:['#e62117','▶'],'System':['#4FB3F6','U']};
+const NAPP={Discord:['#5865f2','D'],YouTube:['#e62117','▶'],'System':['#4FB3F6','U']};const nApp=a=>NAPP[a]||['#4FB3F6',String(a||'?').charAt(0).toUpperCase()];
 const NDEMO=[{app:'Discord',t:'Ahmed',x:'Where are you? Come play Hollow Knight',ty:'msg'},{app:'YouTube',t:'Tech Channel • new video',x:'Hollow Knight review: everything you need to know',ty:'vid',du:754},{app:'System',t:'Download complete',x:'Hades is ready to play',ty:'sys'}];
 const NPRIM={msg:'Reply',vid:'Play in floating window',sys:'Open Library'},NREP=['OK, on my way','In a bit','Busy right now','👍','Write a reply…'];
 const nwrap=document.createElement('div');nwrap.id='nwrap';stage.appendChild(nwrap);
@@ -780,17 +784,17 @@ const nAgo=t=>{const m=Math.floor((Date.now()-(t||Date.now()))/60000);return m<1
 const svg2=p=>'<svg viewBox="0 0 24 24">'+p+'</svg>';
 function nSub(){const fresh=nHist.map(h=>!h.seen);nHist.forEach(h=>h.seen=true);const a=[];
 if(!nHist.length)a.push({cls:'ne',html:()=>'<span class="ni2" style="background:rgba(232,241,251,.12)">'+svg2(NICO.sys)+'</span><span class="nt2"><b>No notifications</b><em>All quiet</em></span>',f(){}});
-nHist.slice(0,6).forEach((h,k)=>a.push({cls:'nrow',html:()=>'<span class="ni2" style="background:'+NAPP[h.app][0]+'">'+svg2(NICO[h.ty]||NICO.sys)+'</span><span class="nt2"><b>'+h.t+'</b><em>'+h.x+'</em></span><span class="nm2">'+(fresh[k]?'<i></i>':'')+nAgo(h.at)+'</span>',f(){qpClose();nNotify(Object.assign({},h),true)}}));
+nHist.slice(0,6).forEach((h,k)=>a.push({cls:'nrow',html:()=>'<span class="ni2" style="background:'+nApp(h.app)[0]+'">'+svg2(NICO[h.ty]||NICO.sys)+'</span><span class="nt2"><b>'+h.t+'</b><em>'+h.x+'</em></span><span class="nm2">'+(fresh[k]?'<i></i>':'')+nAgo(h.at)+'</span>',f(){qpClose();nNotify(Object.assign({},h),true)}}));
 a.push({cls:'nrow nft',html:()=>'<span class="ni2" style="background:rgba(232,241,251,.12)">'+svg2('<path d="M20 14a8 8 0 1 1-9-10 6.5 6.5 0 0 0 9 10z"/>')+'</span><span class="nt2"><b>Do not disturb</b></span><span class="tgc'+(S.dnd?' on':'')+'">'+(S.dnd?'On':'Off')+'</span>',f(){S.dnd=!S.dnd;toast('Do not disturb: '+(S.dnd?'On':'Off'));qsDraw()}});
 if(nHist.length)a.push({cls:'nrow nft',html:()=>'<span class="ni2" style="background:rgba(232,241,251,.12)">'+svg2('<path d="M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13"/>')+'</span><span class="nt2"><b>Clear all</b></span>',f(){nHist.length=0;qsDraw();qaDraw();qpDraw();toast('Notifications cleared')}});
 return a}
-function nNext(){const n=nQ.shift();if(!n){nCur=null;nHints();return}nCur=n;n.seen=true;nMode=0;nwrap.classList.remove('fo');nDraw();requestAnimationFrame(()=>requestAnimationFrame(()=>nwrap.classList.add('on')));nTmr=setTimeout(nHide,10000)}
+function nNext(){const n=nQ.shift();if(!n){nCur=null;nHints();return}nCur=n;n.seen=true;nMode=0;nwrap.classList.remove('fo');nwrap.classList.toggle('top',n.src==='phone');nDraw();requestAnimationFrame(()=>requestAnimationFrame(()=>nwrap.classList.add('on')));if(!n.sticky)nTmr=setTimeout(nHide,10000)}
 const nHintOrig=$('#hints').innerHTML;
 function nHints(){const h=$('#hints'),n=nCur;if(!n){h.innerHTML=nHintOrig;return}
 if(nMode===0)h.innerHTML=hint([['ub','Select notification']]);
 else if(nMode===1)h.innerHTML=hint([n.ty==='vid'?['tri','Play in floating window']:['x',n.ty==='msg'?'Reply':'Open'],['L2','Dismiss'],['ub','Back']]);
 else h.innerHTML=hint([['R2','Send'],['o','Back'],['L2','Dismiss']])}
-function nDraw(){const n=nCur;if(!n)return;const a=NAPP[n.app];nc.innerHTML='<div class="ni" style="background:'+a[0]+'">'+a[1]+'</div><div class="nb"><div class="nap">'+n.app+' • now</div><div class="ntt" dir="auto">'+n.t+'</div><div class="ntx" dir="auto">'+n.x+'</div></div>';nHints()}
+function nDraw(){const n=nCur;if(!n)return;const a=nApp(n.app);nc.innerHTML='<div class="ni" style="background:'+a[0]+'">'+a[1]+'</div><div class="nb"><div class="nap">'+n.app+' • now</div><div class="ntt" dir="auto">'+n.t+'</div><div class="ntx" dir="auto">'+n.x+'</div></div>';nHints()}
 function nHide(){clearTimeout(nTmr);kbHide();nwrap.classList.remove('on','fo');nr.classList.remove('on');nMode=0;setTimeout(()=>{nCur=null;nNext()},1000)}
 let ubT=null;
 function ubDown(){if(restOn){restWake();return}if(dgOn)return;clearTimeout(ubT);ubT=setTimeout(()=>{ubT=null;ubHold()},420)}
@@ -802,7 +806,7 @@ function nRepDraw(){nr.innerHTML='<input id="nin" type="text" inputmode="none" d
 function nNav(){}
 function nSend(){const i=$('#nin'),v=i?i.value.trim():'';if(!v){toast('Type a reply first');return}toast('Reply sent: “'+v+'”');nHide()}
 function nPrimary(){const n=nCur;if(!n)return;if(nMode===2){nSend();return}
-if(n.ty==='msg'){nMode=2;nRepDraw()}else if(n.ty==='vid'){nHide();fwOpen(n)}else{nHide();if(!appOpen)libOpenUI();else toast(n.x)}}
+if(n.ty==='msg'){nMode=2;nRepDraw()}else if(n.ty==='vid'){nHide();fwOpen(n)}else if(n.open){nHide();n.open(n)}else{nHide();if(!appOpen)libOpenUI();else toast(n.x)}}
 function nBack(){if(nMode===2){const i=$('#nin');if(i)i.blur();nMode=1;nr.classList.remove('on');nHints();return}nHide()}
 let fwOn=false,fwP=0,fwPlay=true,fwDu=600,fwT=null,fwN=null;
 const fmt=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
@@ -1146,7 +1150,7 @@ if(pcFly==='qs'){if(pcNet){el.innerHTML='<div class="pqh"><button class="psb" da
 else{const tiles=[['wifi','Wi-Fi',wifi,wifi?(WIFI.cur||'Not connected'):'Off',1],['bt','Bluetooth',bt,bt?'On':'Off'],['plane','Airplane mode',pcPlane,''],['sun','Night light',pcNight,''],['moon','Focus',S.dnd,''],['leaf','Battery saver',pcSaver,'']];
 el.innerHTML='<div class="pqt">'+tiles.map(t=>'<div class="pqb'+(t[2]?' on':'')+'" data-t="'+t[0]+'"><span class="pqi">'+PSV(PI[t[0]])+'</span>'+(t[4]?'<span class="pqa" data-x="net">›</span>':'')+'<b>'+t[1]+'</b><small>'+t[3]+'</small></div>').join('')+'</div><div class="pqs">'+PSV(PI.sun)+'<input type="range" min="0" max="100" value="'+S.br+'" data-s="br"></div><div class="pqs">'+PSV(PI.vol)+'<input type="range" min="0" max="100" value="'+vol+'" data-s="vol"></div><div class="pqf"><span>'+PSV(PI.bat)+' '+pct+'%'+(charging?' • charging':'')+'</span><button class="psb" data-x="set">'+PSV(PI.gear)+'</button></div>'}}
 else{const d=new Date(),y=d.getFullYear(),m=d.getMonth(),first=(new Date(y,m,1).getDay()+6)%7,days=new Date(y,m+1,0).getDate();let cal='';for(let i=0;i<first;i++)cal+='<i></i>';for(let i=1;i<=days;i++)cal+='<i class="'+(i===d.getDate()?'td':'')+'">'+i+'</i>';
-el.innerHTML='<div class="pnh"><b>Notifications</b><button class="psb" data-x="clr">Clear all</button></div><div class="pnl">'+(nHist.length?nHist.map((h,k)=>'<div class="pnn" data-k="'+k+'"><span class="pai sm" style="background:'+NAPP[h.app][0]+'">'+PSV(NICO[h.ty]||NICO.sys)+'</span><span><small>'+h.app+' • '+nAgo(h.at)+'</small><b>'+h.t+'</b><em>'+h.x+'</em></span></div>').join(''):'<div class="pse">No new notifications</div>')+'</div><div class="pnc"><div class="pncd"><b>'+d.toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'})+'</b></div><div class="pncg"><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span><span>Su</span>'+cal+'</div><div class="pnf"><button class="psb'+(S.dnd?' on':'')+'" data-x="focus">'+PSV(PI.moon)+' Focus '+(S.dnd?'on':'off')+'</button></div></div>';nHist.forEach(h=>h.seen=true)}
+el.innerHTML='<div class="pnh"><b>Notifications</b><button class="psb" data-x="clr">Clear all</button></div><div class="pnl">'+(nHist.length?nHist.map((h,k)=>'<div class="pnn" data-k="'+k+'"><span class="pai sm" style="background:'+nApp(h.app)[0]+'">'+PSV(NICO[h.ty]||NICO.sys)+'</span><span><small>'+h.app+' • '+nAgo(h.at)+'</small><b>'+h.t+'</b><em>'+h.x+'</em></span></div>').join(''):'<div class="pse">No new notifications</div>')+'</div><div class="pnc"><div class="pncd"><b>'+d.toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'})+'</b></div><div class="pncg"><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span><span>Su</span>'+cal+'</div><div class="pnf"><button class="psb'+(S.dnd?' on':'')+'" data-x="focus">'+PSV(PI.moon)+' Focus '+(S.dnd?'on':'off')+'</button></div></div>';nHist.forEach(h=>h.seen=true)}
 el.onclick=e=>e.stopPropagation();
 el.querySelectorAll('.pqb').forEach(b=>b.onclick=e=>{if(e.target.closest('[data-x]'))return;const t=b.dataset.t;if(t==='wifi')wifiSet(!wifi);else if(t==='bt'){bt=!bt;stat()}else if(t==='plane'){pcPlane=!pcPlane;if(pcPlane){wifiSet(false);bt=false;stat()}}else if(t==='sun'){pcNight=!pcNight;$('#pcnight').classList.toggle('on',pcNight)}else if(t==='moon')S.dnd=!S.dnd;else if(t==='leaf'){pcSaver=!pcSaver;toast('Battery saver '+(pcSaver?'on':'off'))}pcFlyDraw();pcTray()});
 el.querySelectorAll('input[type=range]').forEach(r=>r.oninput=()=>{if(r.dataset.s==='br')S.br=+r.value;else vol=+r.value});

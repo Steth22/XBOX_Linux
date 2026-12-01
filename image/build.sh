@@ -5,12 +5,14 @@ set -euo pipefail
 
 # Runtime packages the base image may not have.
 dnf5 -y install --setopt=install_weak_deps=False python3-argon2-cffi qt6-qtwebengine qt6-qtwebchannel layer-shell-qt \
-  greetd cage
+  greetd cage python3-gobject pipewire-utils
 
 # Login goes through greetd + our profile picker instead of SDDM.
 systemctl disable sddm.service 2>/dev/null || true
 systemctl enable greetd.service
-chmod 755 /usr/libexec/urax/svc/*
+chmod 755 /usr/libexec/urax/svc/* /usr/libexec/urax/urax-notifyd
+# Our notification server replaces Plasma's (plasmashell is masked below).
+systemctl --global enable urax-notifyd.service
 
 # Which image this system updates from. urax-update reads it; switching channel rewrites
 # the bootc origin, not this file.

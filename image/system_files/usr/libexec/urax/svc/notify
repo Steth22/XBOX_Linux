@@ -1,0 +1,94 @@
+#!/usr/bin/python3
+"""svc/notify: shell side of urax-notifyd, plus the camera/microphone in-use check.
+
+Ops: wait {"after"} | action {"id","key"} | close {"id"} -> forwarded to urax-notifyd
+     privacy                  -> {"mic": [apps], "cam": [apps]} recording right now (PipeWire)
+     whatsnew                 -> {"version", "changelog", "seen"} after a system update
+     whatsnew-seen            -> remember that the user pressed OK
+"""
+import json
+import os
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+PREFS = Path.home() / '.config' / 'uraxos' / 'prefs.json'
+
+
+def daemon(req: dict) -> dict:
+    path = Path(os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}')) / 'urax' / 'notify.sock'
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(30)
+        s.connect(str(path))
+        s.sendall(json.dumps(req).encode() + b'\n')
+        return json.loads(s.makefile('rb').readline())
+
+
+def privacy() -> dict:
+    """Apps capturing audio or video now: PipeWire input streams that are running."""
+    try:
+        dump = json.loads(subprocess.run(['pw-dump'], capture_output=True, text=True, timeout=5).stdout or '[]')
+    except (subprocess.TimeoutExpired, FileNotFoundError, ValueError):
+        dump = []
+    mic, cam = set(), set()
+    for obj in dump:
+        info = obj.get('info') or {}
+        props = info.get('props') or {}
+        cls = props.get('media.class', '')
+        if info.get('state') != 'running':
+            continue
+        name = props.get('application.name') or props.get('node.name') or 'An app'
+        if cls == 'Stream/Input/Audio':
+            mic.add(name)
+        elif cls == 'Stream/Input/Video':
+            cam.add(name)
+    return {'mic': sorted(mic), 'cam': sorted(cam)}
+
+
+def prefs() -> dict:
+    try:
+        return json.loads(PREFS.read_text())
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def image_version() -> str:
+    try:
+        for line in Path('/usr/share/uraxos/image.env').read_text().splitlines():
+            if line.startswith('URAX_VERSION='):
+                return line.split('=', 1)[1]
+    except FileNotFoundError:
+        pass
+    return ''
+
+
+def main():
+    req = json.load(sys.stdin)
+    op = req.get('op')
+    if op in ('wait', 'action', 'close'):
+        out = daemon(req)
+    elif op == 'privacy':
+        out = {'ok': True, 'result': privacy()}
+    elif op == 'whatsnew':
+        ver = image_version()
+        log = Path('/usr/share/uraxos/CHANGELOG.md')
+        out = {'ok': True, 'result': {
+            'version': ver, 'seen': prefs().get('seenVersion') == ver,
+            'changelog': log.read_text() if log.exists() else ''}}
+    elif op == 'whatsnew-seen':
+        p = prefs()
+        p['seenVersion'] = image_version()
+        PREFS.parent.mkdir(parents=True, exist_ok=True)
+        PREFS.write_text(json.dumps(p))
+        out = {'ok': True}
+    else:
+        out = {'ok': False, 'error': 'unknown op'}
+    print(json.dumps(out))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as e:
+        print(json.dumps({'ok': False, 'error': f'{type(e).__name__}: {e}'}))

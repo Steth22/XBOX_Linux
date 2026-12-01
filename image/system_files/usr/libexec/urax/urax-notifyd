@@ -1,0 +1,143 @@
+#!/usr/bin/python3
+"""urax-notifyd: the notification server of a UraxOS session.
+
+Plasma's own shell is masked (our PC Mode replaces it), so this daemon owns
+org.freedesktop.Notifications: every app (Discord, Steam, browsers, KDE Connect...) sends its
+notifications here. The shell surfaces pick them up through svc/notify, which talks to the
+local socket $XDG_RUNTIME_DIR/urax/notify.sock:
+
+  {"op": "wait", "after": N}      -> notifications with id > N (blocks up to 25 s)
+  {"op": "action", "id", "key"}  -> ActionInvoked to the app ("default" = clicked)
+  {"op": "close", "id"}          -> NotificationClosed (reason 2: dismissed)
+"""
+import json
+import os
+import socket
+import threading
+import time
+from pathlib import Path
+
+from gi.repository import Gio, GLib
+
+IFACE = """
+<node><interface name="org.freedesktop.Notifications">
+ <method name="Notify"><arg type="s" direction="in"/><arg type="u" direction="in"/>
+  <arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/>
+  <arg type="as" direction="in"/><arg type="a{sv}" direction="in"/><arg type="i" direction="in"/>
+  <arg type="u" direction="out"/></method>
+ <method name="CloseNotification"><arg type="u" direction="in"/></method>
+ <method name="GetCapabilities"><arg type="as" direction="out"/></method>
+ <method name="GetServerInformation"><arg type="s" direction="out"/><arg type="s" direction="out"/>
+  <arg type="s" direction="out"/><arg type="s" direction="out"/></method>
+ <signal name="NotificationClosed"><arg type="u"/><arg type="u"/></signal>
+ <signal name="ActionInvoked"><arg type="u"/><arg type="s"/></signal>
+</interface></node>"""
+
+KEEP = 50
+items = []           # newest last
+next_id = 1
+cond = threading.Condition()
+bus = None
+
+
+def kind_of(app: str, hints: dict) -> str:
+    cat = str(hints.get('category', '')).lower()
+    a = app.lower()
+    if cat.startswith('im') or any(w in a for w in ('discord', 'telegram', 'whatsapp', 'kde connect', 'signal')):
+        return 'msg'
+    if 'youtube' in a or cat.startswith('video'):
+        return 'vid'
+    return 'sys'
+
+
+def on_call(conn, sender, path, iface, method, params, invocation):
+    global next_id
+    if method == 'Notify':
+        app, replaces, icon, summary, body, actions, hints, timeout = params.unpack()
+        with cond:
+            nid = replaces or next_id
+            if not replaces:
+                next_id += 1
+            items[:] = [i for i in items if i['id'] != nid]
+            items.append({
+                'id': nid, 'app': app or 'System', 't': summary, 'x': body, 'icon': icon,
+                'ty': kind_of(app, hints), 'actions': dict(zip(actions[::2], actions[1::2])),
+                'src': 'phone' if 'kde connect' in (app or '').lower() else 'app',
+                'urgent': hints.get('urgency') == 2, 'at': int(time.time() * 1000),
+            })
+            del items[:-KEEP]
+            cond.notify_all()
+        invocation.return_value(GLib.Variant('(u)', (nid,)))
+    elif method == 'CloseNotification':
+        (nid,) = params.unpack()
+        emit_closed(nid, 3)
+        invocation.return_value(None)
+    elif method == 'GetCapabilities':
+        invocation.return_value(GLib.Variant('(as)', (['body', 'actions', 'persistence'],)))
+    elif method == 'GetServerInformation':
+        invocation.return_value(GLib.Variant('(ssss)', ('UraxOS', 'UraxOS', '1.0', '1.2')))
+
+
+def emit(signal, fmt, args):
+    GLib.idle_add(lambda: bus.emit_signal(None, '/org/freedesktop/Notifications',
+                                          'org.freedesktop.Notifications', signal,
+                                          GLib.Variant(fmt, args)) and False)
+
+
+def emit_closed(nid, reason):
+    emit('NotificationClosed', '(uu)', (nid, reason))
+
+
+def serve_socket():
+    run = Path(os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}')) / 'urax'
+    run.mkdir(parents=True, exist_ok=True)
+    path = run / 'notify.sock'
+    if path.exists():
+        path.unlink()
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(str(path))
+    os.chmod(path, 0o600)
+    srv.listen(8)
+    while True:
+        conn, _ = srv.accept()
+        threading.Thread(target=client, args=(conn,), daemon=True).start()
+
+
+def client(conn):
+    with conn, conn.makefile('rwb') as f:
+        try:
+            req = json.loads(f.readline() or b'{}')
+            op = req.get('op')
+            if op == 'wait':
+                after = int(req.get('after', 0))
+                with cond:
+                    cond.wait_for(lambda: any(i['id'] > after for i in items), timeout=25)
+                    out = [i for i in items if i['id'] > after]
+                reply = {'ok': True, 'result': out}
+            elif op == 'action':
+                emit('ActionInvoked', '(us)', (int(req['id']), str(req.get('key', 'default'))))
+                reply = {'ok': True}
+            elif op == 'close':
+                emit_closed(int(req['id']), 2)
+                reply = {'ok': True}
+            else:
+                reply = {'ok': False, 'error': 'unknown op'}
+        except Exception as e:
+            reply = {'ok': False, 'error': type(e).__name__}
+        f.write(json.dumps(reply).encode() + b'\n')
+        f.flush()
+
+
+def main():
+    global bus
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+    node = Gio.DBusNodeInfo.new_for_xml(IFACE)
+    bus.register_object('/org/freedesktop/Notifications', node.interfaces[0], on_call, None, None)
+    Gio.bus_own_name_on_connection(bus, 'org.freedesktop.Notifications',
+                                   Gio.BusNameOwnerFlags.REPLACE, None, None)
+    threading.Thread(target=serve_socket, daemon=True).start()
+    GLib.MainLoop().run()
+
+
+if __name__ == '__main__':
+    main()
