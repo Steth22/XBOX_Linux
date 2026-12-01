@@ -261,10 +261,10 @@
       if (!r.ok) { toast('That display mode did not work'); loadDisp(); return; }
       let left = 15, t;
       const revert = () => { clearInterval(t); dgClose(); st('display-set', { output: DISP.name, mode: prev }).then(loadDisp); };
-      dgOpen({ t: 'Keep these display settings?', x: 'Going back in ' + left + ' s', btns: [
+      dgOpen({ t: 'Keep these display settings?', html: () => 'Going back in ' + left + ' s', btns: [
         { t: 'Keep', f() { clearInterval(t); dgClose(); loadDisp(); } },
         { t: 'Go back', dn: 1, f: revert }] });
-      t = setInterval(() => { if (--left <= 0) revert(); else { dgC.x = 'Going back in ' + left + ' s'; dgDraw(); } }, 1000);
+      t = setInterval(() => { if (--left <= 0) revert(); else dgDraw(); }, 1000);
     });
   }
   const curMode = () => DISP && DISP.current;
@@ -369,6 +369,28 @@
       nNotify({ app: 'Prayer times', ty: 'sys', t: k, x: 'It is time for ' + k + ' prayer • ' + S.pcity });
     });
   }, 20000);
+
+  // 14) First sign-in on a PC that also has Windows: offer to copy files over (read-only).
+  U.svc('session', { op: 'prefs-get' }).then(r => {
+    if (r.ok && r.result && r.result.winImportAsked) return;
+    pref('winImportAsked', true);
+    U.svc('windows-import', { op: 'detect' }).then(d => {
+      const wins = (d.ok && d.result || []).filter(w => w.users.length);
+      if (!wins.length) return;
+      const w = wins[0];
+      const run = user => {
+        toast('Copying your files from Windows…');
+        U.svc('windows-import', { op: 'import', dev: w.dev, user, what: ['pictures', 'documents', 'desktop', 'music', 'videos', 'wallpaper'] }).then(x => {
+          if (!x.ok) { toast(x.error || 'Import failed'); return; }
+          const n = Object.values(x.result.counts).reduce((a, b) => a + b, 0);
+          nNotify({ app: 'System', ty: 'sys', t: 'Import from Windows finished', x: n + ' files copied to "From Windows"' });
+        });
+      };
+      nNotify({ app: 'System', ty: 'sys', t: 'Windows found on this PC', x: 'Copy your pictures, documents and wallpaper?', sticky: 1,
+        open: () => dgOpen({ t: 'Import from Windows', x: 'Nothing on Windows is changed. Choose the Windows account:', list: true,
+          btns: w.users.map(u => ({ t: u, f() { dgClose(); run(u); } })).concat([{ t: 'Not now', dn: 1, f() { dgClose(); } }]) }) });
+    });
+  });
 
   wifiConnect = n => connect(n, '');
   wifiJoin = function (n) {

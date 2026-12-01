@@ -19,8 +19,47 @@
   const ready = loadProfiles();
 
   // Power on by itself, then the design shows the boot animation and the profile picker.
+  // A fresh install (no profiles yet) goes through first-time setup instead.
   const _showUsers = showUsers;
-  showUsers = function () { ready.then(() => _showUsers()); };
+  let setupDone = false;
+  showUsers = function () {
+    ready.then(() => {
+      if (!accounts.length && !setupDone) { setupDone = true; firstRun(); return; }
+      _showUsers();
+    });
+  };
+
+  // ---- first-time setup: welcome, internet, first profile (the administrator) ----
+  function firstRun() {
+    setS('users');
+    dgOpen({ t: 'Welcome to UraxOS', x: "Let's get you set up. It takes a minute.", btns: [
+      { t: 'Start', f() { dgClose(); setTimeout(netStep, 250); } }] });
+  }
+  function netStep() {
+    U.net(o => {
+      const online = o && (o.wired === 'connected' || o.current);
+      if (online) { profileStep(o.current ? 'Connected to ' + o.current : 'Connected by cable'); return; }
+      const nets = ((o && o.nets) || []).slice(0, 8);
+      dgOpen({ t: 'Connect to the internet', x: nets.length ? 'Pick your Wi-Fi network.' : 'No Wi-Fi networks found. You can connect later in Settings.', list: true, btns: nets.map(n => ({
+        t: n.s, r: n.lock ? 'Secured' : 'Open',
+        f() { dgClose(); setTimeout(() => wifiAsk(n), 220); } })).concat([
+        { t: 'Scan again', f() { dgClose(); setTimeout(netStep, 220); } },
+        { t: 'Skip for now', dn: 1, f() { dgClose(); setTimeout(() => profileStep(''), 220); } }]) });
+    });
+  }
+  function wifiAsk(n) {
+    const go = pw => { toast('Connecting to ' + n.s + '…'); U.wifiConnect(n.s, pw, r => {
+      if (r === 'ok') profileStep('Connected to ' + n.s);
+      else { toast('Could not connect to ' + n.s); netStep(); } }); };
+    if (!n.lock) { go(''); return; }
+    dgOpen({ t: n.s, x: 'Enter the network password', input: { ph: 'Password', pw: 1 }, btns: [
+      { t: 'Connect', f() { const v = $('#dgin').value; if (v.length < 8) { dgC.err = 'Wi-Fi passwords have at least 8 characters.'; dgDraw(); return; } dgClose(); go(v); } },
+      { t: 'Back', dn: 1, f() { dgClose(); setTimeout(netStep, 220); } }] });
+  }
+  function profileStep(net) {
+    dgOpen({ t: 'Create your profile', x: (net ? net + '. ' : '') + 'The first profile is the administrator: it can install updates and manage other profiles.', btns: [
+      { t: 'Continue', f() { dgClose(); setTimeout(openNew, 220); } }] });
+  }
   const pw = document.getElementById('pw');
   if (pw) setTimeout(() => pw.click(), 300);
 

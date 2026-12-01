@@ -1,0 +1,110 @@
+#!/usr/bin/python3
+"""svc/windows-import: copy your things from a Windows installation on the same PC.
+
+Read-only: the Windows partition is mounted read-only through UDisks and nothing on it
+is changed. Wi-Fi passwords cannot be imported (Windows encrypts them per machine).
+
+Ops:
+  detect                          -> [{"dev", "label", "users": [names]}]
+  import {"dev", "user", "what": ["pictures", "documents", "desktop", "music", "videos", "wallpaper"]}
+                                  -> copies into ~/From Windows/<folder>, returns counts
+"""
+import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+FOLDERS = {'pictures': 'Pictures', 'documents': 'Documents', 'desktop': 'Desktop',
+           'music': 'Music', 'videos': 'Videos'}
+SKIP_USERS = {'Public', 'Default', 'Default User', 'All Users', 'defaultuser0', 'WDAGUtilityAccount'}
+
+
+def sh(*cmd, timeout=30):
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    return r.returncode, r.stdout.strip()
+
+
+def ntfs_parts():
+    _, out = sh('lsblk', '-J', '-o', 'PATH,FSTYPE,LABEL,MOUNTPOINT,SIZE')
+    parts = []
+
+    def walk(nodes):
+        for n in nodes:
+            if n.get('fstype') == 'ntfs':
+                parts.append(n)
+            walk(n.get('children') or [])
+    walk(json.loads(out).get('blockdevices', []))
+    return parts
+
+
+def mount(dev):
+    for p in ntfs_parts():
+        if p['path'] == dev and p.get('mountpoint'):
+            return Path(p['mountpoint'])
+    code, out = sh('udisksctl', 'mount', '--no-user-interaction', '-b', dev, '-o', 'ro')
+    m = re.search(r' at (.+?)\.?$', out)
+    return Path(m.group(1)) if code == 0 and m else None
+
+
+def detect():
+    found = []
+    for p in ntfs_parts():
+        root = mount(p['path'])
+        users = root / 'Users' if root else None
+        if users and users.is_dir():
+            names = [u.name for u in users.iterdir() if u.is_dir() and u.name not in SKIP_USERS]
+            found.append({'dev': p['path'], 'label': p.get('label') or 'Windows', 'size': p.get('size'), 'users': names})
+    return found
+
+
+def do_import(dev, user, what):
+    if not re.fullmatch(r'/dev/[\w/-]+', dev or '') or '/' in (user or '/') or user.startswith('.'):
+        return {'ok': False, 'error': 'bad request'}
+    root = mount(dev)
+    if not root:
+        return {'ok': False, 'error': 'could not open the Windows drive'}
+    src = root / 'Users' / user
+    dest = Path.home() / 'From Windows'
+    counts = {}
+    for key in what:
+        if key in FOLDERS and (src / FOLDERS[key]).is_dir():
+            target = dest / FOLDERS[key]
+            n = 0
+            for f in (src / FOLDERS[key]).rglob('*'):
+                if f.is_file() and not f.is_symlink():
+                    t = target / f.relative_to(src / FOLDERS[key])
+                    t.parent.mkdir(parents=True, exist_ok=True)
+                    try:
+                        shutil.copy2(f, t)
+                        n += 1
+                    except OSError:
+                        pass
+            counts[key] = n
+        elif key == 'wallpaper':
+            wp = src / 'AppData' / 'Roaming' / 'Microsoft' / 'Windows' / 'Themes' / 'TranscodedWallpaper'
+            if wp.is_file():
+                out = Path.home() / 'Pictures' / 'Windows wallpaper.jpg'
+                out.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(wp, out)
+                counts['wallpaper'] = 1
+    return {'ok': True, 'result': {'counts': counts, 'folder': str(dest)}}
+
+
+def main():
+    r = json.load(sys.stdin)
+    if r.get('op') == 'detect':
+        out = {'ok': True, 'result': detect()}
+    elif r.get('op') == 'import':
+        out = do_import(r.get('dev'), r.get('user'), r.get('what') or [])
+    else:
+        out = {'ok': False, 'error': 'unknown op'}
+    print(json.dumps(out))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as e:
+        print(json.dumps({'ok': False, 'error': f'{type(e).__name__}: {e}'}))
