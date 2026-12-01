@@ -1,0 +1,11 @@
+[Unit]
+Description=UraxOS: apply per-game settings to Steam before it starts
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'echo "{\\"op\\": \\"steam-prep\\"}" | /usr/libexec/urax/svc/games'
+
+[Install]
+WantedBy=graphical-session.target

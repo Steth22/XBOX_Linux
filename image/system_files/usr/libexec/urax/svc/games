@@ -1,0 +1,158 @@
+#!/usr/bin/python3
+"""svc/games: per-game settings (App Library > Game settings).
+
+Ops:
+  get {id}            the saved settings of one game (Steam appid or library key)
+  set {id, cfg}       save them; Steam games pick them up through `urax-run %command%`
+  steam-prep          give every installed Steam game the launch option `urax-run %command%`
+                      and apply Proton choices. Only while Steam is closed (Steam rewrites its
+                      config on exit); runs at sign-in before Steam starts.
+"""
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+HOME = Path.home()
+DIR = HOME / '.config' / 'uraxos' / 'games'
+STEAM = next((p for p in (HOME / '.local/share/Steam', HOME / '.steam/steam') if (p / 'config').exists()), None)
+KEYS = {'pad', 'perf', 'res', 'fps', 'proton', 'overlay', 'fsr', 'fg'}
+LAUNCH = 'urax-run %command%'
+PROTON = {'Proton (official)': '', 'Proton-GE': 'GE-Proton', 'Native': 'native'}
+
+
+def safe_id(i):
+    i = str(i)
+    return re.sub(r'[^\w.-]', '_', i)[:80]
+
+
+def get(i):
+    f = DIR / f'{safe_id(i)}.json'
+    try:
+        return json.loads(f.read_text())
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def put(i, cfg):
+    cfg = {k: str(v) for k, v in (cfg or {}).items() if k in KEYS}
+    DIR.mkdir(parents=True, exist_ok=True)
+    (DIR / f'{safe_id(i)}.json').write_text(json.dumps(cfg))
+    return cfg
+
+
+# ---- tiny VDF (Valve KeyValues text) reader/writer ----
+
+def vdf_load(text):
+    tokens = re.findall(r'"((?:[^"\\]|\\.)*)"|([{}])', text)
+    pos = 0
+
+    def obj():
+        nonlocal pos
+        d = {}
+        while pos < len(tokens):
+            s, br = tokens[pos]
+            if br == '}':
+                pos += 1
+                return d
+            pos += 1
+            v, vbr = tokens[pos]
+            if vbr == '{':
+                pos += 1
+                d[s] = obj()
+            else:
+                pos += 1
+                d[s] = v
+        return d
+    return obj()
+
+
+def vdf_dump(d, ind=0):
+    out = []
+    for k, v in d.items():
+        if isinstance(v, dict):
+            out.append('\t' * ind + f'"{k}"\n' + '\t' * ind + '{\n' + vdf_dump(v, ind + 1) + '\t' * ind + '}\n')
+        else:
+            out.append('\t' * ind + f'"{k}"\t\t"{v}"\n')
+    return ''.join(out)
+
+
+def steam_running():
+    return subprocess.run(['pgrep', '-x', 'steam'], capture_output=True).returncode == 0
+
+
+def installed_appids():
+    ids = set()
+    libs = [STEAM / 'steamapps'] if STEAM else []
+    vdf = STEAM / 'steamapps' / 'libraryfolders.vdf' if STEAM else None
+    if vdf and vdf.exists():
+        libs += [Path(p) / 'steamapps' for p in re.findall(r'"path"\s+"([^"]+)"', vdf.read_text(errors='ignore'))]
+    libs.append(Path('/var/lib/urax/games/steamapps'))
+    for lib in libs:
+        for acf in lib.glob('appmanifest_*.acf'):
+            ids.add(acf.stem.split('_', 1)[1])
+    return ids
+
+
+def steam_prep():
+    if not STEAM:
+        return {'ok': True, 'result': 'no Steam'}
+    if steam_running():
+        return {'ok': False, 'error': 'Steam is running'}
+    ids = installed_appids()
+    changed = 0
+    for cfg in (STEAM / 'userdata').glob('*/config/localconfig.vdf'):
+        data = vdf_load(cfg.read_text(errors='ignore'))
+        root = next(iter(data.values()), {})
+        apps = root.setdefault('Software', {}).setdefault('Valve', {}).setdefault('Steam', {}).setdefault('apps', {})
+        for i in ids:
+            a = apps.setdefault(i, {})
+            cur = a.get('LaunchOptions', '')
+            if 'urax-run' not in cur:  # keep the person's own options, wrapped by ours
+                a['LaunchOptions'] = LAUNCH if not cur else cur.replace('%command%', LAUNCH) if '%command%' in cur else f'{LAUNCH} {cur}'
+                changed += 1
+        cfg.with_suffix('.vdf.urax-bak').write_text(cfg.read_text(errors='ignore'))
+        cfg.write_text(vdf_dump(data))
+    # Compatibility layer per game: config.vdf CompatToolMapping
+    conf = STEAM / 'config' / 'config.vdf'
+    if conf.exists():
+        data = vdf_load(conf.read_text(errors='ignore'))
+        root = next(iter(data.values()), {})
+        mp = root.setdefault('Software', {}).setdefault('Valve', {}).setdefault('Steam', {}).setdefault('CompatToolMapping', {})
+        ge = sorted((STEAM / 'compatibilitytools.d').glob('GE-Proton*')) if (STEAM / 'compatibilitytools.d').exists() else []
+        for i in ids:
+            choice = get(i).get('proton')
+            if choice == 'Proton-GE' and ge:
+                mp[i] = {'name': ge[-1].name, 'config': '', 'priority': '250'}
+            elif choice == 'Proton (official)' and i in mp:
+                del mp[i]
+        conf.write_text(vdf_dump(data))
+    return {'ok': True, 'result': {'games': len(ids), 'changed': changed}}
+
+
+def main():
+    r = json.load(sys.stdin)
+    op = r.get('op')
+    if op == 'get':
+        out = {'ok': True, 'result': get(r.get('id', ''))}
+    elif op == 'set':
+        cfg = put(r.get('id', ''), r.get('cfg'))
+        note = None
+        if 'proton' in cfg and steam_running():
+            note = 'The compatibility layer changes the next time Steam starts'
+        else:
+            steam_prep()
+        out = {'ok': True, 'result': {'cfg': cfg, 'note': note}}
+    elif op == 'steam-prep':
+        out = steam_prep()
+    else:
+        out = {'ok': False, 'error': 'unknown op'}
+    print(json.dumps(out))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as e:
+        print(json.dumps({'ok': False, 'error': f'{type(e).__name__}: {e}'}))

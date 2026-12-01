@@ -18,6 +18,9 @@ systemctl enable greetd.service
 chmod 755 /usr/libexec/urax/svc/* /usr/libexec/urax/urax-notifyd
 # Our notification server replaces Plasma's (plasmashell is masked below).
 systemctl --global enable urax-notifyd.service
+# Per-game settings: Steam games start through urax-run (prepared at sign-in, before Steam).
+systemctl --global enable urax-steam-prep.service
+chmod 755 /usr/bin/urax-run
 
 # Which image this system updates from. urax-update reads it; switching channel rewrites
 # the bootc origin, not this file.

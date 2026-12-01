@@ -484,6 +484,35 @@
   if (wi) wi.innerHTML = '<svg viewBox="0 0 24 24">' + FICO + '</svg>';
   setTimeout(() => loadFriends(), 5000);
 
+  // 17) Per-game settings (App Library > Game settings), applied by urax-run at launch.
+  LCFG.push(['overlay', 'Performance overlay', ['Off', 'FPS', 'Full']],
+    ['fsr', 'FSR upscaling', ['Off', 'On']],
+    ['fg', 'Frame generation', ['Off', '2x', '3x']]);
+  const GDEF = { pad: 'Default', perf: 'Balanced', res: 'Auto', fps: 'No limit', proton: 'Proton (official)', overlay: 'Off', fsr: 'Off', fg: 'Off' };
+  const gid = it => it.sid || it.key || it.n;
+  const _libToggleSet = libToggleSet;
+  libToggleSet = function () {
+    const it = libDet;
+    if (!it || libSetOpen) { _libToggleSet(); return; }
+    U.svc('games', { op: 'get', id: gid(it) }).then(r => {
+      it.cfg = Object.assign({}, GDEF, (r.ok && r.result) || {});
+      _libToggleSet();
+    });
+  };
+  const _libSetCycle = libSetCycle;
+  libSetCycle = function (dx) {
+    _libSetCycle(dx);
+    const it = libDet, row = LCFG[libSi];
+    if (!it || !it.cfg) return;
+    if (row[0] === 'fg' && it.cfg.fg !== 'Off') toast('Frame generation needs Lossless Scaling on Steam');
+    if (row[0] === 'pad' && it.cfg.pad !== 'Default') toast('Controller layouts are edited in Steam Input for now');
+    clearTimeout(libSetCycle.t);
+    libSetCycle.t = setTimeout(() => U.svc('games', { op: 'set', id: gid(it), cfg: it.cfg }).then(r => {
+      if (!r.ok) toast('Could not save the game settings');
+      else if (r.result.note) toast(r.result.note);
+    }), 600);
+  };
+
   wifiConnect = n => connect(n, '');
   wifiJoin = function (n) {
     if (!n.lock || n.saved) { connect(n, ''); return; }

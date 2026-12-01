@@ -1,0 +1,59 @@
+#!/bin/bash
+# urax-run: starts a game with its UraxOS per-game settings (App Library > Game settings).
+# Steam games get it automatically as their launch option:  urax-run %command%
+#   performance mode -> power profile while the game runs (restored after)
+#   frame limit / overlay -> MangoHud;  resolution / FSR -> gamescope;  frame generation -> lsfg-vk
+set -u
+APPID="${SteamAppId:-${STEAM_COMPAT_APP_ID:-}}"
+PROFILE="$HOME/.config/uraxos/games/${APPID:-none}.json"
+
+get() {  # get KEY DEFAULT
+  [ -f "$PROFILE" ] || { echo "$2"; return; }
+  python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], sys.argv[3]))' "$PROFILE" "$1" "$2" 2>/dev/null || echo "$2"
+}
+
+[ -f "$PROFILE" ] || exec "$@"
+
+perf=$(get perf Balanced); fps=$(get fps 'No limit'); overlay=$(get overlay Off)
+res=$(get res Auto); fsr=$(get fsr Off); fg=$(get fg Off)
+
+# Performance mode for this game only.
+prev=$(powerprofilesctl get 2>/dev/null || echo balanced)
+case "$perf" in
+  Saver) powerprofilesctl set power-saver 2>/dev/null ;;
+  Performance) powerprofilesctl set performance 2>/dev/null ;;
+  *) powerprofilesctl set balanced 2>/dev/null ;;
+esac
+trap 'powerprofilesctl set "$prev" 2>/dev/null' EXIT
+
+# Frame limit and overlay through MangoHud.
+mh=()
+[ "$fps" != "No limit" ] && mh+=("fps_limit=$fps")
+case "$overlay" in
+  FPS) mh+=("preset=1") ;;
+  Full) mh+=("preset=3") ;;
+  *) mh+=("no_display") ;;
+esac
+if [ "$fps" != "No limit" ] || [ "$overlay" != "Off" ]; then
+  export MANGOHUD=1
+  MANGOHUD_CONFIG=$(IFS=,; echo "${mh[*]}"); export MANGOHUD_CONFIG
+fi
+
+# Frame generation (lsfg-vk; needs Lossless Scaling owned on Steam).
+case "$fg" in
+  2x) export ENABLE_LSFG=1 LSFG_MULTIPLIER=2 ;;
+  3x) export ENABLE_LSFG=1 LSFG_MULTIPLIER=3 ;;
+esac
+
+# Resolution / FSR through gamescope (the game renders smaller, gamescope scales to the screen).
+if [ "$res" != "Auto" ] || [ "$fsr" = "On" ]; then
+  case "$res" in 720p) w=1280 h=720 ;; 1080p) w=1920 h=1080 ;; 1440p) w=2560 h=1440 ;; *) w=0 h=0 ;; esac
+  gs=(gamescope -f)
+  [ "$w" -gt 0 ] && gs+=(-w "$w" -h "$h")
+  [ "$fsr" = "On" ] && gs+=(-F fsr)
+  [ "$fps" != "No limit" ] && gs+=(-r "$fps")
+  "${gs[@]}" -- "$@"
+  exit $?
+fi
+
+"$@"
