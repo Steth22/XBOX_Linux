@@ -45,6 +45,8 @@ FILES = [
  ("StarterPlayer/StarterPlayerScripts/Client/Icons","ModuleScript","client/Icons.lua"),
  ("StarterPlayer/StarterPlayerScripts/Client/ItemView","ModuleScript","client/ItemView.lua"),
  ("StarterPlayer/StarterPlayerScripts/Client/MapImage","ModuleScript","client/MapImage.lua"),
+ ("StarterPlayer/StarterPlayerScripts/Client/CameraRig","ModuleScript","client/CameraRig.lua"),
+ ("StarterPlayer/StarterPlayerScripts/Client/Held","ModuleScript","client/Held.lua"),
  ("StarterPlayer/StarterPlayerScripts/Client/Effects","ModuleScript","client/Effects.lua"),
  ("StarterPlayer/StarterPlayerScripts/Client/LobbyUI","ModuleScript","client/LobbyUI.lua"),
  ("StarterPlayer/StarterPlayerScripts/Client/WorldUI","ModuleScript","client/WorldUI.lua"),
@@ -88,6 +90,8 @@ end
 local sp = game:GetService("StarterPlayer")
 pcall(function() sp.LoadCharacterAppearance = false end)
 pcall(function() sp.GameSettingsAvatar = Enum.GameAvatarType.R15 end)
+-- the camera is fixed (client/CameraRig.lua): no Shift Lock for PC players
+pcall(function() sp.EnableMouseLockOption = false end)
 pcall(function() workspace.StreamingEnabled = true end)
 pcall(function() game:GetService("StarterGui").ScreenOrientation = Enum.ScreenOrientation.LandscapeSensor end)
 local out = {}

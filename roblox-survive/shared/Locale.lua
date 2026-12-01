@@ -42,6 +42,7 @@ L.ar = {
 	accept = "قبول", decline = "رفض", deleted = "تم الحذف", confirmDelete = "اضغط مرة أخرى للحذف", roomsCount = "غرفك %d/%d",
 	mob_boar = "خنزير بري", mob_bear = "دب", mob_spider = "عنكبوت", mob_alpha = "زعيم الذئاب",
 	bossSpawnX = "ظهر %s!", bossDownX = "سقط %s!",
+	toOff = "لليد الثانية", camBack = "الكاميرا: خلف اللاعب", camTop = "الكاميرا: من الأعلى",
 	dragTip = "اسحب لتبديل الأماكن، أو اضغط للخيارات", drop1 = "رمي 1", dropAll = "رمي الكل", split = "تقسيم", dragHere = "اسحب هنا للرمي",
 
 	cat_special = "نوادر", cat_potions = "جرعات", o_black = "التاجر السري", p_sleep = "نَم", o_bed = "سرير",
@@ -130,6 +131,7 @@ L.en = {
 	accept = "Accept", decline = "Decline", deleted = "Deleted", confirmDelete = "Tap again to delete", roomsCount = "Your rooms %d/%d",
 	mob_boar = "Boar", mob_bear = "Bear", mob_spider = "Spider", mob_alpha = "Alpha Wolf",
 	bossSpawnX = "%s has appeared!", bossDownX = "%s has fallen!",
+	toOff = "To off hand", camBack = "Camera: behind", camTop = "Camera: above",
 	dragTip = "Drag to move, tap for options", drop1 = "Drop 1", dropAll = "Drop all", split = "Split", dragHere = "Drag here to drop",
 
 	cat_special = "Rare", cat_potions = "Potions", o_black = "Secret Trader", p_sleep = "Sleep", o_bed = "Bed",

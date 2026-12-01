@@ -35,6 +35,7 @@ local remotes
 local serverCode = nil
 local serverRec = nil -- the room record (owner, settings, bans)
 local select -- forward
+local useHeld -- forward
 local applyStats -- forward
 local selected = {} -- [Player] = hotbar index
 local cooldown = {} -- [Player] = { [key] = clock }
@@ -50,6 +51,13 @@ local makeBed -- defined with the placing code
 local enchantHit, sharpMult -- defined with the swing code
 local awaitingReady = {} -- [Player] = true until their loading screen has finished
 local lamp = {} -- [Player] = hotbar/bag slot of the lantern hanging in the left hand
+-- the off hand holds a light (it hangs in the left hand and burns down) or food (eaten with a right click)
+local function offIsLight(inv)
+	if not inv.off then return false end -- an empty off hand is false, not nil
+	local d = Items.get(inv.off.id)
+	return d ~= nil and d.kind == "light"
+end
+local function fitsOff(d) return d ~= nil and (d.kind == "light" or d.kind == "food" or d.kind == "heal") end
 local deathBag = {} -- [Player] = { model, x, z } items left where the player died
 local mapDirty = {} -- [Player] = explored cells changed since the last send
 
@@ -659,6 +667,52 @@ local function place(player, index, def, id)
 	if not room.inv.slots[index] then select(player, 0) else push(player) end
 end
 
+-- uses the held item of hotbar slot `index` (eat, drink, place, wear); a tap / left click on the tool, or a
+-- right click (actions.use). Returns true if something was used.
+function useHeld(player, r, index, def, id)
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then return false end
+	if def.kind == "food" or def.kind == "heal" then
+		if not cd(player, "eat", 0.8) then return false end
+		if Inventory.removeSlot(r.inv, index, 1) then
+			ctx.fx("anim", char, def.kind == "heal" and "heal" or "eat")
+			if def.hunger then r.hunger = math.min(100, r.hunger + def.hunger) end
+			local heal = (def.heal or 0) * (def.kind == "heal" and (1 + 0.1 * skill(player, "aid")) or 1)
+			hum.Health = math.min(hum.MaxHealth, hum.Health + heal)
+			if not r.inv.slots[index] then select(player, 0) else push(player) end
+			return true
+		end
+	elseif def.kind == "place" then
+		place(player, index, def, id)
+		return true
+	elseif def.kind == "potion" then
+		if not cd(player, "drink", 1) then return false end
+		if Inventory.removeSlot(r.inv, index, 1) then
+			buffs[player] = buffs[player] or {}
+			buffs[player][def.buff] = os.clock() + def.time
+			ctx.fx("anim", char, "eat")
+			ctx.fx("skillUp", char)
+			notify(player, "drank", id)
+			applyStats(player)
+			if not r.inv.slots[index] then select(player, 0) else push(player) end
+			return true
+		end
+	elseif def.kind == "armor" then
+		if not cd(player, "wear", 0.8) then return false end
+		local old = r.inv.armor
+		r.inv.slots[index] = false
+		r.inv.armor = id
+		if old then Inventory.add(r.inv, old, 1) end
+		Appearance.armor(char, def.color, def.mat, id)
+		ctx.fx("anim", char, "place")
+		notify(player, "armorOn")
+		select(player, 0)
+		return true
+	end
+	return false
+end
+
 function select(player, index)
 	local room = Data.room(player)
 	if not room then return end
@@ -673,11 +727,17 @@ function select(player, index)
 			if sl.n > 1 then
 				sl.n -= 1
 				if prev then
-					local rest = Inventory.add(room.inv, prev.id, 1, prev.d)
-					if rest > 0 then room.inv.off = prev sl.n += 1 notify(player, "bagFull") push(player) return end
+					-- the whole of what the off hand held (food can be a stack) goes back in the bag
+					local rest = Inventory.add(room.inv, prev.id, prev.n or 1, prev.d, prev.e)
+					if rest > 0 then
+						-- no room: put back what did fit and undo
+						local put = (prev.n or 1) - rest
+						if put > 0 then Inventory.remove(room.inv, prev.id, put) end
+						room.inv.off = prev sl.n += 1 notify(player, "bagFull") push(player) return
+					end
 				end
 			else
-				room.inv.slots[i] = prev and { id = prev.id, n = 1, d = prev.d, e = prev.e } or false
+				room.inv.slots[i] = prev and { id = prev.id, n = prev.n or 1, d = prev.d, e = prev.e } or false
 			end
 			lamp[player] = true
 			setLamp(player, true)
@@ -745,41 +805,7 @@ function select(player, index)
 			local r = Data.room(player)
 			local cur = r and r.inv.slots[index]
 			if not cur or cur.id ~= id or selected[player] ~= index then return end
-			if def.kind == "tool" then
-				swing(player, index, def)
-			elseif def.kind == "food" or def.kind == "heal" then
-				if not cd(player, "eat", 0.8) then return end
-				if Inventory.removeSlot(r.inv, index, 1) then
-					ctx.fx("anim", char, def.kind == "heal" and "heal" or "eat")
-					if def.hunger then r.hunger = math.min(100, r.hunger + def.hunger) end
-					local heal = (def.heal or 0) * (def.kind == "heal" and (1 + 0.1 * skill(player, "aid")) or 1)
-					hum.Health = math.min(hum.MaxHealth, hum.Health + heal)
-					if not r.inv.slots[index] then select(player, 0) else push(player) end
-				end
-			elseif def.kind == "place" then
-				place(player, index, def, id)
-			elseif def.kind == "potion" then
-				if not cd(player, "drink", 1) then return end
-				if Inventory.removeSlot(r.inv, index, 1) then
-					buffs[player] = buffs[player] or {}
-					buffs[player][def.buff] = os.clock() + def.time
-					ctx.fx("anim", char, "eat")
-					ctx.fx("skillUp", char)
-					notify(player, "drank", id)
-					applyStats(player)
-					if not r.inv.slots[index] then select(player, 0) else push(player) end
-				end
-			elseif def.kind == "armor" then
-				if not cd(player, "wear", 0.8) then return end
-				local old = r.inv.armor
-				r.inv.slots[index] = false
-				r.inv.armor = id
-				if old then Inventory.add(r.inv, old, 1) end
-				Appearance.armor(char, def.color, def.mat, id)
-				ctx.fx("anim", char, "place")
-				notify(player, "armorOn")
-				select(player, 0)
-			end
+			if def.kind == "tool" then swing(player, index, def) else useHeld(player, r, index, def, id) end
 		end)
 		tool.Parent = char
 	end
@@ -877,7 +903,7 @@ local function onCharacter(player, char)
 		local ad = Items.get(room.inv.armor)
 		if ad then Appearance.armor(char, ad.color, ad.mat, room.inv.armor) end
 	end
-	if room and room.inv.off then
+	if room and offIsLight(room.inv) then
 		lamp[player] = true
 		task.defer(setLamp, player, true)
 	end
@@ -1093,7 +1119,7 @@ local function lightAndBuffs(player)
 	local room = Data.room(player)
 	if not room then return end
 	-- the light in the off hand burns down
-	local off = room.inv.off
+	local off = offIsLight(room.inv) and room.inv.off or nil
 	if off and not lamp[player] and player.Character then
 		lamp[player] = true
 		setLamp(player, true)
@@ -1251,6 +1277,28 @@ end
 local actions = {}
 
 function actions.select(player, room, i) select(player, i) end
+-- right click: use the held item (eat, drink, place, wear); if it can't be used, eat the food in the off hand
+function actions.use(player, room, i)
+	i = tonumber(i)
+	if i and i >= 1 and i <= Config.HOTBAR and selected[player] == i then
+		local sl = room.inv.slots[i]
+		local d = sl and Items.get(sl.id)
+		if d and d.kind ~= "tool" and d.kind ~= "ranged" and useHeld(player, room, i, d, sl.id) then return end
+	end
+	local off = room.inv.off
+	local d = off and Items.get(off.id)
+	if not d or (d.kind ~= "food" and d.kind ~= "heal") then return end
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 or not cd(player, "eat", 0.8) then return end
+	off.n = (off.n or 1) - 1
+	if off.n <= 0 then room.inv.off = false end
+	ctx.fx("anim", char, d.kind == "heal" and "heal" or "eat")
+	if d.hunger then room.hunger = math.min(100, room.hunger + d.hunger) end
+	local heal = (d.heal or 0) * (d.kind == "heal" and (1 + 0.1 * skill(player, "aid")) or 1)
+	hum.Health = math.min(hum.MaxHealth, hum.Health + heal)
+	push(player)
+end
 function actions.shoot(player, room, i, dir) shoot(player, tonumber(i), dir) end
 
 -- equipment "slots" in the bag window: 100 = armor, 101 = off hand
@@ -1294,17 +1342,28 @@ function actions.move(player, room, a, b)
 			wearArmor(player, inv.armor)
 			notify(player, "armorOn")
 		else
-			if d.kind ~= "light" then notify(player, "wrongSlot") return end
+			if not fitsOff(d) then notify(player, "wrongSlot") return end
 			local old = inv.off
-			inv.off = { id = sl.id, n = 1, d = sl.d, e = sl.e }
-			if sl.n > 1 then
-				sl.n -= 1
-				if old and Inventory.add(inv, old.id, 1, old.d, old.e) > 0 then inv.off = old sl.n += 1 notify(player, "bagFull") push(player) return end
+			if d.kind == "light" then
+				inv.off = { id = sl.id, n = 1, d = sl.d, e = sl.e }
+				if sl.n > 1 then
+					sl.n -= 1
+					local rest = old and Inventory.add(inv, old.id, old.n or 1, old.d, old.e) or 0
+					if rest > 0 then
+						local put = (old.n or 1) - rest
+						if put > 0 then Inventory.remove(inv, old.id, put) end
+						inv.off = old sl.n += 1 notify(player, "bagFull") push(player) return
+					end
+				else
+					inv.slots[a] = old and { id = old.id, n = old.n or 1, d = old.d, e = old.e } or false
+				end
 			else
-				inv.slots[a] = old and { id = old.id, n = 1, d = old.d, e = old.e } or false
+				-- food goes in as the whole stack, swapping with what the off hand held
+				inv.off = { id = sl.id, n = sl.n, d = sl.d, e = sl.e }
+				inv.slots[a] = old and { id = old.id, n = old.n or 1, d = old.d, e = old.e } or false
 			end
-			lamp[player] = true
-			setLamp(player, true)
+			lamp[player] = offIsLight(inv) or nil
+			setLamp(player, offIsLight(inv))
 		end
 		if selected[player] == a then select(player, 0) else revalidate(player) end
 		return
@@ -1324,12 +1383,13 @@ function actions.move(player, room, a, b)
 			wearArmor(player, inv.armor or nil)
 		else
 			if not inv.off then return end
-			if there and not (td and td.kind == "light" and there.n == 1) then return end
+			-- swap only with something the off hand can hold (a single light, or food)
+			if there and not (fitsOff(td) and (td.kind ~= "light" or there.n == 1)) then return end
 			local old = inv.off
-			inv.off = there and { id = there.id, n = 1, d = there.d, e = there.e } or false
-			inv.slots[b] = { id = old.id, n = 1, d = old.d, e = old.e }
-			lamp[player] = inv.off and true or nil
-			setLamp(player, inv.off ~= false)
+			inv.off = there and { id = there.id, n = there.n, d = there.d, e = there.e } or false
+			inv.slots[b] = { id = old.id, n = old.n or 1, d = old.d, e = old.e }
+			lamp[player] = offIsLight(inv) or nil
+			setLamp(player, offIsLight(inv))
 		end
 		revalidate(player)
 		return
@@ -1749,10 +1809,10 @@ function actions.unequipOff(player, room)
 	local off = room.inv.off
 	if not off then return end
 	if Inventory.space(room.inv, off.id) < 1 then notify(player, "bagFull") return end
-	room.inv.off = false
-	Inventory.add(room.inv, off.id, 1, off.d)
-	lamp[player] = nil
-	setLamp(player, false)
+	local rest = Inventory.add(room.inv, off.id, off.n or 1, off.d, off.e)
+	if rest > 0 then off.n = rest else room.inv.off = false end
+	lamp[player] = offIsLight(room.inv) or nil
+	setLamp(player, offIsLight(room.inv))
 	push(player)
 end
 

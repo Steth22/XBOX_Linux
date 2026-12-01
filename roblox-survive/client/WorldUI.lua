@@ -16,6 +16,8 @@ local UI = require(script.Parent:WaitForChild("UI"))
 local Icons = require(script.Parent:WaitForChild("Icons"))
 local ItemView = require(script.Parent:WaitForChild("ItemView"))
 local MapImage = require(script.Parent:WaitForChild("MapImage"))
+local CameraRig = require(script.Parent:WaitForChild("CameraRig"))
+local Held = require(script.Parent:WaitForChild("Held"))
 local Effects = require(script.Parent:WaitForChild("Effects"))
 local Bestiary = require(Shared:WaitForChild("Bestiary"))
 local Biomes = require(Shared:WaitForChild("Biomes"))
@@ -29,6 +31,8 @@ function M.start(gui, remotes)
 			local ok = pcall(function()
 				StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, false)
 				StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Health, false)
+				-- Tab opens the game's menu, not Roblox's player list
+				StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, false)
 			end)
 			if ok then break end
 			task.wait(1)
@@ -37,6 +41,9 @@ function M.start(gui, remotes)
 
 	local player = Players.LocalPlayer
 	local root = UI.root(gui)
+	CameraRig.start()
+	if player.Character then Held.watch(player.Character) end
+	player.CharacterAdded:Connect(Held.watch)
 	local state = nil
 	local lang = "ar"
 	local closeModal, modalKind
@@ -170,8 +177,11 @@ function M.start(gui, remotes)
 		end
 	end
 
+	local hoverIdx = nil -- the slot under the mouse (F sends it to the off hand)
 	local function register(w, index, onTap)
 		slotsReg[w.button] = { index = index, onTap = onTap, w = w }
+		w.button.MouseEnter:Connect(function() hoverIdx = index end)
+		w.button.MouseLeave:Connect(function() if hoverIdx == index then hoverIdx = nil end end)
 		w.button.InputBegan:Connect(function(input)
 			if press then return end
 			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -263,12 +273,23 @@ function M.start(gui, remotes)
 	local hotbar = UI.frame({ Size = UDim2.fromOffset(Config.HOTBAR * 74, 72), AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -12), BackgroundTransparency = 1, Parent = root })
 	UI.list(hotbar, 8, Enum.FillDirection.Horizontal)
 	local hot = {}
+	-- picking a slot: the highlight and the item in the hand change at once, here; the server follows
+	local function pickSlot(i)
+		if not state then return end
+		act("select", i)
+		local sl = i > 0 and state.slots[i] or nil
+		local d = sl and Items.get(sl.id)
+		if d and d.kind == "light" then return end -- the server moves lights to the off hand
+		state.sel = i
+		for j = 1, Config.HOTBAR do if hot[j] then hot[j].set(state.slots[j], j == i or state.lamp == j) end end
+		Held.show(player.Character, sl and sl.id or nil)
+	end
 	for i = 1, Config.HOTBAR do
 		local w = slotWidget(hotbar, 66, i)
 		UI.text({ Text = tostring(i), Size = UDim2.fromOffset(16, 16), Position = UDim2.fromOffset(5, 3), TextSize = 13, TextColor3 = c.dim, ZIndex = 6, TextXAlignment = Enum.TextXAlignment.Left, Parent = w.button })
 		w.button.Activated:Connect(function()
 			if not state then return end
-			act("select", state.sel == i and 0 or i)
+			pickSlot(state.sel == i and 0 or i)
 		end)
 		hot[i] = w
 	end
@@ -542,8 +563,12 @@ function M.start(gui, remotes)
 			local row = UI.frame({ Size = UDim2.new(1, 0, 0, 44), Position = UDim2.fromOffset(0, 8), BackgroundTransparency = 1, ZIndex = 53, Parent = below })
 			UI.list(row, 8, Enum.FillDirection.Horizontal)
 			local idx = pending
+			local bk = Items.get(d.id)
+			local offOk = bk and (bk.kind == "light" or bk.kind == "food" or bk.kind == "heal")
+			-- four buttons need narrower ones to fit the small bag
+			local bw = (offOk and d.n > 1) and 92 or 112
 			local function btn(text, color, cb)
-				UI.button({ Text = text, Size = UDim2.fromOffset(112, 44), BackgroundColor3 = color, TextColor3 = c.text, TextSize = 16, ZIndex = 54, Parent = row }, cb)
+				UI.button({ Text = text, Size = UDim2.fromOffset(bw, 44), BackgroundColor3 = color, TextColor3 = c.text, TextSize = 16, ZIndex = 54, Parent = row }, cb)
 			end
 			local extra = enchText(d.e)
 			local bd = Items.get(d.id)
@@ -557,6 +582,8 @@ function M.start(gui, remotes)
 				btn(T("dropAll"), c.danger, function() act("discard", idx) pending = nil end)
 				btn(T("split"), c.blue, function() act("split", idx) end)
 			end
+			-- food or a light: straight into the off hand (F does the same)
+			if offOk then btn(T("toOff"), c.accent, function() act("move", idx, 101) pending = nil end) end
 		elseif not state.bag then
 			UI.text({ Text = T("vendorTip") .. "  -  " .. Locale.f(lang, "buyBag", Config.BAG) .. "  " .. Format.number(state.bagPrice), Size = UDim2.fromScale(1, 1), TextWrapped = true, TextSize = 15, TextColor3 = c.gold, ZIndex = 53, Parent = below })
 		end
@@ -2743,7 +2770,7 @@ function M.start(gui, remotes)
 	local skB = sideButton("skill", -half, function()
 		if modalKind == "skills" then closeModal() elseif state then skillsModal() end
 	end)
-	UI.keyHint(bagB, "B", Enum.KeyCode.ButtonY, UDim2.new(1, 4, 0, -4))
+	UI.keyHint(bagB, "E", Enum.KeyCode.ButtonY, UDim2.new(1, 4, 0, -4))
 	UI.keyHint(skB, "K", Enum.KeyCode.DPadUp, UDim2.new(1, 4, 0, -4))
 	local mb = UI.button({ Text = "", Size = UDim2.fromOffset(52, 52), AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -14, 0, 228), BackgroundColor3 = c.card, Parent = root }, function()
 		if modalKind == "menu" then closeModal() elseif state then menuModal() end
@@ -2753,13 +2780,13 @@ function M.start(gui, remotes)
 		if modalKind == "index" then closeModal() elseif state then indexModal() end
 	end)
 	Icons.draw("book", ib, 26, c.gold, UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5))
-	UI.keyHint(ib, "I", Enum.KeyCode.DPadLeft, UDim2.new(0, -4, 1, 4), Vector2.new(1, 0))
+	UI.keyHint(ib, "Z", Enum.KeyCode.DPadLeft, UDim2.new(0, -4, 1, 4), Vector2.new(1, 0))
 	local mapB = UI.button({ Text = "", Size = UDim2.fromOffset(52, 52), AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -134, 0, 228), BackgroundColor3 = c.card, Parent = root }, function()
 		if modalKind == "map" then closeModal() elseif state then act("map") mapModal() end
 	end)
 	Icons.draw("map", mapB, 26, Color3.fromRGB(150, 200, 120), UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5))
-	UI.keyHint(mapB, "N", Enum.KeyCode.DPadRight, UDim2.new(0, -4, 1, 4), Vector2.new(1, 0))
-	UI.keyHint(mb, "M", Enum.KeyCode.DPadDown, UDim2.new(0, -4, 1, 4), Vector2.new(1, 0))
+	UI.keyHint(mapB, "M", Enum.KeyCode.DPadRight, UDim2.new(0, -4, 1, 4), Vector2.new(1, 0))
+	UI.keyHint(mb, "Tab", Enum.KeyCode.DPadDown, UDim2.new(0, -4, 1, 4), Vector2.new(1, 0))
 
 	---------------------------------------------------------------- aiming for ranged tools
 	local cross = UI.frame({ Size = UDim2.fromOffset(10, 10), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), BackgroundColor3 = c.text, Visible = false, Parent = gui })
@@ -2773,6 +2800,11 @@ function M.start(gui, remotes)
 		local target
 		if UserInputService.MouseEnabled and not UserInputService.TouchEnabled then
 			target = player:GetMouse().Hit.Position
+		elseif CameraRig.mode == "top" then
+			-- from above the middle of the screen is the ground: shoot the way the character faces
+			local hrp = char:FindFirstChild("HumanoidRootPart")
+			if not hrp then return nil end
+			target = head.Position + hrp.CFrame.LookVector * 200
 		else
 			local rp = RaycastParams.new()
 			rp.FilterType = Enum.RaycastFilterType.Exclude
@@ -2812,69 +2844,41 @@ function M.start(gui, remotes)
 	if player.Character then watchCharacter(player.Character) end
 	player.CharacterAdded:Connect(watchCharacter)
 
-	---------------------------------------------------------------- shift lock: the character faces where the camera looks
-	local locked = false
-	local lockBtn
-	local function applyLock()
-		local char = player.Character
-		local hum = char and char:FindFirstChildOfClass("Humanoid")
-		if hum then
-			hum.AutoRotate = not locked
-			hum.CameraOffset = locked and Vector3.new(1.7, 0.4, 0) or Vector3.zero
-		end
-		if not locked then UserInputService.MouseBehavior = Enum.MouseBehavior.Default end
-		cross.Visible = locked or (char and char:FindFirstChildOfClass("Tool") and char:FindFirstChildOfClass("Tool"):GetAttribute("Ranged")) == true
-		if lockBtn then
-			UI.tween(lockBtn, 0.15, { BackgroundColor3 = locked and c.accent or c.card })
-		end
-	end
-	local function setLock(on)
-		locked = on
-		applyLock()
+	---------------------------------------------------------------- camera: two fixed views, the button (or V / R3) switches
+	local camBtn = UI.button({ Text = "", Size = UDim2.fromOffset(58, 58), AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -40, 1, -190), BackgroundColor3 = c.card, Parent = root }, function()
+		CameraRig.toggle()
+	end)
+	UI.stroke(camBtn, c.card2, 2)
+	Icons.draw("person", camBtn, 28, c.text, UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5))
+	UI.keyHint(camBtn, "V", Enum.KeyCode.ButtonR3, UDim2.new(0, -4, 0, -4), Vector2.new(1, 0))
+	CameraRig.changed:Connect(function(mode)
 		Effects.ui("click")
-	end
-	lockBtn = UI.button({ Text = "", Size = UDim2.fromOffset(58, 58), AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -40, 1, -190), BackgroundColor3 = c.card, Parent = root }, function()
-		setLock(not locked)
+		UI.tween(camBtn, 0.15, { BackgroundColor3 = mode == "top" and c.accent or c.card })
+		UI.toast(root, T(mode == "top" and "camTop" or "camBack"))
 	end)
-	UI.stroke(lockBtn, c.card2, 2)
-	Icons.draw("lock", lockBtn, 28, c.text, UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5))
-	UI.keyHint(lockBtn, "Ctrl", Enum.KeyCode.ButtonR3, UDim2.new(0, -4, 0, -4), Vector2.new(1, 0))
-	-- on PC / console the lock button sits above the hotbar's right side instead of the touch jump area
-	local function placeLock()
+	-- on PC / console the button sits by the hotbar's right side instead of the touch jump area
+	local function placeCamBtn()
 		local touch = UserInputService:GetLastInputType() == Enum.UserInputType.Touch
-		lockBtn.Position = touch and UDim2.new(1, -40, 1, -190) or UDim2.new(1, -24, 1, -24)
+		camBtn.Position = touch and UDim2.new(1, -40, 1, -190) or UDim2.new(1, -24, 1, -24)
 	end
-	placeLock()
-	UserInputService.LastInputTypeChanged:Connect(placeLock)
-	player.CharacterAdded:Connect(function(char)
-		char:WaitForChild("Humanoid", 10)
-		applyLock()
-	end)
-	pcall(function()
-		game:GetService("RunService"):BindToRenderStep("ShiftLock", Enum.RenderPriority.Camera.Value + 1, function()
-			if not locked then return end
-			local char = player.Character
-			local hrp = char and char:FindFirstChild("HumanoidRootPart")
-			local hum = char and char:FindFirstChildOfClass("Humanoid")
-			local cam = workspace.CurrentCamera
-			if not hrp or not cam or not hum or hum.Health <= 0 then return end
-			local look = cam.CFrame.LookVector
-			local flat = Vector3.new(look.X, 0, look.Z)
-			if flat.Magnitude > 0.01 then
-				hrp.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + flat.Unit)
-			end
-			if UserInputService.MouseEnabled and not UserInputService.TouchEnabled then
-				UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
-			end
-		end)
-	end)
+	placeCamBtn()
+	UserInputService.LastInputTypeChanged:Connect(placeCamBtn)
 	UserInputService.InputBegan:Connect(function(input, processed)
-		if (not processed and input.KeyCode == Enum.KeyCode.LeftControl) or input.KeyCode == Enum.KeyCode.ButtonR3 then setLock(not locked) end
+		if (not processed and input.KeyCode == Enum.KeyCode.V) or input.KeyCode == Enum.KeyCode.ButtonR3 then CameraRig.toggle() end
 	end)
 
 	---------------------------------------------------------------- localized prompts
 	local promptHooked = setmetatable({}, { __mode = "k" })
+	-- E opens the bag, so things in the world are used with R (set as soon as a prompt appears, so its
+	-- label shows R from the start)
+	for _, d in ipairs(workspace:GetDescendants()) do
+		if d.ClassName == "ProximityPrompt" then d.KeyboardKeyCode = Enum.KeyCode.R end
+	end
+	workspace.DescendantAdded:Connect(function(d)
+		if d.ClassName == "ProximityPrompt" then d.KeyboardKeyCode = Enum.KeyCode.R end
+	end)
 	ProximityPromptService.PromptShown:Connect(function(prompt)
+		prompt.KeyboardKeyCode = Enum.KeyCode.R
 		local key = prompt:GetAttribute("Key")
 		if key then prompt.ActionText = T("p_" .. key) end
 		-- prompts whose action changes (a door: open / close)
@@ -2935,7 +2939,7 @@ function M.start(gui, remotes)
 		local i = state.sel or 0
 		i = ((i - 1 + dir) % Config.HOTBAR) + 1
 		if state.sel == 0 then i = dir > 0 and 1 or Config.HOTBAR end
-		act("select", i)
+		pickSlot(i)
 	end
 	UserInputService.InputChanged:Connect(function(input, processed)
 		if not processed and input.UserInputType == Enum.UserInputType.MouseWheel and not modalKind then
@@ -2957,22 +2961,48 @@ function M.start(gui, remotes)
 		if k == Enum.KeyCode.DPadLeft and not modalKind then indexModal() return end
 		if k == Enum.KeyCode.DPadRight and not modalKind then act("map") mapModal() return end
 		if processed then return end
-		if k == Enum.KeyCode.M then
-			if modalKind == "menu" then closeModal() elseif not modalKind then menuModal() end
+		-- photo mode has its own keys (E / Q move its camera)
+		local photoMod = script.Parent:FindFirstChild("Photo")
+		if photoMod and require(photoMod).active() then return end
+		-- the keyboard: E bag, Q drop, M map, F off hand, Tab menu, Z index, K skills, V camera,
+		-- R use what's in front of you, 1-5 hotbar, right click use the held item
+		local function toggle(kind, open)
+			if modalKind == kind then closeModal() elseif not modalKind or kind ~= "menu" then pending = nil open() end
+		end
+		if input.UserInputType == Enum.UserInputType.MouseButton2 then
+			if not modalKind and ((state.sel or 0) > 0 or state.off) then act("use", state.sel or 0) end
 			return
 		end
 		local keys = { Enum.KeyCode.One, Enum.KeyCode.Two, Enum.KeyCode.Three, Enum.KeyCode.Four, Enum.KeyCode.Five }
-		for i, k in ipairs(keys) do
-			if input.KeyCode == k then act("select", state.sel == i and 0 or i) end
+		for i, kk in ipairs(keys) do
+			if k == kk then pickSlot(state.sel == i and 0 or i) return end
 		end
-		if input.KeyCode == Enum.KeyCode.B then
-			if modalKind == "bag" then closeModal() else pending = nil bagModal() end
-		elseif input.KeyCode == Enum.KeyCode.K then
-			if modalKind == "skills" then closeModal() else skillsModal() end
-		elseif input.KeyCode == Enum.KeyCode.N then
-			if modalKind == "map" then closeModal() else act("map") mapModal() end
-		elseif input.KeyCode == Enum.KeyCode.I then
-			if modalKind == "index" then closeModal() else indexModal() end
+		if k == Enum.KeyCode.E then
+			toggle("bag", bagModal)
+		elseif k == Enum.KeyCode.M then
+			toggle("map", function() act("map") mapModal() end)
+		elseif k == Enum.KeyCode.Tab then
+			toggle("menu", menuModal)
+		elseif k == Enum.KeyCode.Z then
+			toggle("index", indexModal)
+		elseif k == Enum.KeyCode.K then
+			toggle("skills", skillsModal)
+		elseif k == Enum.KeyCode.Q and not modalKind then
+			-- throw one of the held item
+			local sel = state.sel or 0
+			if sel > 0 and state.slots[sel] then act("discard", sel, 1) end
+		elseif k == Enum.KeyCode.F and (not modalKind or modalKind == "bag") then
+			-- food or a light into the off hand (or back out): in the bag the slot under the mouse,
+			-- otherwise the held item
+			local i = (modalKind == "bag" and (hoverIdx or pending)) or (not modalKind and state.sel) or nil
+			local sl = i and i > 0 and i < 100 and state.slots[i]
+			local d = sl and Items.get(sl.id)
+			if d and (d.kind == "light" or d.kind == "food" or d.kind == "heal") then
+				act("move", i, 101)
+				pending = nil
+			elseif state.off and (i == 101 or not sl) then
+				act("unequipOff")
+			end
 		end
 	end)
 
@@ -3133,6 +3163,28 @@ function M.start(gui, remotes)
 		end
 	end)
 
+	-- windows open the moment you press, here on the client, with what we already know; the server's answer
+	-- fills them a moment later (in place, without opening again)
+	local chestSeen = {} -- chest number -> its contents the last time we saw them
+	ProximityPromptService.PromptTriggered:Connect(function(prompt)
+		if not state or modalKind then return end
+		local key = prompt:GetAttribute("Key")
+		local mine = prompt.Parent and prompt.Parent:FindFirstAncestor("House_" .. player.UserId) ~= nil
+		if key == "smith" then
+			smithData = { item = false, book = false, out = false, price = 0 }
+			pending = nil
+			smithModal()
+		elseif key == "chest" and mine then
+			local n = prompt.Parent.Parent and prompt.Parent.Parent:GetAttribute("Chest")
+			if n then
+				chestData = chestSeen[n] or { n = n, slots = {} }
+				chestModal()
+			end
+		elseif key == "house" and mine and houseData then
+			houseModal()
+		end
+	end)
+
 	remotes.Notify.OnClientEvent:Connect(function(key, a, b)
 		if key == "openShop" then
 			shopId = a or "forest"
@@ -3175,17 +3227,23 @@ function M.start(gui, remotes)
 		end
 		if key == "openSmith" or key == "smith" then
 			smithData = a
-			if key == "openSmith" and state then pending = nil smithModal()
+			if key == "openSmith" and state and modalKind ~= "smith" then pending = nil smithModal()
 			elseif modalKind == "smith" then refreshSmith() end
 			return
 		end
 		if key == "openHouse" then
 			houseData = a
-			if state then houseModal() end
+			if state then
+				-- already open (opened locally on the press): rebuild it in place
+				rebuilding = modalKind == "house"
+				houseModal()
+				rebuilding = false
+			end
 			return
 		end
 		if key == "openChest" or key == "chest" then
 			chestData = a
+			if type(a) == "table" and a.n then chestSeen[a.n] = a end
 			if key == "openChest" or modalKind == "chest" then
 				rebuilding = modalKind == "chest"
 				chestModal()

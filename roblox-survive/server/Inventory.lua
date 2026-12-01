@@ -35,11 +35,15 @@ function Inv.fix(inv)
 		local d = Items.get(inv.armor)
 		if d and d.kind == "armor" then armor = inv.armor end
 	end
-	-- the off hand (left hand) holds a light such as the lantern
+	-- the off hand (left hand) holds a light such as the lantern, or a stack of food
 	local off = false
 	if type(inv.off) == "table" and type(inv.off.id) == "string" then
 		local d = Items.get(inv.off.id)
-		if d and d.kind == "light" then off = { id = inv.off.id, n = 1, d = d.dur and math.clamp(tonumber(inv.off.d) or d.dur, 1, d.dur) or nil, e = Items.cleanEnch(inv.off.id, inv.off.e) } end
+		if d and d.kind == "light" then off = { id = inv.off.id, n = 1, d = d.dur and math.clamp(tonumber(inv.off.d) or d.dur, 1, d.dur) or nil, e = Items.cleanEnch(inv.off.id, inv.off.e) }
+		elseif d and (d.kind == "food" or d.kind == "heal") then
+			local n = math.clamp(math.floor(tonumber(inv.off.n) or 1), 1, Items.stack(inv.off.id))
+			off = { id = inv.off.id, n = n }
+		end
 	end
 	-- the enchantments on the armor being worn
 	local armorE = armor and Items.cleanEnch(armor, inv.armorE) or false
@@ -218,7 +222,7 @@ function Inv.takeAll(inv)
 		end
 	end
 	if inv.off then
-		table.insert(out, { id = inv.off.id, n = 1, d = inv.off.d, e = inv.off.e })
+		table.insert(out, { id = inv.off.id, n = inv.off.n or 1, d = inv.off.d, e = inv.off.e })
 		inv.off = false
 	end
 	return out

@@ -124,40 +124,65 @@ function MapImage:drawBase(L, y0, y1)
 		L.x0, L.x1, L.fx = axis(tn)
 		L.z0, L.z1, L.fz = axis(tn)
 		L.rowCache = {}
+		L.softCache = {}
 	end
 	local pal, x0s, x1s, fxs = L.pal, L.x0, L.x1, L.fx
 	local line = OUTLINE[L.layer]
-	local function row(z)
+	local function codes(z)
 		local r = L.rowCache[z]
 		if not r then
 			r = { string.byte(map, z * tn + 1, z * tn + tn) }
-			for i = 1, tn do r[i] = r[i] - 48 end
+			for i = 1, tn do r[i] = pal[r[i] - 48] or pal[40] end
 			L.rowCache[z] = r
 			-- only the rows near the one being drawn are needed
-			L.rowCache[z - 3] = nil
+			L.rowCache[z - 4] = nil
 		end
+		return r
+	end
+	-- each sample's colour softened with its neighbours (a 1-2-1 blur), so the borders between ground
+	-- types become smooth curves instead of the steps of the sample grid; { r, g, b, side } per sample
+	local function soft(z)
+		local r = L.softCache[z]
+		if r then return r end
+		r = table.create(tn * 4, 0)
+		local rows = { codes(math.max(z - 1, 0)), codes(z), codes(math.min(z + 1, tn - 1)) }
+		for x = 1, tn do
+			local sr, sg, sb, ss, sw = 0, 0, 0, 0, 0
+			for dz = 1, 3 do
+				local row = rows[dz]
+				local wz = dz == 2 and 2 or 1
+				for dx = -1, 1 do
+					local c = row[math.clamp(x + dx, 1, tn)]
+					local w = wz * (dx == 0 and 2 or 1)
+					sr += c[1] * w sg += c[2] * w sb += c[3] * w ss += c[4] * w sw += w
+				end
+			end
+			local o = (x - 1) * 4
+			r[o + 1], r[o + 2], r[o + 3], r[o + 4] = sr / sw, sg / sw, sb / sw, ss / sw
+		end
+		L.softCache[z] = r
+		L.softCache[z - 3] = nil
 		return r
 	end
 	local base = L.base
 	for py = y0, y1 do
 		local za, zb, fz = L.z0[py], L.z1[py], L.fz[py]
-		local ra, rb = row(za), row(zb)
+		local ra, rb = soft(za), soft(zb)
 		local o = py * P * 3
 		for px = 0, P - 1 do
-			local xa, xb, fx = x0s[px] + 1, x1s[px] + 1, fxs[px]
-			local c00, c10, c01, c11 = pal[ra[xa]] or pal[40], pal[ra[xb]] or pal[40], pal[rb[xa]] or pal[40], pal[rb[xb]] or pal[40]
+			local xa, xb, fx = x0s[px] * 4, x1s[px] * 4, fxs[px]
 			local w00, w10, w01, w11 = (1 - fx) * (1 - fz), fx * (1 - fz), (1 - fx) * fz, fx * fz
-			local r = c00[1] * w00 + c10[1] * w10 + c01[1] * w01 + c11[1] * w11
-			local g = c00[2] * w00 + c10[2] * w10 + c01[2] * w01 + c11[2] * w11
-			local b = c00[3] * w00 + c10[3] * w10 + c01[3] * w01 + c11[3] * w11
+			local r = ra[xa + 1] * w00 + ra[xb + 1] * w10 + rb[xa + 1] * w01 + rb[xb + 1] * w11
+			local g = ra[xa + 2] * w00 + ra[xb + 2] * w10 + rb[xa + 2] * w01 + rb[xb + 2] * w11
+			local b = ra[xa + 3] * w00 + ra[xb + 3] * w10 + rb[xa + 3] * w01 + rb[xb + 3] * w11
 			-- a thin dark line where land meets water (or open cave meets rock)
-			local side = c00[4] * w00 + c10[4] * w10 + c01[4] * w01 + c11[4] * w11
-			if side > 0.2 and side < 0.8 then
-				local k = (1 - math.abs(side - 0.5) / 0.3) * 0.55
+			local side = ra[xa + 4] * w00 + ra[xb + 4] * w10 + rb[xa + 4] * w01 + rb[xb + 4] * w11
+			if side > 0.36 and side < 0.64 then
+				local k = (1 - math.abs(side - 0.5) / 0.14) * 0.6
 				r, g, b = r + (line[1] - r) * k, g + (line[2] - g) * k, b + (line[3] - b) * k
 			end
-			-- a faint grain, like paper
-			local grain = ((px * 7919 + py * 104729) % 13) * 0.45 - 2.7
+			-- a soft, irregular grain, like paper
+			local grain = math.noise(px * 0.21, py * 0.21, 7.3) * 7
 			buffer.writeu8(base, o, math.clamp(r + grain, 0, 255))
 			buffer.writeu8(base, o + 1, math.clamp(g + grain, 0, 255))
 			buffer.writeu8(base, o + 2, math.clamp(b + grain, 0, 255))
