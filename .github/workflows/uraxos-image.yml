@@ -75,13 +75,19 @@ jobs:
 
       - name: Build
         run: |
-          sudo podman build -f image/Containerfile \
+          set -o pipefail
+          if ! sudo podman build -f image/Containerfile \
             --build-arg BASE_IMAGE=${{ matrix.base }} \
             --build-arg IMAGE_REF=${{ steps.meta.outputs.ref }} \
             --build-arg IMAGE_TAG=${{ steps.meta.outputs.channel }} \
             --build-arg URAX_VERSION=${{ steps.meta.outputs.version }} \
             -t ${{ steps.meta.outputs.ref }}:${{ steps.meta.outputs.channel }} \
-            -t ${{ steps.meta.outputs.ref }}:${{ steps.meta.outputs.version }} .
+            -t ${{ steps.meta.outputs.ref }}:${{ steps.meta.outputs.version }} . 2>&1 | tee /tmp/build.log; then
+            # Put the end of the log in an annotation: readable even when log downloads are blocked.
+            msg=$(tail -n 60 /tmp/build.log | sed -e 's/%/%25/g' -e 's/\r//g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=Image build failed::${msg}"
+            exit 1
+          fi
 
       - name: Push
         run: |
