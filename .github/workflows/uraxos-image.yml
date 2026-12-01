@@ -1,0 +1,139 @@
+# Builds the UraxOS system image in the cloud and publishes it to GitHub Container Registry.
+#   push to branch "uraxos"        -> channel beta
+#   tag "v*" (or manual release)   -> channel release
+#   manual run with "disk" ticked  -> also a VirtualBox disk (VMDK) + installer ISO as artifacts
+# Installed systems update from ghcr.io/<owner>/uraxos[-nvidia]:<channel> with `urax-update`.
+name: uraxos-image
+
+on:
+  push:
+    branches: [uraxos]
+    tags: ['v*']
+    paths: ['image/**', 'os/shell/**', 'os/rootfs/files/**', 'design/console-mockup-v5-latest.html', '.github/workflows/uraxos-image.yml']
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Channel to publish'
+        type: choice
+        options: [beta, release]
+        default: beta
+      disk:
+        description: 'Also build a VirtualBox disk and installer ISO'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    env:
+      HAS_SIGNING_KEY: ${{ secrets.SIGNING_SECRET != '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: uraxos
+            base: ghcr.io/ublue-os/bazzite:stable
+          - name: uraxos-nvidia
+            base: ghcr.io/ublue-os/bazzite-nvidia-open:stable
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 40
+
+      - name: Changelog for the "What's new" notice
+        run: |
+          mkdir -p image/system_files/usr/share/uraxos
+          git log -25 --no-merges --pretty='- %s' > image/system_files/usr/share/uraxos/CHANGELOG.md
+
+      - name: Free disk space (the base image is large)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Decide channel and version
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = workflow_dispatch ]; then CH="${{ inputs.channel }}";
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then CH=release;
+          else CH=beta; fi
+          VER="$(date -u +%Y.%m.%d)-$(git rev-parse --short HEAD)"
+          [[ "${GITHUB_REF}" == refs/tags/v* ]] && VER="${GITHUB_REF_NAME#v}"
+          OWNER="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          echo "channel=$CH" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "ref=ghcr.io/$OWNER/${{ matrix.name }}" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        run: |
+          sudo podman build -f image/Containerfile \
+            --build-arg BASE_IMAGE=${{ matrix.base }} \
+            --build-arg IMAGE_REF=${{ steps.meta.outputs.ref }} \
+            --build-arg IMAGE_TAG=${{ steps.meta.outputs.channel }} \
+            --build-arg URAX_VERSION=${{ steps.meta.outputs.version }} \
+            -t ${{ steps.meta.outputs.ref }}:${{ steps.meta.outputs.channel }} \
+            -t ${{ steps.meta.outputs.ref }}:${{ steps.meta.outputs.version }} .
+
+      - name: Push
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for t in ${{ steps.meta.outputs.channel }} ${{ steps.meta.outputs.version }}; do
+            sudo podman push --digestfile /tmp/digest ${{ steps.meta.outputs.ref }}:$t
+          done
+          echo "DIGEST=$(cat /tmp/digest)" >> "$GITHUB_ENV"
+
+      - name: Sign (only when the SIGNING_SECRET key is set)
+        if: ${{ env.HAS_SIGNING_KEY == 'true' }}
+        env:
+          SIGNING_SECRET: ${{ secrets.SIGNING_SECRET }}
+          COSIGN_PASSWORD: ''
+        run: |
+          curl -sSfL -o /tmp/cosign https://github.com/sigstore/cosign/releases/download/v2.4.1/cosign-linux-amd64
+          chmod +x /tmp/cosign
+          echo "${{ secrets.GITHUB_TOKEN }}" | /tmp/cosign login ghcr.io -u "${{ github.actor }}" --password-stdin
+          COSIGN_PRIVATE_KEY="$SIGNING_SECRET" /tmp/cosign sign -y --key env://COSIGN_PRIVATE_KEY \
+            ${{ steps.meta.outputs.ref }}@${DIGEST}
+
+      - name: VirtualBox disk and installer ISO
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.disk }}
+        run: |
+          mkdir -p out
+          # No preset user: UraxOS's own first-time setup creates the first (admin) profile.
+          # The installer must never erase disks by itself: the kickstart below has no
+          # partitioning, so the person installing chooses the disk (or free space next to
+          # Windows) in the installer's storage screen.
+          cat > out/config.toml <<'EOF'
+          [customizations.installer.kickstart]
+          contents = """
+          graphical
+          lang en_US.UTF-8
+          rootpw --lock
+          """
+
+          [customizations.installer.modules]
+          disable = ["org.fedoraproject.Anaconda.Modules.Users"]
+          EOF
+          for type in vmdk anaconda-iso; do
+            sudo podman run --rm --privileged --pull=newer \
+              --security-opt label=type:unconfined_t \
+              -v ./out/config.toml:/config.toml:ro -v ./out:/output \
+              -v /var/lib/containers/storage:/var/lib/containers/storage \
+              quay.io/centos-bootc/bootc-image-builder:latest \
+              --type $type --rootfs btrfs --local \
+              ${{ steps.meta.outputs.ref }}:${{ steps.meta.outputs.channel }}
+          done
+          sudo chown -R "$USER" out
+
+      - name: Upload disk images
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.disk }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}-${{ steps.meta.outputs.version }}-disks
+          path: |
+            out/vmdk/*.vmdk
+            out/bootiso/*.iso
+          retention-days: 7
