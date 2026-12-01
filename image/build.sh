@@ -16,7 +16,8 @@ install -d /etc/uraxos && touch /etc/uraxos/auto-update
 systemctl enable urax-auto-update.timer
 
 # Login goes through greetd + our profile picker instead of SDDM.
-systemctl disable sddm.service 2>/dev/null || true
+for dm in plasmalogin.service sddm.service gdm.service; do systemctl disable "$dm" 2>/dev/null || true; done
+rm -f /etc/systemd/system/display-manager.service
 systemctl enable greetd.service
 chmod 755 /usr/libexec/urax/svc/* /usr/libexec/urax/urax-notifyd
 # Our notification server replaces Plasma's (plasmashell is masked below).
