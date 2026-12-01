@@ -1,0 +1,6 @@
+[Unit]
+Description=UraxOS parental controls check
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/urax/urax-limits

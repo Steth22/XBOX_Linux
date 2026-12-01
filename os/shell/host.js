@@ -683,6 +683,52 @@
     return rows;
   };
 
+  // 22) Security and parental controls.
+  const acc = (op, x) => U.svc('accounts', Object.assign({ op }, x || {}));
+  let ME = { admin: false, limits: {}, used_today: 0 }, PROFILES = [];
+  const loadSec = () => Promise.all([acc('limits_get'), acc('list')]).then(([m, l]) => {
+    if (m.ok) ME = m.result;
+    PROFILES = l.ok ? l.result.filter(p => !p.guest) : [];
+    redraw();
+  });
+  setTimeout(loadSec, 3000);
+  // Firewall state comes from systemd; changing it is admin-only (polkit).
+  U.svc('security', { op: 'firewall' }).then(r => { if (r.ok) put({ fw: r.result }); });
+  watch('fw', v => U.svc('security', { op: 'firewall-set', on: v }).then(r => { if (!r.ok) { toast('Only the administrator profile can change the firewall'); put({ fw: !v }); } }));
+  cat('Security').r = () => [tg('Firewall', 'fw'),
+    inf('App permissions', 'PC Mode taskbar: right-click an app > Quick Settings'),
+    inf('Camera and microphone', 'An icon shows whenever an app uses them'),
+    inf('Profile PIN', 'Locks your profile on the profile picker')];
+  const DAILY = ['No limit', '1 hour', '2 hours', '3 hours', '4 hours'], BED = ['Off', '21:00 - 07:00', '22:00 - 07:00', '23:00 - 07:00'], AGE = ['All ages', '7+', '12+', '16+', '18+'];
+  function limitsFor(p) {
+    acc('limits_get', { user: p.user }).then(r => {
+      if (!r.ok) { toast(r.error); return; }
+      const L = r.result.limits, mins = +L.daily_minutes || 0;
+      const cur = { d: mins ? (mins / 60) + (mins === 60 ? ' hour' : ' hours') : 'No limit', b: L.bedtime_from ? L.bedtime_from + ' - ' + L.bedtime_to : 'Off', a: L.age || 'All ages' };
+      const step = (list, v) => list[(list.indexOf(v) + 1) % list.length];
+      const save = () => acc('limits_set', { user: p.user, daily_minutes: cur.d === 'No limit' ? 0 : parseInt(cur.d, 10) * 60,
+        bedtime_from: cur.b === 'Off' ? '' : cur.b.slice(0, 5), bedtime_to: cur.b === 'Off' ? '' : cur.b.slice(-5), age: cur.a }).then(x => { if (!x.ok) toast(x.error); });
+      const draw = () => dgOpen({ t: 'Parental controls: ' + p.name, x: 'Used today: ' + r.result.used_today + ' min', list: true, btns: [
+        { t: 'Daily play time', r: cur.d, f() { cur.d = step(DAILY, cur.d); save(); draw(); } },
+        { t: 'Bedtime', r: cur.b, f() { cur.b = step(BED, cur.b); save(); draw(); } },
+        { t: 'Age rating', r: cur.a, f() { cur.a = step(AGE, cur.a); save(); draw(); } },
+        { t: r.result.admin ? 'Make standard profile' : 'Make administrator', f() { acc('set_admin', { user: p.user, on: !r.result.admin }).then(x => { dgClose(); toast(x.ok ? 'Done' : x.error); loadSec(); }); } },
+        { t: 'Close', dn: 1, f() { dgClose(); } }] });
+      draw();
+    });
+  }
+  cat('Parental controls').r = () => {
+    if (!ME.admin) {
+      const L = ME.limits || {};
+      return [inf('Play time today', ME.used_today + ' min' + (L.daily_minutes ? ' of ' + L.daily_minutes : '')),
+        inf('Bedtime', L.bedtime_from ? L.bedtime_from + ' - ' + L.bedtime_to : 'Off'), inf('Changes', 'Ask the administrator')];
+    }
+    const rows = [inf('Administrators', 'Are never limited')];
+    PROFILES.filter(p => p.user !== me).forEach(p => rows.push(ac(p.name, () => limitsFor(p))));
+    if (rows.length === 1) rows.push(inf('Profiles', 'Create another profile to set limits'));
+    return rows;
+  };
+
   wifiConnect = n => connect(n, '');
   wifiJoin = function (n) {
     if (!n.lock || n.saved) { connect(n, ''); return; }

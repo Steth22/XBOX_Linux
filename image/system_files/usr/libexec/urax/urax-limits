@@ -1,0 +1,73 @@
+#!/usr/bin/python3
+"""urax-limits: enforces parental controls once a minute (urax-limits.timer).
+
+For every signed-in profile with limits (set by an administrator in Settings > Parental
+controls): counts today's minutes, warns 5 minutes before the end, and signs the profile out
+when the daily time is used up or during bedtime. Administrators are never limited.
+"""
+import grp
+import json
+import pwd
+import subprocess
+import time
+from pathlib import Path
+
+ACC = Path('/var/lib/urax/accounts')
+USAGE = Path('/var/lib/urax/usage')
+
+
+def sessions():
+    out = subprocess.run(['loginctl', 'list-sessions', '--no-legend'], capture_output=True, text=True).stdout
+    res = []
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and parts[2] not in ('urax-greeter', 'greetd', 'gdm', 'sddm'):
+            res.append((parts[0], parts[2]))
+    return res
+
+
+def notify(user, title, body):
+    uid = pwd.getpwnam(user).pw_uid
+    subprocess.run(['systemd-run', '--quiet', '--machine', f'{user}@', '--user', '--wait', '--',
+                    'notify-send', '-a', 'Parental controls', '-u', 'critical', title, body],
+                   capture_output=True, timeout=20)
+
+
+def in_bedtime(lim):
+    f, t = lim.get('bedtime_from'), lim.get('bedtime_to')
+    if not f or not t:
+        return False
+    now = time.strftime('%H:%M')
+    return (f <= now < t) if f < t else (now >= f or now < t)
+
+
+def main():
+    admins = set(grp.getgrnam('wheel').gr_mem)
+    USAGE.mkdir(parents=True, exist_ok=True)
+    today = time.strftime('%Y-%m-%d')
+    for sid, user in sessions():
+        if user in admins:
+            continue
+        try:
+            lim = json.loads((ACC / f'{user}.json').read_text()).get('limits', {})
+        except (FileNotFoundError, ValueError):
+            continue
+        f = USAGE / f'{user}-{today}'
+        used = (int(f.read_text()) if f.exists() else 0) + 1
+        f.write_text(str(used))
+        daily = int(lim.get('daily_minutes') or 0)
+        if in_bedtime(lim):
+            notify(user, 'Bedtime', 'Signing out now. See you tomorrow!')
+            subprocess.run(['loginctl', 'terminate-session', sid])
+        elif daily and used >= daily:
+            notify(user, 'Play time is over for today', 'Signing out now.')
+            subprocess.run(['loginctl', 'terminate-session', sid])
+        elif daily and daily - used == 5:
+            notify(user, '5 minutes left', 'Save your game: play time ends in 5 minutes.')
+    for old in USAGE.glob('*'):  # keep a week of usage for the weekly report
+        if time.time() - old.stat().st_mtime > 8 * 86400:
+            old.unlink()
+
+
+if __name__ == '__main__':
+    main()

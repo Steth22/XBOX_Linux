@@ -27,6 +27,10 @@ systemctl --global enable urax-steam-prep.service
 chmod 755 /usr/bin/urax-run /usr/libexec/urax/urax-backupd /usr/libexec/urax/urax-factory-reset
 # Signed game-save backups and the factory reset (armed from Settings, runs on next boot).
 systemctl enable urax-backupd.socket urax-factory-reset.service
+# Parental controls (daily play time, bedtime) and the firewall, on by default.
+chmod 755 /usr/libexec/urax/urax-limits
+systemctl enable urax-limits.timer
+systemctl enable firewalld.service 2>/dev/null || true
 
 # Which image this system updates from. urax-update reads it; switching channel rewrites
 # the bootc origin, not this file.

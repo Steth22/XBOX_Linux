@@ -18,6 +18,11 @@ polkit.addRule(function (action, subject) {
     return subject.isInGroup("wheel") && subject.local && subject.active
       ? polkit.Result.YES : polkit.Result.NO;
   }
+  // Firewall on/off (Settings > Security): the administrator profile only.
+  if (action.id == "org.freedesktop.systemd1.manage-units" && action.lookup("unit") == "firewalld.service" &&
+      subject.local && subject.active) {
+    return subject.isInGroup("wheel") ? polkit.Result.YES : polkit.Result.NO;
+  }
   // Time zone: any signed-in profile at the machine.
   if (action.id == "org.freedesktop.timedate1.set-timezone" && subject.local && subject.active) {
     return polkit.Result.YES;

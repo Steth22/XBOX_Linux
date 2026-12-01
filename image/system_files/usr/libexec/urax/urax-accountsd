@@ -283,7 +283,51 @@ def op_guest_end(uid, req):
     return {}
 
 
+def op_set_admin(uid, req):
+    """Make a profile an administrator or a standard profile (administrators only)."""
+    require_admin(uid)
+    user = req.get('user', '')
+    require_profile(user)
+    on = bool(req.get('on'))
+    admins = set(grp.getgrnam(ADMIN_GROUP).gr_mem)
+    if not on and admins - {user} == set():
+        raise RequestError('There must be at least one administrator')
+    run('gpasswd', '-a' if on else '-d', user, ADMIN_GROUP)
+    return {}
+
+
+LIMIT_KEYS = ('daily_minutes', 'bedtime_from', 'bedtime_to', 'age')
+
+
+def op_limits_get(uid, req):
+    user = req.get('user') or pwd.getpwuid(uid).pw_name
+    require_profile(user)
+    meta = load_meta(user)
+    usage_file = Path('/var/lib/urax/usage') / f'{user}-{time.strftime("%Y-%m-%d")}'
+    used = int(usage_file.read_text()) if usage_file.exists() else 0
+    return {'limits': meta.get('limits', {}), 'used_today': used,
+            'admin': user in grp.getgrnam(ADMIN_GROUP).gr_mem}
+
+
+def op_limits_set(uid, req):
+    """Parental controls: daily play time, bedtime, age rating (administrators only)."""
+    require_admin(uid)
+    user = req.get('user', '')
+    require_profile(user)
+    meta = load_meta(user)
+    lim = meta.get('limits', {})
+    for k in LIMIT_KEYS:
+        if k in req:
+            lim[k] = req[k]
+    meta['limits'] = lim
+    save_meta(user, meta)
+    return {}
+
+
 OPS = {
+    'set_admin': op_set_admin,
+    'limits_get': op_limits_get,
+    'limits_set': op_limits_set,
     'list': op_list,
     'create': op_create,
     'delete': op_delete,
