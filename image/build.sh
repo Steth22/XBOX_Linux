@@ -1,0 +1,50 @@
+#!/bin/bash
+# Runs once inside the image build (see image/Containerfile). Everything here becomes part of
+# the read-only /usr of UraxOS. Per-machine state (users, Wi-Fi, games) lives in /var and /etc.
+set -euo pipefail
+
+# Runtime packages the base image may not have.
+dnf5 -y install --setopt=install_weak_deps=False python3-argon2-cffi qt6-qtwebengine qt6-qtwebchannel layer-shell-qt
+
+# Which image this system updates from. urax-update reads it; switching channel rewrites
+# the bootc origin, not this file.
+install -d /usr/share/uraxos
+cat > /usr/share/uraxos/image.env <<EOF
+URAX_IMAGE_REF=${IMAGE_REF}
+URAX_DEFAULT_CHANNEL=${IMAGE_TAG}
+URAX_VERSION=${URAX_VERSION}
+EOF
+
+# Branding: keep Fedora's ID (tools depend on it), change the visible name.
+sed -i -e 's/^NAME=.*/NAME="UraxOS"/' \
+       -e 's/^PRETTY_NAME=.*/PRETTY_NAME="UraxOS '"${URAX_VERSION}"'"/' \
+       -e 's/^VARIANT=.*/VARIANT="UraxOS"/' /usr/lib/os-release
+grep -q '^IMAGE_VERSION=' /usr/lib/os-release || echo "IMAGE_VERSION=\"${URAX_VERSION}\"" >> /usr/lib/os-release
+
+# Signature policy: only enforced when the repo ships a public key (image/system_files/
+# etc/pki/containers/uraxos.pub). Without a key the image still updates, unsigned.
+if [ -f /etc/pki/containers/uraxos.pub ]; then
+  python3 - "${IMAGE_REF}" <<'PY'
+import json, sys
+ref = sys.argv[1]
+path = '/etc/containers/policy.json'
+pol = json.load(open(path))
+pol.setdefault('transports', {}).setdefault('docker', {})[ref] = [{
+    'type': 'sigstoreSigned',
+    'keyPath': '/etc/pki/containers/uraxos.pub',
+    'signedIdentity': {'type': 'matchRepository'},
+}]
+json.dump(pol, open(path, 'w'), indent=2)
+PY
+  install -d /etc/containers/registries.d
+  printf 'docker:\n  %s:\n    use-sigstore-attachments: true\n' "${IMAGE_REF%%/*}" \
+    > /etc/containers/registries.d/uraxos.yaml
+fi
+
+# Our PC Mode replaces the Plasma desktop shell; KWin stays as the window engine.
+install -d /etc/systemd/user
+ln -sf /dev/null /etc/systemd/user/plasma-plasmashell.service
+
+chmod 755 /usr/libexec/urax/urax-accountsd /usr/bin/urax-accounts /usr/bin/urax-update
+systemctl enable urax-accountsd.socket
+echo "urax build: done (${URAX_VERSION}, channel ${IMAGE_TAG})"

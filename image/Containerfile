@@ -1,0 +1,44 @@
+# UraxOS system image (bootc / Fedora Atomic).
+# The whole OS is one container image: updates download only the layers that changed,
+# and the previous image stays on disk so `bootc rollback` (or the boot menu) can go back.
+#
+# Base: Bazzite (Fedora Atomic + KDE Plasma 6 + gaming stack: Steam, Proton, HDR/VRR,
+# controller drivers, NVIDIA variant). Change BASE_IMAGE to switch bases; nothing else
+# in this file depends on Bazzite specifically.
+#
+# Build from the repository root:
+#   podman build -f image/Containerfile -t uraxos .
+ARG BASE_IMAGE=ghcr.io/ublue-os/bazzite:stable
+
+# --- Stage 1: compile urax-shell against the same Qt as the final image ---
+FROM ${BASE_IMAGE} AS builder
+RUN dnf5 -y install --setopt=install_weak_deps=False \
+      cmake gcc-c++ make \
+      qt6-qtbase-devel qt6-qtwebengine-devel qt6-qtwebchannel-devel \
+      kwayland-devel layer-shell-qt-devel
+COPY os/shell /src/shell
+RUN cmake -S /src/shell -B /build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
+ && cmake --build /build -j"$(nproc)" \
+ && DESTDIR=/out cmake --install /build
+
+# --- Stage 2: the system image ---
+FROM ${BASE_IMAGE}
+ARG IMAGE_REF=ghcr.io/steth22/uraxos
+ARG IMAGE_TAG=beta
+ARG URAX_VERSION=0.0.0-dev
+
+COPY --from=builder /out/usr/bin/urax-shell /usr/bin/urax-shell
+COPY design/console-mockup-v5-latest.html /usr/share/uraxos/ui/index.html
+COPY os/shell/bridge.js os/shell/host.js os/shell/host-pc.js /usr/share/uraxos/ui/
+COPY os/rootfs/files/wallpaper.png /usr/share/uraxos/wallpaper.png
+COPY os/rootfs/files/Urax.colors /usr/share/color-schemes/Urax.colors
+COPY image/system_files/ /
+COPY image/build.sh /tmp/urax-build.sh
+
+RUN IMAGE_REF="${IMAGE_REF}" IMAGE_TAG="${IMAGE_TAG}" URAX_VERSION="${URAX_VERSION}" \
+    bash /tmp/urax-build.sh && rm -f /tmp/urax-build.sh \
+ && bootc container lint
+
+LABEL org.opencontainers.image.title="UraxOS" \
+      org.opencontainers.image.version="${URAX_VERSION}" \
+      containers.bootc=1

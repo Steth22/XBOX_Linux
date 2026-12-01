@@ -1,0 +1,10 @@
+[Unit]
+Description=UraxOS account service (profiles, PINs, guest)
+Requires=urax-accountsd.socket
+After=systemd-tmpfiles-setup.service
+
+[Service]
+ExecStart=/usr/libexec/urax/urax-accountsd
+# Runs as root because useradd/userdel need it; callers are checked by their socket credentials.
+PrivateTmp=yes
+NoNewPrivileges=yes

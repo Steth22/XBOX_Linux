@@ -1,0 +1,302 @@
+#!/usr/bin/python3
+"""urax-accountsd: the UraxOS account service.
+
+Each UraxOS profile is a real Linux user. This daemon owns everything the profile picker
+needs that ordinary users may not do themselves: create and delete profiles, store PINs
+(argon2id hashes, never plain text), check a PIN with a lockout after repeated failures,
+and start/end the Guest profile.
+
+Protocol: one JSON request per connection on /run/urax/accounts.sock (systemd socket
+activation), one JSON reply:  {"op": "list"}  ->  {"ok": true, "result": [...]}
+The caller's uid comes from the socket (SO_PEERCRED), so it cannot be faked.
+
+There is no limit on the number of profiles (owner decision).
+"""
+import grp
+import json
+import os
+import pwd
+import re
+import socket
+import struct
+import subprocess
+import time
+from pathlib import Path
+
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerifyMismatchError
+
+STATE_DIR = Path('/var/lib/urax/accounts')
+ADMIN_GROUP = 'wheel'
+PROFILE_GROUPS = ['urax-games', 'video', 'audio', 'input']
+GUEST_USER = 'guest'
+MAX_NAME_LEN = 12
+COLOR_COUNT = 6
+FIRST_UID, LAST_UID = 1000, 59999
+
+_hasher = PasswordHasher()  # argon2id with the library's current recommended cost
+
+
+class RequestError(Exception):
+    """A problem with the request itself; the message goes back to the caller."""
+
+
+def lockout_seconds(failed_attempts: int) -> int:
+    """How long a profile stays locked after `failed_attempts` wrong PINs in a row.
+
+    Returns 0 when the next attempt is allowed right away.
+    """
+    # Two wrong PINs are free (a child mistyping); the 3rd locks 30 s, then 60 s, 2 min ...
+    # doubling, capped at 1 hour.
+    # Guessing all 10,000 PINs this way takes weeks; the owner is never locked out for good.
+    if failed_attempts < 3:
+        return 0
+    return min(30 * 2 ** (failed_attempts - 3), 3600)
+
+
+# ---------- profile metadata ----------
+
+def _meta_path(user: str) -> Path:
+    return STATE_DIR / f'{user}.json'
+
+
+def load_meta(user: str) -> dict:
+    try:
+        return json.loads(_meta_path(user).read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def save_meta(user: str, meta: dict) -> None:
+    STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = _meta_path(user).with_suffix('.tmp')
+    tmp.write_text(json.dumps(meta))
+    os.chmod(tmp, 0o600)
+    tmp.replace(_meta_path(user))
+
+
+def profiles() -> list:
+    """All human accounts (regular uid range with a login shell), oldest first."""
+    out = []
+    for pw in sorted(pwd.getpwall(), key=lambda p: p.pw_uid):
+        if not FIRST_UID <= pw.pw_uid <= LAST_UID or pw.pw_shell.endswith('nologin'):
+            continue
+        meta = load_meta(pw.pw_name)
+        out.append({
+            'user': pw.pw_name,
+            'name': meta.get('name') or pw.pw_gecos.split(',')[0] or pw.pw_name,
+            'color': meta.get('color', 0),
+            'has_pin': bool(meta.get('pin')),
+            'guest': pw.pw_name == GUEST_USER,
+        })
+    return out
+
+
+# ---------- permission helpers ----------
+
+def is_admin(uid: int) -> bool:
+    if uid == 0:
+        return True
+    name = pwd.getpwuid(uid).pw_name
+    return name in grp.getgrnam(ADMIN_GROUP).gr_mem
+
+
+def require_admin(uid: int) -> None:
+    if not is_admin(uid):
+        raise RequestError('only an administrator can do this')
+
+
+def require_self_or_admin(uid: int, user: str) -> None:
+    if uid != 0 and pwd.getpwuid(uid).pw_name != user and not is_admin(uid):
+        raise RequestError('not allowed for this profile')
+
+
+def require_profile(user: str) -> None:
+    if not any(p['user'] == user for p in profiles()):
+        raise RequestError('no such profile')
+
+
+# ---------- validation ----------
+
+def clean_name(name) -> str:
+    if not isinstance(name, str) or not name.strip():
+        raise RequestError('name is required')
+    name = ' '.join(name.split())
+    if len(name) > MAX_NAME_LEN:
+        raise RequestError(f'name is longer than {MAX_NAME_LEN} characters')
+    if any(p['name'].casefold() == name.casefold() for p in profiles()):
+        raise RequestError('a profile with this name already exists')
+    return name
+
+
+def clean_pin(pin) -> str:
+    if not isinstance(pin, str) or not re.fullmatch(r'\d{4}', pin):
+        raise RequestError('PIN must be exactly 4 digits')
+    return pin
+
+
+def username_for(display: str) -> str:
+    """Linux user names must be ASCII; Arabic or other names fall back to userN."""
+    base = re.sub(r'[^a-z0-9]', '', display.lower())[:20] or 'user'
+    if base[0].isdigit():
+        base = 'u' + base
+    taken = {p.pw_name for p in pwd.getpwall()}
+    if base not in taken and base != 'user':
+        return base
+    n = 1
+    while f'{base}{n}' in taken:
+        n += 1
+    return f'{base}{n}'
+
+
+def run(*cmd: str) -> None:
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RequestError(f'{cmd[0]} failed: {r.stderr.strip()}')
+
+
+# ---------- operations ----------
+
+def op_list(uid, req):
+    return profiles()
+
+
+def op_create(uid, req):
+    require_admin(uid)
+    name = clean_name(req.get('name'))
+    color = int(req.get('color', 0)) % COLOR_COUNT
+    pin = req.get('pin')
+    user = username_for(name)
+    run('useradd', '-m', '-c', name, '-G', ','.join(PROFILE_GROUPS), '-s', '/bin/bash', user)
+    run('passwd', '-d', user)  # profile picker + PIN is the lock; no Linux password
+    meta = {'name': name, 'color': color, 'created': int(time.time())}
+    if pin is not None:
+        meta['pin'] = _hasher.hash(clean_pin(pin))
+    save_meta(user, meta)
+    return {'user': user}
+
+
+def op_delete(uid, req):
+    require_admin(uid)
+    user = req.get('user', '')
+    require_profile(user)
+    if pwd.getpwnam(user).pw_uid == uid:
+        raise RequestError('you cannot delete the profile you are using')
+    run('userdel', '-r', user)
+    _meta_path(user).unlink(missing_ok=True)
+    return {}
+
+
+def op_set_pin(uid, req):
+    user = req.get('user', '')
+    require_profile(user)
+    require_self_or_admin(uid, user)
+    meta = load_meta(user)
+    pin = req.get('pin')
+    if pin is None:
+        meta.pop('pin', None)
+    else:
+        meta['pin'] = _hasher.hash(clean_pin(pin))
+    meta.pop('failed', None)
+    meta.pop('locked_until', None)
+    save_meta(user, meta)
+    return {}
+
+
+def op_verify_pin(uid, req):
+    user = req.get('user', '')
+    require_profile(user)
+    meta = load_meta(user)
+    if not meta.get('pin'):
+        return {'ok': True, 'locked_for': 0}
+    now = time.time()
+    locked_until = meta.get('locked_until', 0)
+    if locked_until > now:
+        return {'ok': False, 'locked_for': int(locked_until - now) + 1}
+    try:
+        _hasher.verify(meta['pin'], clean_pin(req.get('pin')))
+    except (VerifyMismatchError, InvalidHashError, RequestError):
+        meta['failed'] = meta.get('failed', 0) + 1
+        wait = lockout_seconds(meta['failed'])
+        meta['locked_until'] = now + wait if wait > 0 else 0
+        save_meta(user, meta)
+        return {'ok': False, 'locked_for': wait}
+    if _hasher.check_needs_rehash(meta['pin']):
+        meta['pin'] = _hasher.hash(req['pin'])
+    meta.pop('failed', None)
+    meta.pop('locked_until', None)
+    save_meta(user, meta)
+    return {'ok': True, 'locked_for': 0}
+
+
+def op_guest_start(uid, req):
+    require_admin(uid)
+    if any(p['user'] == GUEST_USER for p in profiles()):
+        return {'user': GUEST_USER}
+    run('useradd', '-m', '-c', 'Guest', '-G', ','.join(PROFILE_GROUPS), '-s', '/bin/bash', GUEST_USER)
+    run('passwd', '-d', GUEST_USER)
+    return {'user': GUEST_USER}
+
+
+def op_guest_end(uid, req):
+    require_admin(uid)
+    if any(p['user'] == GUEST_USER for p in profiles()):
+        run('userdel', '-r', '-f', GUEST_USER)  # guest keeps no data (plan 2.2)
+    _meta_path(GUEST_USER).unlink(missing_ok=True)
+    return {}
+
+
+OPS = {
+    'list': op_list,
+    'create': op_create,
+    'delete': op_delete,
+    'set_pin': op_set_pin,
+    'verify_pin': op_verify_pin,
+    'guest_start': op_guest_start,
+    'guest_end': op_guest_end,
+}
+
+
+# ---------- server ----------
+
+def peer_uid(conn: socket.socket) -> int:
+    creds = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i'))
+    return struct.unpack('3i', creds)[1]
+
+
+def handle(conn: socket.socket) -> None:
+    with conn, conn.makefile('rwb') as f:
+        try:
+            req = json.loads(f.readline(65536) or b'{}')
+            op = OPS.get(req.get('op'))
+            if op is None:
+                raise RequestError('unknown op')
+            reply = {'ok': True, 'result': op(peer_uid(conn), req)}
+        except RequestError as e:
+            reply = {'ok': False, 'error': str(e)}
+        except Exception as e:  # never take the service down for one bad request
+            reply = {'ok': False, 'error': f'internal error: {type(e).__name__}'}
+        f.write(json.dumps(reply).encode() + b'\n')
+        f.flush()
+
+
+def main() -> None:
+    if os.environ.get('LISTEN_FDS') == '1':  # started by urax-accountsd.socket
+        server = socket.socket(fileno=3)
+    else:  # manual run for testing
+        path = '/run/urax/accounts.sock'
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if os.path.exists(path):
+            os.unlink(path)
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(path)
+        os.chmod(path, 0o666)
+        server.listen(8)
+    while True:
+        conn, _ = server.accept()
+        conn.settimeout(5)
+        handle(conn)
+
+
+if __name__ == '__main__':
+    main()

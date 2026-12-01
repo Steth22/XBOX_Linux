@@ -1,0 +1,64 @@
+#!/usr/bin/python3
+"""urax-accounts: command-line client for urax-accountsd (used by the shell and for testing).
+
+  urax-accounts list
+  urax-accounts create "Name" [--color N] [--pin 1234]
+  urax-accounts delete USER
+  urax-accounts set-pin USER 1234 | urax-accounts set-pin USER --clear
+  urax-accounts verify-pin USER 1234
+  urax-accounts guest-start | guest-end
+"""
+import argparse
+import json
+import socket
+import sys
+
+SOCKET = '/run/urax/accounts.sock'
+
+
+def call(req: dict) -> dict:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.connect(SOCKET)
+        s.sendall(json.dumps(req).encode() + b'\n')
+        data = s.makefile('rb').readline()
+    return json.loads(data)
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(prog='urax-accounts')
+    sub = p.add_subparsers(dest='cmd', required=True)
+    sub.add_parser('list')
+    c = sub.add_parser('create')
+    c.add_argument('name')
+    c.add_argument('--color', type=int, default=0)
+    c.add_argument('--pin')
+    d = sub.add_parser('delete')
+    d.add_argument('user')
+    sp = sub.add_parser('set-pin')
+    sp.add_argument('user')
+    sp.add_argument('pin', nargs='?')
+    sp.add_argument('--clear', action='store_true')
+    vp = sub.add_parser('verify-pin')
+    vp.add_argument('user')
+    vp.add_argument('pin')
+    sub.add_parser('guest-start')
+    sub.add_parser('guest-end')
+    a = p.parse_args()
+
+    req = {'op': a.cmd.replace('-', '_')}
+    if a.cmd == 'create':
+        req.update(name=a.name, color=a.color, pin=a.pin)
+    elif a.cmd in ('delete', 'set-pin', 'verify-pin'):
+        req['user'] = a.user
+    if a.cmd == 'set-pin':
+        req['pin'] = None if a.clear else a.pin
+    elif a.cmd == 'verify-pin':
+        req['pin'] = a.pin
+
+    reply = call(req)
+    print(json.dumps(reply.get('result') if reply.get('ok') else reply, indent=2, ensure_ascii=False))
+    return 0 if reply.get('ok') else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

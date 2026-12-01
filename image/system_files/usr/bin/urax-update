@@ -1,0 +1,53 @@
+#!/bin/bash
+# urax-update: UraxOS updates on top of bootc.
+#   urax-update status            current, staged and rollback images
+#   urax-update check             is a newer image available? (downloads nothing)
+#   urax-update apply             download the changed layers; used on next restart
+#   urax-update channel [NAME]    show or switch channel: release | beta
+#   urax-update rollback          boot the previous image on next restart
+# Only changed layers are downloaded, and the old image is kept until the next update,
+# so a bad update can always be undone.
+set -euo pipefail
+. /usr/share/uraxos/image.env
+
+need_root() { [ "$(id -u)" = 0 ] || exec pkexec "$0" "$@"; }
+
+current_ref() {
+  bootc status --format=json 2>/dev/null |
+    python3 -c 'import json,sys; s=json.load(sys.stdin); print(s["spec"]["image"]["image"])'
+}
+
+case "${1:-status}" in
+  status)
+    bootc status
+    ;;
+  check)
+    bootc upgrade --check
+    ;;
+  apply)
+    need_root "$@"
+    bootc upgrade
+    echo "Update downloaded. It is used after the next restart."
+    ;;
+  channel)
+    if [ -z "${2:-}" ]; then
+      ref=$(current_ref); echo "${ref##*:}"; exit 0
+    fi
+    case "$2" in
+      release|beta) ;;
+      *) echo "unknown channel: $2 (use release or beta)" >&2; exit 2 ;;
+    esac
+    need_root "$@"
+    ref=$(current_ref)
+    bootc switch "${ref%:*}:$2"
+    echo "Switched to $2. The new image is used after the next restart."
+    ;;
+  rollback)
+    need_root "$@"
+    bootc rollback
+    echo "The previous version is used after the next restart."
+    ;;
+  *)
+    sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 2
+    ;;
+esac

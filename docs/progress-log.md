@@ -105,3 +105,16 @@
 - Design apps map to real apps for now: Files=Dolphin, Browser=Firefox, Terminal=Konsole, Settings=System Settings, Task Manager=System Monitor, Text Editor=KWrite, Photos=Gwenview. App windows use the "Urax" color scheme. Replacing these with our own apps is a later step.
 - Bar hides while Console Mode is on screen; the desktop hands keyboard focus back to Console Mode when it returns.
 - Verified in QEMU: boot to Console Mode, keyboard nav, PC Mode tile -> our desktop, taskbar click opens Files, Start opens Terminal, taskbar tracks windows, Console Mode icon returns to the console with keyboard working.
+
+## 2026-12-01: Feature review and batch plan
+- Owner reviewed ~280 features and approved all, with changes. See `docs/features.md`, `docs/feature-decisions.md`, `docs/batches.md` (18 batches).
+- Reminder: stop and ask the owner before building **per-game settings** (batch 9).
+
+## 2026-12-01: Batch 1 started (base system) — owner decision: Fedora Atomic / bootc
+- Base changes from plain Arch to **bootc on Bazzite** (owner approved option A): delta updates, read-only system, rollback, proven at scale. `os/build.sh` (Arch) kept for reference.
+- New `image/`: Containerfile (two stages, builds urax-shell), build.sh, system files; `.github/workflows/uraxos-image.yml` builds `uraxos` and `uraxos-nvidia` in GitHub Actions, channels beta/release, optional cosign signing, optional VMDK + ISO.
+- `urax-accountsd`: profiles as Linux users, no limit, argon2id PINs, lockout, guest; `urax-update`: check/apply/channel/rollback.
+- Shared games folder `/var/lib/urax/games` (group `urax-games`); Steam is pointed at it in the Steam batch.
+- PIN lockout: 2 free wrong tries, then 30 s doubling up to 1 hour (never permanent).
+- Open: autologin/profile picker at boot (batch 2), first CI build not run yet.
+- Known gap: the Urax color scheme is installed but applied through kdeglobals only partly (the alpha merged the full color file); fix with the PC Mode batch.

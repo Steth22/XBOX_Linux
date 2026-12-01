@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=UraxOS PC Mode
+Exec=urax-shell --desktop
+X-KDE-autostart-phase=1
+NoDisplay=true

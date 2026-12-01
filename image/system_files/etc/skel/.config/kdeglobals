@@ -1,0 +1,7 @@
+[General]
+AccentColor=79,179,246
+ColorScheme=Urax
+
+[KDE]
+LookAndFeelPackage=org.kde.breezedark.desktop
+SingleClick=false
