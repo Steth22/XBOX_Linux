@@ -1,0 +1,164 @@
+#!/usr/bin/python3
+"""svc/devices: Bluetooth devices, rechargeable-accessory batteries and controller light bars.
+
+Ops:
+  bt-list                         paired devices: name, type, connected, battery
+  bt-scan                         discover nearby devices for ~8 s
+  bt-connect / bt-disconnect / bt-forget   {"mac"}
+  bt-pair {"mac"}                 pair, trust and connect (devices that need no code)
+  batteries                       every rechargeable accessory UPower knows (controllers,
+                                  keyboards, mice, headsets), for the status corner and taskbar
+  lightbar {"color": "#RRGGBB"}   set the light bar of every connected PlayStation controller
+"""
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+
+def sh(*cmd, timeout=15):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout
+    except (subprocess.TimeoutExpired, FileNotFoundError):
+        return ''
+
+
+# ---------- Bluetooth (bluetoothctl) ----------
+
+def bt_type(icon: str, name: str) -> str:
+    n = name.lower()
+    if icon == 'input-gaming' or any(w in n for w in ('controller', 'gamepad', 'dualsense', 'dualshock')):
+        return 'pad'
+    if icon == 'input-keyboard' or 'keyboard' in n:
+        return 'kb'
+    if icon == 'input-mouse' or 'mouse' in n:
+        return 'mouse'
+    if icon.startswith('audio') or any(w in n for w in ('headset', 'headphone', 'buds', 'speaker')):
+        return 'audio'
+    return 'other'
+
+
+def bt_info(mac: str) -> dict:
+    out = sh('bluetoothctl', 'info', mac)
+    get = lambda k: (re.search(rf'^\s*{k}: (.*)$', out, re.M) or [None, ''])[1].strip()
+    bat = re.search(r'Battery Percentage: 0x[0-9a-f]+ \((\d+)\)', out)
+    name = get('Alias') or get('Name') or mac
+    return {
+        'mac': mac, 'n': name, 'ty': bt_type(get('Icon'), name),
+        'on': 1 if get('Connected') == 'yes' else 0,
+        'bat': int(bat.group(1)) if bat else None,
+    }
+
+
+def bt_list(which='Paired') -> list:
+    macs = re.findall(r'^Device ([0-9A-F:]{17}) ', sh('bluetoothctl', 'devices', which), re.M)
+    return [bt_info(m) for m in macs]
+
+
+def bt_scan() -> list:
+    sh('bluetoothctl', '--timeout', '8', 'scan', 'on', timeout=12)
+    paired = {d['mac'] for d in bt_list()}
+    return [d for d in bt_list('') if d['mac'] not in paired]
+
+
+MAC = re.compile(r'^[0-9A-F]{2}(:[0-9A-F]{2}){5}$')
+
+
+def bt_do(action: str, mac: str) -> dict:
+    if not MAC.match(mac or ''):
+        return {'ok': False, 'error': 'bad address'}
+    if action == 'pair':
+        for step in ('pair', 'trust', 'connect'):
+            out = sh('bluetoothctl', '--timeout', '20', step, mac, timeout=25)
+            if 'Failed' in out or 'not available' in out:
+                return {'ok': False, 'error': f'{step} failed'}
+        return {'ok': True}
+    verb = {'connect': 'connect', 'disconnect': 'disconnect', 'forget': 'remove'}[action]
+    out = sh('bluetoothctl', verb, mac, timeout=20)
+    return {'ok': 'Failed' not in out and 'not available' not in out}
+
+
+# ---------- batteries (UPower) ----------
+
+KIND = {'gaming-input': 'pad', 'keyboard': 'kb', 'mouse': 'mouse', 'headset': 'audio',
+        'headphones': 'audio', 'touchpad': 'mouse', 'tablet': 'other', 'phone': 'other'}
+
+
+def batteries() -> list:
+    out = []
+    for path in sh('upower', '-e').split():
+        if 'DisplayDevice' in path:
+            continue
+        info = sh('upower', '-i', path)
+        kind = next((line.split()[0] for line in info.splitlines()
+                     if line.startswith('  ') and line.strip() and not ':' in line), '')
+        if kind in ('battery', 'line-power', 'ups', ''):
+            continue  # the laptop's own battery is shown by the status corner already
+        pct = re.search(r'percentage:\s+([\d.]+)%', info)
+        if not pct:
+            continue
+        name = (re.search(r'model:\s+(.*)', info) or [None, ''])[1].strip() or kind
+        state = (re.search(r'state:\s+(\S+)', info) or [None, 'unknown'])[1]
+        ttl = re.search(r'time to empty:\s+([\d.]+) (hours|minutes)', info)
+        hours = None
+        if ttl:
+            hours = float(ttl.group(1)) / (60 if ttl.group(2) == 'minutes' else 1)
+        native = (re.search(r'native-path:\s+(\S+)', info) or [None, ''])[1].lower()
+        bluetooth = 'bluez' in native or re.search(r'([0-9a-f]{2}[:_]){5}[0-9a-f]{2}', native)
+        out.append({'n': name, 'ty': KIND.get(kind, 'other'), 'pct': round(float(pct.group(1))),
+                    'charging': state == 'charging', 'hoursLeft': hours, 'path': path,
+                    'link': 'Bluetooth' if bluetooth else '2.4 GHz receiver'})
+    return out
+
+
+# ---------- light bar (hid-sony / hid-playstation LEDs) ----------
+
+def lightbar(color: str) -> dict:
+    m = re.fullmatch(r'#?([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})', color or '')
+    if not m:
+        return {'ok': False, 'error': 'bad color'}
+    r, g, b = (int(x, 16) for x in m.groups())
+    done = 0
+    leds = Path('/sys/class/leds')
+    for led in leds.glob('*:rgb:indicator'):  # DualSense (hid-playstation)
+        try:
+            (led / 'multi_intensity').write_text(f'{r} {g} {b}')
+            (led / 'brightness').write_text('255')
+            done += 1
+        except OSError:
+            pass
+    for red in leds.glob('*:red'):  # DualShock 4 (hid-sony): separate red/green/blue LEDs
+        base = str(red)[:-4]
+        try:
+            for suffix, v in ((':red', r), (':green', g), (':blue', b)):
+                Path(base + suffix, 'brightness').write_text(str(v))
+            done += 1
+        except OSError:
+            pass
+    return {'ok': True, 'result': {'controllers': done}}
+
+
+def main():
+    req = json.load(sys.stdin)
+    op = req.get('op', '')
+    if op == 'bt-list':
+        out = {'ok': True, 'result': bt_list()}
+    elif op == 'bt-scan':
+        out = {'ok': True, 'result': bt_scan()}
+    elif op in ('bt-connect', 'bt-disconnect', 'bt-forget', 'bt-pair'):
+        out = bt_do(op[3:], req.get('mac', ''))
+    elif op == 'batteries':
+        out = {'ok': True, 'result': batteries()}
+    elif op == 'lightbar':
+        out = lightbar(req.get('color', ''))
+    else:
+        out = {'ok': False, 'error': 'unknown op'}
+    print(json.dumps(out))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as e:
+        print(json.dumps({'ok': False, 'error': f'{type(e).__name__}: {e}'}))

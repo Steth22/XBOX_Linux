@@ -145,6 +145,55 @@
       if (setOpen) sDraw();
     });
   }
+  // 8) Bluetooth devices (bluetoothctl through svc/devices).
+  const dev = (op, x) => U.svc('devices', Object.assign({ op }, x || {}));
+  function loadBt() {
+    return dev('bt-list').then(r => {
+      if (!r.ok) return;
+      BTD.paired = r.result;
+      if (setOpen) sDraw();
+    });
+  }
+  loadBt();
+  setInterval(loadBt, 30000);
+  btScan = function () {
+    BTD.scan = true; sDraw();
+    dev('bt-scan').then(r => {
+      BTD.scan = false; sAnim = 1;
+      BTD.found = r.ok ? r.result : [];
+      if (setOpen) sDraw();
+    });
+  };
+  btDev = function (d) {
+    const act = (op, msg) => { dgClose(); toast(msg + '…'); dev(op, { mac: d.mac }).then(r => { toast(r.ok ? d.n + ' ' + msg.toLowerCase().replace(/ing$/, 'ed') : 'Could not reach ' + d.n); loadBt(); }); };
+    dgOpen({ t: d.n, x: d.on ? 'Connected' + (d.bat != null ? ' • battery ' + d.bat + '%' : '') : 'Not connected', btns: () => [
+      { t: d.on ? 'Disconnect' : 'Connect', f() { act(d.on ? 'bt-disconnect' : 'bt-connect', d.on ? 'Disconnecting' : 'Connecting'); } },
+      { t: 'Forget device', dn: 1, f() { dgClose(); dev('bt-forget', { mac: d.mac }).then(() => { toast('Forgot ' + d.n); loadBt(); }); } },
+      { t: 'Close', dn: 1, f() { dgClose(); } }] });
+  };
+  btPair = function (d) {
+    toast('Pairing with ' + d.n + '…');
+    dev('bt-pair', { mac: d.mac }).then(r => {
+      toast(r.ok ? d.n + ' is ready' : 'Pairing failed. Put ' + d.n + ' in pairing mode and try again');
+      BTD.found = BTD.found.filter(x => x.mac !== d.mac);
+      loadBt();
+    });
+  };
+
+  // 9) Light bar: the profile's color, or the color of the app/game being played.
+  function lightbar(c) { if (c) dev('lightbar', { color: S.lb === 'Off' ? '#000000' : c }); }
+  const profileColor = () => (users[0] && users[0].c && users[0].c[0]) || '#4FB3F6';
+  setTimeout(() => lightbar(profileColor()), 4000);
+  const _launch2 = launch;
+  launch = function (i, obj) {
+    const a = obj || apps[i];
+    if (S.lb === 'Follow the game' && a && a.c) lightbar(a.c[0]);
+    return _launch2(i, obj);
+  };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) lightbar(profileColor()); });
+  let lbSeen = S.lb;
+  setInterval(() => { if (S.lb !== lbSeen) { lbSeen = S.lb; lightbar(profileColor()); } }, 1000);
+
   wifiConnect = n => connect(n, '');
   wifiJoin = function (n) {
     if (!n.lock || n.saved) { connect(n, ''); return; }

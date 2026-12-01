@@ -1,0 +1,4 @@
+# Let the signed-in profile (group "input") set PlayStation controller light bars.
+# DualSense (hid-playstation): one RGB LED; DualShock 4 (hid-sony): separate red/green/blue LEDs.
+ACTION=="add", SUBSYSTEM=="leds", KERNEL=="*:rgb:indicator", RUN+="/bin/sh -c 'chgrp input /sys%p/brightness /sys%p/multi_intensity; chmod g+w /sys%p/brightness /sys%p/multi_intensity'"
+ACTION=="add", SUBSYSTEM=="leds", KERNEL=="*:red|*:green|*:blue", RUN+="/bin/sh -c 'chgrp input /sys%p/brightness; chmod g+w /sys%p/brightness'"
