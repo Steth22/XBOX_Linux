@@ -2026,7 +2026,7 @@ function M.start(gui, remotes)
 		if adminTab == "main" then
 			section(T("ad_toggles"))
 			local r = row()
-			btn(r, T("ad_god"), ad.god and c.accent or c.card, function() act("admin", "god", not ad.god) task.delay(0.4, adminModal) end, 200)
+			btn(r, T("ad_invincible"), ad.invincible and c.accent or c.card, function() act("admin", "invincible", not ad.invincible) task.delay(0.4, adminModal) end, 200)
 			btn(r, T("ad_fly"), adminLocal.fly and c.accent or c.card, function() adminLocal.fly = not adminLocal.fly adminModal() end, 200)
 			btn(r, T("ad_noclip"), adminLocal.noclip and c.accent or c.card, function()
 				adminLocal.noclip = not adminLocal.noclip

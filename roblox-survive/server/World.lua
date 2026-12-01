@@ -143,7 +143,7 @@ local function setLamp(player, on)
 	m.Parent = char
 end
 
-local admin = {} -- [Player] = { god, speed, hp, dmg, jump }
+local admin = {} -- [Player] = { invincible, speed, hp, dmg, jump }
 local adminPass = {} -- [Player] = owns the Admin game pass (checked when they join)
 -- may this player switch admin on here? the developer anywhere, a pass owner in rooms they own
 local function canAdmin(player)
@@ -288,7 +288,7 @@ function ctx.hurt(player, amount, cause)
 	if not hum or hum.Health <= 0 then return end
 	if type(cause) == "string" then lastHit[player] = cause end
 	local adm = adminOf(player)
-	if adm and adm.god then return end
+	if adm and adm.invincible then return end
 	if player.Character and player.Character:FindFirstChildOfClass("ForceField") then return end
 	local room = Data.room(player)
 	local armor = room and room.inv.armor and Items.get(room.inv.armor)
@@ -1460,7 +1460,7 @@ local function groundNear(pos)
 	local h = require(script.Parent.Ground).height(pos.X, pos.Z)
 	return Vector3.new(pos.X, (h or pos.Y) + 3, pos.Z)
 end
-function ADMIN.god(player, room, ad, on) ad.god = on == true end
+function ADMIN.invincible(player, room, ad, on) ad.invincible = on == true end
 function ADMIN.speed(player, room, ad, v) ad.speed = math.clamp(tonumber(v) or 16, 8, 300) applyStats(player) end
 function ADMIN.jump(player, room, ad, v) ad.jump = math.clamp(tonumber(v) or 50, 20, 400) applyStats(player) end
 function ADMIN.hp(player, room, ad, v) ad.hp = math.clamp(tonumber(v) or 100, 50, 100000) applyStats(player) local _, h = hrpOf(player) if h then h.Health = h.MaxHealth end end
