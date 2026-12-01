@@ -729,6 +729,33 @@
     return rows;
   };
 
+  // 23) Personalization: more theme colors (shared with PC Mode through the profile prefs),
+  //     wallpaper from a picture or a video (animated, PC Mode desktop).
+  Object.assign(THEMES, { Orange: '#FF9F4A', Pink: '#FF6FB5', Red: '#FF5A5F', Gold: '#F2C14E', Teal: '#2EC4B6' });
+  const _pers = cat('Personalization').r;
+  cat('Personalization').r = () => _pers().map(row => {
+    if (row.t === 'Theme') return se('Theme', 'theme', Object.keys(THEMES));
+    if (row.t === 'Change wallpaper') return ac('Wallpaper (picture or video)', () => {
+      toast('Choose a picture or a video in the window that opens');
+      U.svc('media', { op: 'pick-wallpaper' }).then(r => { if (r.ok) { pref('wallpaper', r.result); toast('Wallpaper changed'); } });
+    });
+    return row;
+  });
+  watch('theme', () => applyS());
+
+  // 24) Media: control whatever is playing (any app), from the Quick Menu.
+  const media = op => U.svc('media', { op });
+  let NOW = null;
+  setInterval(() => { if (!document.hidden) media('now').then(r => { NOW = r.ok ? r.result : null; }); }, 4000);
+  const MICO = '<path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>';
+  const mediaRow = { t: () => NOW ? 'Now playing: ' + NOW.title : 'Media', p: MICO, get s() {
+    if (!NOW) return [{ n: 'Nothing is playing', f() { qpClose(); } }];
+    return [{ n: NOW.status === 'Playing' ? 'Pause' : 'Play', f() { media('play-pause'); } },
+      { n: 'Next', f() { media('next'); } }, { n: 'Previous', f() { media('previous'); } },
+      { n: (NOW.artist ? NOW.artist + ' • ' : '') + NOW.player, f() {} }];
+  } };
+  QRALL.splice(Math.max(0, QRALL.findIndex(r => r.t === 'Sound')), 0, mediaRow);
+
   wifiConnect = n => connect(n, '');
   wifiJoin = function (n) {
     if (!n.lock || n.saved) { connect(n, ''); return; }

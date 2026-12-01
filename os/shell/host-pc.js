@@ -341,6 +341,32 @@
     setInterval(loadCal, 60000);
   }
 
+  // ---- profile look: theme color and wallpaper (picture or looping video) from the prefs ----
+  Object.assign(THEMES, { Orange: '#FF9F4A', Pink: '#FF6FB5', Red: '#FF5A5F', Gold: '#F2C14E', Teal: '#2EC4B6' });
+  const fileUrl2 = p => 'file://' + p.split('/').map(encodeURIComponent).join('/');
+  let lastWall = '';
+  function applyLook() {
+    U.svc('session', { op: 'prefs-get' }).then(r => {
+      const p = (r.ok && r.result) || {};
+      if (p.theme && p.theme !== S.theme) { S.theme = p.theme; applyS(); }
+      if (SURF !== 'desk' || !p.wallpaper || p.wallpaper === lastWall) return;
+      lastWall = p.wallpaper;
+      const wall = $('#pcwall');
+      const old = document.getElementById('uxvwall');
+      if (old) old.remove();
+      if (/\.(mp4|webm|mkv)$/i.test(p.wallpaper)) {
+        const v = document.createElement('video');
+        v.id = 'uxvwall'; v.src = fileUrl2(p.wallpaper); v.autoplay = true; v.loop = true; v.muted = true; v.playsInline = true;
+        v.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;pointer-events:none';
+        wall.appendChild(v);
+      } else {
+        wall.style.background = "center/cover no-repeat url('" + fileUrl2(p.wallpaper) + "')";
+      }
+    });
+  }
+  applyLook();
+  setInterval(applyLook, 5000);
+
   // ---- system state (same switches as Console Mode) ----
   let st = { vol, wifi, bt };
   setInterval(() => {

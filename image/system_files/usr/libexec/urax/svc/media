@@ -1,0 +1,49 @@
+#!/usr/bin/python3
+"""svc/media: control whatever is playing sound (any app with media controls: browsers,
+Spotify, video players, YouTube in a tab...) through MPRIS / playerctl.
+
+Ops: now -> {player, title, artist, status} | play-pause | next | previous
+     pick-wallpaper -> a picture or video file chosen in a file dialog (animated wallpapers)
+"""
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+
+def pc(*args):
+    r = subprocess.run(['playerctl', *args], capture_output=True, text=True, timeout=5)
+    return r.returncode, r.stdout.strip()
+
+
+def now():
+    code, out = pc('metadata', '--format', '{{playerName}}\t{{title}}\t{{artist}}\t{{status}}')
+    if code or not out:
+        return None
+    player, title, artist, status = (out.split('\t') + ['', '', '', ''])[:4]
+    return {'player': player, 'title': title or player, 'artist': artist, 'status': status}
+
+
+def main():
+    r = json.load(sys.stdin)
+    op = r.get('op')
+    if op == 'now':
+        out = {'ok': True, 'result': now()}
+    elif op in ('play-pause', 'next', 'previous'):
+        out = {'ok': pc(op)[0] == 0}
+    elif op == 'pick-wallpaper':
+        res = subprocess.run(['kdialog', '--title', 'Choose a wallpaper', '--getopenfilename', str(Path.home() / 'Pictures'),
+                              'Pictures and videos (*.jpg *.jpeg *.png *.webp *.mp4 *.webm *.mkv)'],
+                             capture_output=True, text=True)
+        path = res.stdout.strip()
+        out = {'ok': bool(path), 'result': path, 'error': None if path else 'cancelled'}
+    else:
+        out = {'ok': False, 'error': 'unknown op'}
+    print(json.dumps(out))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as e:
+        print(json.dumps({'ok': False, 'error': f'{type(e).__name__}: {e}'}))
