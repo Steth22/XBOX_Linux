@@ -1,0 +1,267 @@
+#!/usr/bin/python3
+"""svc/settings: the real system behind the Settings app.
+
+Display  display-get | display-set {output, mode, hdr, vrr} | nightlight {on} | brightness {pct}
+Sound    audio-get | audio-default {id} | audio-volume {id, pct} | mic-test
+Power    power-get | power-set {profile: power-saver|balanced|performance}
+Storage  storage
+Updates  update-status | update {action: check|apply|rollback|channel|auto, value}
+Time     time-get | time-zone {zone} | prayer {city, date?}
+"""
+import datetime as dt
+import json
+import math
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+
+def sh(*cmd, timeout=15):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return r.returncode, r.stdout.strip()
+    except (subprocess.TimeoutExpired, FileNotFoundError) as e:
+        return 1, str(e)
+
+
+def ok(result=None):
+    return {'ok': True, 'result': result}
+
+
+# ---------- display (kscreen-doctor) ----------
+
+def display_get():
+    code, out = sh('kscreen-doctor', '-j')
+    if code:
+        return {'ok': False, 'error': 'display info unavailable'}
+    outs = []
+    for o in json.loads(out).get('outputs', []):
+        if not o.get('enabled'):
+            continue
+        modes = {m['id']: m for m in o.get('modes', [])}
+        cur = modes.get(o.get('currentModeId'), {})
+        outs.append({
+            'name': o['name'],
+            'current': f"{cur.get('size', {}).get('width')}x{cur.get('size', {}).get('height')}@{round(cur.get('refreshRate', 0))}",
+            'modes': sorted({f"{m['size']['width']}x{m['size']['height']}@{round(m['refreshRate'])}" for m in modes.values()},
+                            key=lambda s: [int(x) for x in re.split('[x@]', s)], reverse=True),
+            'hdr': bool(o.get('hdr')), 'hdrCapable': 'hdr' in (o.get('capabilities') or '') or 'hdr' in o,
+            'vrr': o.get('vrrPolicy', 0) != 0,
+        })
+    return ok(outs)
+
+
+def display_set(req):
+    name = req.get('output', '')
+    if not re.fullmatch(r'[\w.-]+', name):
+        return {'ok': False, 'error': 'bad output'}
+    args = []
+    if req.get('mode') and re.fullmatch(r'\d+x\d+@\d+', req['mode']):
+        args.append(f"output.{name}.mode.{req['mode']}")
+    if 'hdr' in req:
+        args.append(f"output.{name}.hdr.{'enable' if req['hdr'] else 'disable'}")
+    if 'vrr' in req:
+        args.append(f"output.{name}.vrrpolicy.{'automatic' if req['vrr'] else 'never'}")
+    code, out = sh('kscreen-doctor', *args)
+    return ok() if code == 0 else {'ok': False, 'error': out[-200:]}
+
+
+def nightlight(on):
+    sh('kwriteconfig6', '--file', 'kwinrc', '--group', 'NightColor', '--key', 'Active', 'true' if on else 'false')
+    sh('busctl', '--user', 'call', 'org.kde.KWin', '/KWin', 'org.kde.KWin', 'reconfigure')
+    return ok()
+
+
+def brightness(pct):
+    code, out = sh('brightnessctl', '-q', 'set', f'{max(1, min(100, int(pct)))}%')
+    return ok() if code == 0 else {'ok': False, 'error': 'no adjustable backlight (desktop monitor?)'}
+
+
+# ---------- sound (WirePlumber) ----------
+
+def audio_get():
+    code, out = sh('wpctl', 'status')
+    sec, sinks, sources, streams = None, [], [], []
+    for line in out.splitlines():
+        t = line.strip(' │├└─')
+        if t.startswith('Sinks:'):
+            sec = sinks
+        elif t.startswith('Sources:'):
+            sec = sources
+        elif t.startswith('Streams:'):
+            sec = streams
+        elif t.endswith(':') or not t:
+            sec = None if t.endswith(':') and t not in ('Sinks:', 'Sources:', 'Streams:') else sec
+        else:
+            m = re.match(r'(\*)?\s*(\d+)\.\s+(.+?)(?:\s+\[vol: ([\d.]+).*\])?$', t)
+            if m and sec is not None:
+                sec.append({'id': int(m.group(2)), 'n': m.group(3).strip(), 'default': bool(m.group(1)),
+                            'vol': round(float(m.group(4)) * 100) if m.group(4) else None})
+    return ok({'outputs': sinks, 'inputs': sources, 'apps': [s for s in streams if s['vol'] is not None]})
+
+
+def audio_default(i):
+    return ok() if sh('wpctl', 'set-default', str(int(i)))[0] == 0 else {'ok': False}
+
+
+def audio_volume(i, pct):
+    target = '@DEFAULT_AUDIO_SOURCE@' if i == 'mic' else str(int(i))
+    return ok() if sh('wpctl', 'set-volume', target, f'{max(0, min(150, int(pct)))}%')[0] == 0 else {'ok': False}
+
+
+def mic_test():
+    """Record 3 seconds from the default microphone, measure the level, play it back."""
+    tmp = Path('/tmp') / f'urax-mic-{dt.datetime.now().timestamp():.0f}.wav'
+    try:
+        subprocess.run(['timeout', '3', 'pw-record', str(tmp)], capture_output=True)
+        level = 0
+        data = tmp.read_bytes()[44:] if tmp.exists() else b''
+        if data:
+            import array
+            a = array.array('h', data[: len(data) // 2 * 2])
+            level = min(100, round(100 * max(abs(x) for x in a) / 32767)) if a else 0
+        subprocess.run(['pw-play', str(tmp)], capture_output=True, timeout=6)
+        return ok({'level': level})
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+# ---------- power ----------
+
+def power_get():
+    code, out = sh('powerprofilesctl', 'get')
+    return ok({'profile': out if code == 0 else 'balanced', 'available': code == 0})
+
+
+def power_set(p):
+    if p not in ('power-saver', 'balanced', 'performance'):
+        return {'ok': False, 'error': 'bad profile'}
+    code, out = sh('powerprofilesctl', 'set', p)
+    return ok() if code == 0 else {'ok': False, 'error': out[-200:]}
+
+
+# ---------- storage ----------
+
+def storage():
+    u = shutil.disk_usage('/var')
+    games = Path('/var/lib/urax/games')
+    return ok({'used': u.used, 'total': u.total, 'free': u.free, 'games': str(games)})
+
+
+# ---------- updates (urax-update; admins only, see polkit rule) ----------
+
+def update_status():
+    env = dict(l.split('=', 1) for l in Path('/usr/share/uraxos/image.env').read_text().splitlines() if '=' in l)
+    code, chan = sh('/usr/bin/urax-update', 'channel')
+    auto = Path('/etc/uraxos/auto-update').exists()
+    return ok({'version': env.get('URAX_VERSION', '?'), 'channel': chan if code == 0 else env.get('URAX_DEFAULT_CHANNEL', 'release'), 'auto': auto})
+
+
+def update(action, value):
+    if action not in ('check', 'apply', 'rollback', 'channel', 'auto'):
+        return {'ok': False, 'error': 'bad action'}
+    args = [action] + ([str(value)] if value is not None else [])
+    cmd = ['/usr/bin/urax-update'] + args if action == 'check' else ['pkexec', '/usr/bin/urax-update'] + args
+    code, out = sh(*cmd, timeout=1800)
+    return {'ok': code == 0, 'result': out[-600:]}
+
+
+# ---------- time ----------
+
+def time_get():
+    _, out = sh('timedatectl', 'show', '-p', 'Timezone', '--value')
+    zones = sh('timedatectl', 'list-timezones')[1].splitlines()
+    return ok({'zone': out, 'zones': zones})
+
+
+def time_zone(z):
+    if not re.fullmatch(r'[A-Za-z_]+(/[A-Za-z_+-]+)*', z or ''):
+        return {'ok': False}
+    return ok() if sh('timedatectl', 'set-timezone', z)[0] == 0 else {'ok': False, 'error': 'not allowed'}
+
+
+# Prayer times, Umm al-Qura method (Fajr 18.5 deg, Isha 90 min after Maghrib, 120 in Ramadan).
+CITIES = {
+    'Riyadh': (24.7136, 46.6753, 3), 'Jeddah': (21.4858, 39.1925, 3), 'Makkah': (21.3891, 39.8579, 3),
+    'Madinah': (24.5247, 39.5692, 3), 'Dammam': (26.4207, 50.0888, 3), 'Abha': (18.2465, 42.5117, 3),
+    'Tabuk': (28.3838, 36.5550, 3), 'Hail': (27.5114, 41.7208, 3), 'Taif': (21.2854, 40.4183, 3),
+    'Kuwait': (29.3759, 47.9774, 3), 'Dubai': (25.2048, 55.2708, 4), 'Doha': (25.2854, 51.5310, 3),
+    'Manama': (26.2235, 50.5876, 3), 'Muscat': (23.5880, 58.3829, 4), 'Cairo': (30.0444, 31.2357, 2),
+}
+
+
+def prayer(city, date=None):
+    lat, lng, tz = CITIES.get(city, CITIES['Riyadh'])
+    d = dt.date.fromisoformat(date) if date else dt.date.today()
+    jd = d.toordinal() + 1721424.5 - lng / 360
+    D = jd - 2451545.0
+    g = math.radians((357.529 + 0.98560028 * D) % 360)
+    q = (280.459 + 0.98564736 * D) % 360
+    L = math.radians((q + 1.915 * math.sin(g) + 0.020 * math.sin(2 * g)) % 360)
+    e = math.radians(23.439 - 0.00000036 * D)
+    decl = math.asin(math.sin(e) * math.sin(L))
+    ra = math.degrees(math.atan2(math.cos(e) * math.sin(L), math.cos(L))) / 15
+    eqt = q / 15 - (ra % 24)
+    noon = 12 + tz - lng / 15 - eqt
+    la = math.radians(lat)
+
+    def at(angle):  # hours from noon when the sun is `angle` degrees below the horizon
+        c = (-math.sin(math.radians(angle)) - math.sin(la) * math.sin(decl)) / (math.cos(la) * math.cos(decl))
+        return math.degrees(math.acos(max(-1, min(1, c)))) / 15
+
+    asr_alt = math.degrees(math.atan(1 / (1 + math.tan(abs(la - decl)))))
+    asr = noon + math.degrees(math.acos(max(-1, min(1, (math.sin(math.radians(asr_alt)) - math.sin(la) * math.sin(decl)) / (math.cos(la) * math.cos(decl)))))) / 15
+    maghrib = noon + at(0.833)
+    ramadan = hijri(d)[1] == 9
+    times = {'Fajr': noon - at(18.5), 'Sunrise': noon - at(0.833), 'Dhuhr': noon + 1 / 60,
+             'Asr': asr, 'Maghrib': maghrib, 'Isha': maghrib + (2 if ramadan else 1.5)}
+    fmt = lambda h: f'{int(h) % 24:02d}:{round((h % 1) * 60) % 60:02d}'
+    return ok({'city': city, 'date': d.isoformat(), 'times': {k: fmt(v) for k, v in times.items()},
+               'cities': sorted(CITIES), 'hijri': '%d-%02d-%02d' % hijri(d)})
+
+
+def hijri(d):
+    """Tabular Islamic calendar (civil). Umm al-Qura can differ by a day."""
+    jd = d.toordinal() + 1721425
+    l = jd - 1948440 + 10632
+    n = (l - 1) // 10631
+    l = l - 10631 * n + 354
+    j = ((10985 - l) // 5316) * ((50 * l) // 17719) + (l // 5670) * ((43 * l) // 15238)
+    l = l - ((30 - j) // 15) * ((17719 * j) // 50) - (j // 16) * ((15238 * j) // 43) + 29
+    m = (24 * l) // 709
+    day = l - (709 * m) // 24
+    year = 30 * n + j - 30
+    return year, m, day
+
+
+def main():
+    r = json.load(sys.stdin)
+    op = r.get('op')
+    table = {
+        'display-get': lambda: display_get(),
+        'display-set': lambda: display_set(r),
+        'nightlight': lambda: nightlight(bool(r.get('on'))),
+        'brightness': lambda: brightness(r.get('pct', 70)),
+        'audio-get': lambda: audio_get(),
+        'audio-default': lambda: audio_default(r['id']),
+        'audio-volume': lambda: audio_volume(r['id'], r.get('pct', 50)),
+        'mic-test': lambda: mic_test(),
+        'power-get': lambda: power_get(),
+        'power-set': lambda: power_set(r.get('profile')),
+        'storage': lambda: storage(),
+        'update-status': lambda: update_status(),
+        'update': lambda: update(r.get('action'), r.get('value')),
+        'time-get': lambda: time_get(),
+        'time-zone': lambda: time_zone(r.get('zone')),
+        'prayer': lambda: prayer(r.get('city', 'Riyadh'), r.get('date')),
+    }
+    print(json.dumps(table[op]() if op in table else {'ok': False, 'error': 'unknown op'}))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as e:
+        print(json.dumps({'ok': False, 'error': f'{type(e).__name__}: {e}'}))

@@ -1,0 +1,9 @@
+[Unit]
+Description=UraxOS: download the latest system update (used after the next restart)
+ConditionPathExists=/etc/uraxos/auto-update
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bootc upgrade --quiet

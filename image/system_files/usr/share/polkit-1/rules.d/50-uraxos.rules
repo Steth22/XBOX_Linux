@@ -1,0 +1,14 @@
+// UraxOS profiles have no Linux password (the profile picker + PIN is the lock), so
+// password prompts cannot be the gate. Decide by group instead.
+polkit.addRule(function (action, subject) {
+  // System updates (urax-update): the administrator profile only.
+  if (action.id == "org.freedesktop.policykit.exec" &&
+      action.lookup("program") == "/usr/bin/urax-update") {
+    return subject.isInGroup("wheel") && subject.local && subject.active
+      ? polkit.Result.YES : polkit.Result.NO;
+  }
+  // Time zone: any signed-in profile at the machine.
+  if (action.id == "org.freedesktop.timedate1.set-timezone" && subject.local && subject.active) {
+    return polkit.Result.YES;
+  }
+});

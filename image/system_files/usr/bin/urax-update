@@ -47,6 +47,16 @@ case "${1:-status}" in
     bootc rollback
     echo "The previous version is used after the next restart."
     ;;
+  auto)
+    # Daily background download of updates (applied on the next restart, never forced).
+    need_root "$@"
+    install -d /etc/uraxos
+    case "${2:-}" in
+      on)  touch /etc/uraxos/auto-update; systemctl enable --now urax-auto-update.timer ;;
+      off) rm -f /etc/uraxos/auto-update; systemctl disable --now urax-auto-update.timer ;;
+      *) [ -e /etc/uraxos/auto-update ] && echo on || echo off ;;
+    esac
+    ;;
   *)
     sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 2
     ;;

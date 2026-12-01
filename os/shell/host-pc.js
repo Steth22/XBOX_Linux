@@ -247,7 +247,24 @@
         wrap.appendChild(b);
       }
       tray.insertBefore(wrap, tray.firstChild);
+      // Hijri calendar (Settings > Time and language) shows on the taskbar date too.
+      const small = tray.querySelector('.ck small');
+      if (small && HIJRI) small.textContent = HIJRI;
     };
+    let HIJRI = '';
+    const MONTHS = ['Muharram', 'Safar', 'Rabi I', 'Rabi II', 'Jumada I', 'Jumada II', 'Rajab', "Sha'ban", 'Ramadan', 'Shawwal', "Dhu al-Qi'dah", 'Dhu al-Hijjah'];
+    const loadCal = () => U.svc('session', { op: 'prefs-get' }).then(r => {
+      const cal = r.ok && r.result && r.result.cal;
+      if (cal !== 'Hijri') { HIJRI = ''; return; }
+      U.svc('settings', { op: 'prayer', city: r.result.pcity || 'Riyadh' }).then(p => {
+        if (!p.ok) return;
+        const [y, m, d] = p.result.hijri.split('-').map(Number);
+        HIJRI = d + ' ' + MONTHS[m - 1] + ' ' + y;
+        pcTray();
+      });
+    });
+    loadCal();
+    setInterval(loadCal, 60000);
   }
 
   // ---- system state (same switches as Console Mode) ----

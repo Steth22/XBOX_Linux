@@ -212,6 +212,164 @@
         { t: 'More', f() { dgClose(); full(); } }] }) });
   }), 6000);
 
+  // 13) Settings backed by the real system (svc/settings).
+  const st = (op, x) => U.svc('settings', Object.assign({ op }, x || {}));
+  const cat = n => SC.find(c => c.n === n);
+  // watch: react to the user changing a row; put: change a value from the system without
+  // triggering the watcher (otherwise reading the display mode would 'change' it).
+  const W = {};
+  const watch = (k, f) => { const w = W[k] = W[k] || { v: S[k], fs: [] }; w.fs.push(f); if (w.fs.length > 1) return;
+    setInterval(() => { if (S[k] !== w.v) { const old = w.v; w.v = S[k]; w.fs.forEach(g => g(w.v, old)); } }, 700); };
+  const put = o => Object.entries(o).forEach(([k, v]) => { S[k] = v; if (W[k]) W[k].v = v; });
+  const redraw = () => { if (setOpen) sDraw(); };
+  Object.assign(S, { vrr: false, night: false, mic: '', micv: 80, tz: '', cal: 'Gregorian', pcity: 'Riyadh', pnotif: true });
+
+  // Per-profile choices that are not system settings live in the profile's prefs.
+  const KEEP = ['cal', 'pcity', 'pnotif', 'lb', 'notif', 'dnd', 't24', 'theme', 'font', 'contrast', 'motion', 'tbal'];
+  U.svc('session', { op: 'prefs-get' }).then(r => {
+    const p = (r.ok && r.result) || {};
+    KEEP.forEach(k => { if (k in p) put({ [k]: p[k] }); });
+    if (typeof applyS === 'function') applyS();
+    KEEP.forEach(k => watch(k, v => pref(k, v)));
+  });
+
+  // Display: modes, HDR and VRR from KScreen; a change must be confirmed within 15 s.
+  let DISP = null;
+  function loadDisp() {
+    return st('display-get').then(r => {
+      if (!r.ok || !r.result.length) return;
+      DISP = r.result[0];
+      const [res, hz] = DISP.current.split('@');
+      put({ res: res.replace('x', '×'), hz: hz + 'Hz', hdr: DISP.hdr, vrr: DISP.vrr });
+      redraw();
+    });
+  }
+  loadDisp();
+  const modesFor = res => DISP.modes.filter(m => m.startsWith(res.replace('×', 'x') + '@')).map(m => m.split('@')[1] + 'Hz');
+  cat('Display').r = () => {
+    if (!DISP) return [inf('Display', 'Reading display information…')];
+    const res = [...new Set(DISP.modes.map(m => m.split('@')[0].replace('x', '×')))];
+    return [se('Resolution', 'res', res), se('Refresh rate', 'hz', modesFor(S.res)), sl('Brightness', 'br'),
+      DISP.hdrCapable ? tg('HDR', 'hdr') : inf('HDR', 'Not supported by this display'),
+      tg('Variable refresh rate (VRR)', 'vrr'), tg('Night light', 'night')];
+  };
+  function setMode(prev) {
+    const hzs = modesFor(S.res);
+    if (!hzs.includes(S.hz)) put({ hz: hzs[0] });
+    const mode = S.res.replace('×', 'x') + '@' + parseInt(S.hz, 10);
+    st('display-set', { output: DISP.name, mode }).then(r => {
+      if (!r.ok) { toast('That display mode did not work'); loadDisp(); return; }
+      let left = 15, t;
+      const revert = () => { clearInterval(t); dgClose(); st('display-set', { output: DISP.name, mode: prev }).then(loadDisp); };
+      dgOpen({ t: 'Keep these display settings?', x: 'Going back in ' + left + ' s', btns: [
+        { t: 'Keep', f() { clearInterval(t); dgClose(); loadDisp(); } },
+        { t: 'Go back', dn: 1, f: revert }] });
+      t = setInterval(() => { if (--left <= 0) revert(); else { dgC.x = 'Going back in ' + left + ' s'; dgDraw(); } }, 1000);
+    });
+  }
+  const curMode = () => DISP && DISP.current;
+  watch('res', () => DISP && setMode(curMode()));
+  watch('hz', () => DISP && setMode(curMode()));
+  watch('hdr', v => DISP && st('display-set', { output: DISP.name, hdr: v }));
+  watch('vrr', v => DISP && st('display-set', { output: DISP.name, vrr: v }));
+  watch('night', v => st('nightlight', { on: v }));
+  watch('br', v => st('brightness', { pct: v }).then(r => { if (!r.ok) toast(r.error || 'Brightness is set on the monitor'); }));
+
+  // Sound: outputs, microphone (level + test) and a volume per app.
+  let AUD = null;
+  function loadAud() {
+    return st('audio-get').then(r => {
+      if (!r.ok) return;
+      AUD = r.result;
+      const o = AUD.outputs.find(x => x.default), i = AUD.inputs.find(x => x.default);
+      if (o) put({ out: o.n });
+      if (i) { put({ mic: i.n }); if (i.vol != null) put({ micv: i.vol }); }
+      redraw();
+    });
+  }
+  loadAud();
+  function micTest() {
+    toast('Speak now… (3 seconds)');
+    st('mic-test').then(r => toast(r.ok ? (r.result.level > 5 ? 'Microphone works • level ' + r.result.level + '%' : 'No sound heard. Check the microphone') : 'Microphone test failed'));
+  }
+  cat('Sound').r = () => {
+    if (!AUD) return [inf('Sound', 'Reading audio devices…')];
+    const rows = [se('Audio output', 'out', AUD.outputs.map(x => x.n)), sl('Volume', 'vol', () => vol, v => vol = v),
+      hd('Microphone'), AUD.inputs.length ? se('Input device', 'mic', AUD.inputs.map(x => x.n)) : inf('Input device', 'None'),
+      sl('Microphone level', 'micv'), ac('Test microphone', micTest)];
+    if (AUD.apps.length) {
+      rows.push(hd('Apps'));
+      AUD.apps.forEach(a => rows.push(sl(a.n, 'app' + a.id, () => a.vol, v => { a.vol = v; st('audio-volume', { id: a.id, pct: v }); })));
+    }
+    rows.push(tg('Interface sounds', 'uis'));
+    return rows;
+  };
+  watch('out', v => { const o = AUD && AUD.outputs.find(x => x.n === v); if (o) st('audio-default', { id: o.id }); });
+  watch('mic', v => { const o = AUD && AUD.inputs.find(x => x.n === v); if (o) st('audio-default', { id: o.id }); });
+  watch('micv', v => st('audio-volume', { id: 'mic', pct: v }));
+  setInterval(() => { if (setOpen) loadAud(); }, 10000);
+
+  // Power: performance mode = power-profiles-daemon.
+  const PERF = { Saver: 'power-saver', Balanced: 'balanced', Performance: 'performance' };
+  st('power-get').then(r => { if (r.ok) put({ perf: Object.keys(PERF).find(k => PERF[k] === r.result.profile) || 'Balanced' }); });
+  watch('perf', v => st('power-set', { profile: PERF[v] }).then(r => { if (!r.ok) toast('Performance mode is not available here'); }));
+
+  // Storage: real space.
+  let STO = null;
+  st('storage').then(r => { if (r.ok) { STO = r.result; redraw(); } });
+  const _sto = cat('Storage and games').r;
+  cat('Storage and games').r = () => {
+    const rows = _sto();
+    if (STO) {
+      const g = b => Math.round(b / 1e9), p = Math.round(100 * STO.used / STO.total);
+      rows[0] = inf('Storage', g(STO.used) + ' / ' + g(STO.total) + ' GB <span class="sb" style="display:inline-block;width:220px;vertical-align:middle;margin-inline-start:14px"><i style="width:' + p + '%"></i></span>');
+      rows[1] = inf('Game library', 'Shared by all profiles');
+    }
+    return rows;
+  };
+
+  // Updates: version, check, download, channel, roll back (administrator profile only).
+  let UPD = null;
+  st('update-status').then(r => { if (r.ok) { UPD = r.result; put({ chan: UPD.channel === 'beta' ? 'Beta' : 'Release', autoupd: UPD.auto }); redraw(); } });
+  const upd = (action, value, msg) => { toast(msg); return st('update', { action, value }); };
+  cat('Updates').r = () => [inf('Version', 'UraxOS ' + (UPD ? UPD.version : '…')),
+    ac('Check for updates', () => upd('check', null, 'Checking…').then(r => toast(!r.ok ? 'Could not check for updates' : /No changes|no update/i.test(r.result) ? 'UraxOS is up to date' : 'An update is available'))),
+    ac('Download update now', () => upd('apply', null, 'Downloading the update…').then(r => toast(r.ok ? 'Update ready. It is used after a restart' : 'Only the administrator profile can update'))),
+    tg('Auto update', 'autoupd'), se('Update channel', 'chan', ['Release', 'Beta']),
+    ac('Roll back to previous version', () => dgOpen({ t: 'Roll back?', x: 'After a restart UraxOS goes back to the previous version.', btns: [
+      { t: 'Roll back', f() { dgClose(); upd('rollback', null, 'Preparing…').then(r => toast(r.ok ? 'Restart to use the previous version' : 'Only the administrator profile can do this')); } },
+      { t: 'Cancel', dn: 1, f() { dgClose(); } }] }))];
+  watch('autoupd', v => upd('auto', v ? 'on' : 'off', v ? 'Auto update on' : 'Auto update off'));
+  watch('chan', v => upd('channel', v.toLowerCase(), 'Switching to ' + v + '…').then(r => toast(r.ok ? v + ' channel: used after a restart' : 'Only the administrator profile can change this')));
+
+  // Time and language: time zone, Hijri calendar, prayer times (Umm al-Qura).
+  const ZONES = ['Asia/Riyadh', 'Asia/Kuwait', 'Asia/Qatar', 'Asia/Bahrain', 'Asia/Dubai', 'Asia/Muscat', 'Asia/Baghdad', 'Asia/Amman', 'Africa/Cairo', 'Europe/Istanbul', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'UTC'];
+  let PRAY = null;
+  const loadPray = () => st('prayer', { city: S.pcity }).then(r => { if (r.ok) { PRAY = r.result; redraw(); } });
+  st('time-get').then(r => { if (r.ok) { put({ tz: r.result.zone }); if (!ZONES.includes(S.tz)) ZONES.unshift(S.tz); redraw(); } });
+  setTimeout(loadPray, 1500);
+  SC.splice(SC.indexOf(cat('Personalization')) + 1, 0, {
+    n: 'Time and language', d: 'Time zone, calendar and prayer times',
+    i: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    r: () => [se('Time zone', 'tz', ZONES), se('Calendar', 'cal', ['Gregorian', 'Hijri']),
+      inf('Today (Hijri)', PRAY ? PRAY.hijri : '…'), hd('Prayer times'),
+      se('City', 'pcity', PRAY ? PRAY.cities : ['Riyadh']), tg('Prayer time notifications', 'pnotif'),
+      ...(PRAY ? Object.entries(PRAY.times).map(([k, v]) => inf(k, v)) : [])]
+  });
+  watch('tz', v => st('time-zone', { zone: v }).then(r => toast(r.ok ? 'Time zone: ' + v : 'Could not change the time zone')));
+  watch('pcity', loadPray);
+  const prayed = {};
+  setInterval(() => {
+    if (!PRAY || !S.pnotif) return;
+    const d = new Date(), now = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    if (PRAY.date !== d.toISOString().slice(0, 10) && d.getHours() === 0) loadPray();
+    Object.entries(PRAY.times).forEach(([k, v]) => {
+      if (k === 'Sunrise' || v !== now || prayed[k + PRAY.date]) return;
+      prayed[k + PRAY.date] = 1;
+      nNotify({ app: 'Prayer times', ty: 'sys', t: k, x: 'It is time for ' + k + ' prayer • ' + S.pcity });
+    });
+  }, 20000);
+
   wifiConnect = n => connect(n, '');
   wifiJoin = function (n) {
     if (!n.lock || n.saved) { connect(n, ''); return; }

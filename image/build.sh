@@ -5,7 +5,12 @@ set -euo pipefail
 
 # Runtime packages the base image may not have.
 dnf5 -y install --setopt=install_weak_deps=False python3-argon2-cffi qt6-qtwebengine qt6-qtwebchannel layer-shell-qt \
-  greetd cage python3-gobject pipewire-utils
+  greetd cage python3-gobject pipewire-utils brightnessctl
+
+# Updates are ours (urax-update / urax-auto-update.timer), not the base image's updater.
+for t in uupd.timer rpm-ostreed-automatic.timer bootc-fetch-apply-updates.timer; do systemctl disable "$t" 2>/dev/null || true; done
+install -d /etc/uraxos && touch /etc/uraxos/auto-update
+systemctl enable urax-auto-update.timer
 
 # Login goes through greetd + our profile picker instead of SDDM.
 systemctl disable sddm.service 2>/dev/null || true
