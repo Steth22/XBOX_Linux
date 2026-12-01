@@ -117,6 +117,20 @@
   function refresh() { U.windows(list => { WINS = Array.isArray(list) ? list : []; if (SURF === 'bar') pcTaskbar(); }); }
   U.onWindows(() => { clearTimeout(refresh.t); refresh.t = setTimeout(refresh, 80); });
 
+  // Pinned taskbar apps are kept per profile (Pin to taskbar / Unpin from taskbar).
+  function savePins() { U.svc('session', { op: 'prefs-set', key: 'tbPins', value: PIN.filter(k => !k.startsWith('w:') || PAPPS[k]) }); }
+  U.svc('session', { op: 'prefs-get' }).then(r => {
+    const saved = r.ok && r.result && r.result.tbPins;
+    if (Array.isArray(saved)) { PIN = saved.filter(k => PAPPS[k]); if (SURF === 'bar') pcTaskbar(); }
+  });
+  // Properties dialog, like Windows: name, type, version, size, location.
+  function showProps(name, p) {
+    const rows = [['Type', p.type], ['Version', p.version], ['Size', p.size], ['Source', p.source || p.package], ['Location', p.location], ['App ID', p.id], ['About', p.about]]
+      .filter(x => x[1]).map(x => '• ' + x[0] + ': ' + x[1]).join('\n');
+    dgOpen({ t: name + ' Properties', html: () => rows.split('
+').map(l => '<div style="text-align:left;margin:4px 0;word-break:break-all">' + l.replace(/[<>&]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c])) + '</div>').join(''), btns: [{ t: 'OK', f() { dgClose(); } }] });
+  }
+
   pcTbApp = function (a) {
     const ws = WINS.filter(w => keyOf(w) === a);
     if (!ws.length) { PAPPS[a].open(); return; }
@@ -140,9 +154,16 @@
         e.preventDefault(); e.stopPropagation();
         const ws = WINS.filter(w => keyOf(w) === a);
         const appId = REAL[a] ? REAL[a].app : (a.startsWith('w:') ? a.slice(2) : (ws[0] && ws[0].app));
-        pcCtx(e, [{ t: PAPPS[a].n, ic: 'app', f: () => PAPPS[a].open ? (REAL[a] ? U.spawn(REAL[a].exec) : PAPPS[a].open()) : 0 }]
-          .concat(appId && window.uxQuickSettings ? [{ t: 'Quick Settings', ic: 'set', f: () => window.uxQuickSettings(appId, PAPPS[a].n) }] : [])
-          .concat(ws.length ? [{ sep: 1 }, { t: ws.length > 1 ? 'Close all windows' : 'Close window', ic: 'close', f: () => ws.forEach(w => U.winClose(w.id)) }] : []));
+        const as = op => U.svc('appsettings', { op, app: appId });
+        // Windows-style menu: open, pin, Quick Settings, Properties, file location, End task, close.
+        pcCtx(e, [{ t: PAPPS[a].n, ic: 'app', f: () => PAPPS[a].open ? (REAL[a] ? U.spawn(REAL[a].exec) : PAPPS[a].open()) : 0 },
+          { t: PIN.includes(a) ? 'Unpin from taskbar' : 'Pin to taskbar', f: () => { PIN.includes(a) ? PIN = PIN.filter(x => x !== a) : PIN.push(a); savePins(); pcTaskbar(); } }]
+          .concat(appId && window.uxQuickSettings ? [{ t: 'Quick Settings', f: () => window.uxQuickSettings(appId, PAPPS[a].n) },
+            { t: 'Properties', f: () => as('info').then(r => r.ok && showProps(PAPPS[a].n, r.result)) },
+            { t: 'Open file location', f: () => as('open-location').then(r => { if (!r.ok) toast('No file location for this app'); }) }] : [])
+          .concat(ws.length ? [{ sep: 1 },
+            { t: 'End task', ic: 'x', f: () => as('end-task').then(r => toast(r.ok ? PAPPS[a].n + ' was ended' : 'Could not end ' + PAPPS[a].n)) },
+            { t: ws.length > 1 ? 'Close all windows' : 'Close window', ic: 'close', f: () => ws.forEach(w => U.winClose(w.id)) }] : []));
       };
     });
   };

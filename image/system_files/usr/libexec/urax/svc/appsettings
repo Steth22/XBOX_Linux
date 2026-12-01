@@ -158,6 +158,46 @@ def reset(app):
     return {'ok': True}
 
 
+def info(app):
+    """Properties: what the app is, its version, size and where it lives."""
+    d = {'id': app, 'type': 'Store app (Flatpak)' if is_flatpak(app) else 'System app'}
+    if is_flatpak(app):
+        _, out = sh('flatpak', 'info', app)
+        for key, label in (('Version', 'version'), ('Installed', 'size'), ('Origin', 'source'), ('Location', 'location'), ('Ref', 'ref')):
+            m = re.search(rf'^\s*{key}:\s*(.+)$', out, re.M)
+            if m:
+                d[label] = m.group(1).strip()
+    else:
+        df = desktop_file(app)
+        if df:
+            t = df.read_text(errors='ignore')
+            m = re.search(r'^Exec=(\S+)', t, re.M)
+            exe = shutil.which(m.group(1)) if m else None
+            d['location'] = exe or str(df)
+            code, out = sh('rpm', '-qf', exe or str(df))
+            if code == 0:
+                d['package'] = out.strip()
+    df = desktop_file(app)
+    if df:
+        m = re.search(r'^Comment=(.*)$', df.read_text(errors='ignore'), re.M)
+        if m:
+            d['about'] = m.group(1)
+    return d
+
+
+def end_task(app):
+    """End task: stop every process of the app (like Windows Task Manager > End task)."""
+    if is_flatpak(app):
+        return sh('flatpak', 'kill', app)[0] == 0
+    df = desktop_file(app)
+    exe = None
+    if df:
+        m = re.search(r'^Exec=(\S+)', df.read_text(errors='ignore'), re.M)
+        exe = Path(m.group(1)).name if m else None
+    target = exe or app.split('.')[-1]
+    return sh('pkill', '-x', target)[0] == 0 or sh('pkill', '-f', target)[0] == 0
+
+
 def main():
     r = json.load(sys.stdin)
     app = str(r.get('app', ''))
@@ -171,6 +211,15 @@ def main():
         out = set_(app, r.get('key'), r.get('value'))
     elif op == 'reset':
         out = reset(app)
+    elif op == 'info':
+        out = {'ok': True, 'result': info(app)}
+    elif op == 'end-task':
+        out = {'ok': end_task(app)}
+    elif op == 'open-location':
+        loc = info(app).get('location')
+        if loc:
+            subprocess.Popen(['dolphin', '--select', loc], start_new_session=True)
+        out = {'ok': bool(loc)}
     else:
         out = {'ok': False, 'error': 'unknown op'}
     print(json.dumps(out))
