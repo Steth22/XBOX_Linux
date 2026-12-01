@@ -6,6 +6,8 @@ set -euo pipefail
 # Runtime packages the base image may not have.
 dnf5 -y install --setopt=install_weak_deps=False python3-argon2-cffi qt6-qtwebengine qt6-qtwebchannel layer-shell-qt \
   greetd cage python3-gobject pipewire-utils brightnessctl playerctl
+# Arabic for the system and Linux apps (Settings > Language).
+dnf5 -y install glibc-langpack-ar google-noto-sans-arabic-fonts 2>/dev/null || echo "note: Arabic packages not all found"
 # Recording / replay / streaming (GPU encoding). Not every base repo has it; the capture
 # service falls back to the Flatpak build if this package is missing.
 dnf5 -y install gpu-screen-recorder ffmpeg-free 2>/dev/null || echo "note: gpu-screen-recorder not in repos"

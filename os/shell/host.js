@@ -227,12 +227,14 @@
   Object.assign(S, { vrr: false, night: false, mic: '', micv: 80, tz: '', cal: 'Gregorian', pcity: 'Riyadh', pnotif: true });
 
   // Per-profile choices that are not system settings live in the profile's prefs.
-  const KEEP = ['cal', 'pcity', 'pnotif', 'lb', 'notif', 'dnd', 't24', 'theme', 'font', 'contrast', 'motion', 'tbal'];
+  const KEEP = ['cal', 'pcity', 'pnotif', 'lb', 'notif', 'dnd', 't24', 'theme', 'font', 'contrast', 'motion', 'tbal', 'lang'];
   U.svc('session', { op: 'prefs-get' }).then(r => {
     const p = (r.ok && r.result) || {};
     KEEP.forEach(k => { if (k in p) put({ [k]: p[k] }); });
     if (typeof applyS === 'function') applyS();
     KEEP.forEach(k => watch(k, v => pref(k, v)));
+    // Arabic: this page now, and the profile's Linux apps from the next sign-in.
+    watch('lang', v => { const ar = v !== 'English'; window.uraxI18n && window.uraxI18n.setLang(ar); U.svc('session', { op: 'set-locale', ar }); if (ar) toast('العربية: التطبيقات الأخرى تتغير بعد تسجيل الدخول القادم'); });
   });
 
   // Display: modes, HDR and VRR from KScreen; a change must be confirmed within 15 s.

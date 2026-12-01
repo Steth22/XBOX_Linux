@@ -72,6 +72,15 @@ def main() -> None:
         out = login(str(req.get('user', '')), str(req.get('password') or ''))
     elif op == 'logout':
         out = logout()
+    elif op == 'set-locale':
+        # KDE/Linux apps follow ~/.config/plasma-localerc from the next sign-in.
+        cfg = Path.home() / '.config' / 'plasma-localerc'
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        if req.get('ar'):
+            cfg.write_text('[Formats]\nLANG=ar_SA.UTF-8\n\n[Translations]\nLANGUAGE=ar\n')
+        else:
+            cfg.write_text('[Formats]\nLANG=en_US.UTF-8\n\n[Translations]\nLANGUAGE=en_US\n')
+        out = {'ok': True}
     elif op == 'prefs-get':
         out = {'ok': True, 'result': prefs_load()}
     elif op == 'prefs-set':
