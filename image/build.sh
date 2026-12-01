@@ -4,7 +4,13 @@
 set -euo pipefail
 
 # Runtime packages the base image may not have.
-dnf5 -y install --setopt=install_weak_deps=False python3-argon2-cffi qt6-qtwebengine qt6-qtwebchannel layer-shell-qt
+dnf5 -y install --setopt=install_weak_deps=False python3-argon2-cffi qt6-qtwebengine qt6-qtwebchannel layer-shell-qt \
+  greetd cage
+
+# Login goes through greetd + our profile picker instead of SDDM.
+systemctl disable sddm.service 2>/dev/null || true
+systemctl enable greetd.service
+chmod 755 /usr/libexec/urax/svc/*
 
 # Which image this system updates from. urax-update reads it; switching channel rewrites
 # the bootc origin, not this file.

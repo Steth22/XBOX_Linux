@@ -2,6 +2,16 @@
 (function () {
   const q = [];
   let api = null;
+  // svc: one call shape for every UraxOS service. svc('accounts', {op:'list'}).then(r => ...)
+  const pending = new Map();
+  let seq = 0;
+  function svc(name, req) {
+    return new Promise(res => {
+      const id = ++seq;
+      pending.set(id, res);
+      call('svc', [id, name, JSON.stringify(req || {})]);
+    });
+  }
   const J = cb => r => { if (!cb) return; try { cb(typeof r === 'string' && r ? JSON.parse(r) : r); } catch (e) { cb(r); } };
   function call(m, args, cb) { if (api) api[m](...args, cb || (() => {})); else q.push([m, args, cb]); }
   window.urax = {
@@ -33,7 +43,8 @@
     showDesktop: on => call('showDesktop', [!!on]),
     setInput: rects => call('setInput', [JSON.stringify(rects)]),
     setExclusive: px => call('setExclusive', [Math.round(px)]),
-    onWindows: cb => { window.__uraxWin = cb; }
+    onWindows: cb => { window.__uraxWin = cb; },
+    svc
   };
   function init() {
     if (!window.qt || !window.QWebChannel) return;
@@ -41,6 +52,14 @@
       api = ch.objects.sys;
       api.altF4.connect(() => window.__uraxAltF4 && window.__uraxAltF4());
       if (api.windowsChanged) api.windowsChanged.connect(() => window.__uraxWin && window.__uraxWin());
+      api.svcReply.connect((id, json) => {
+        const res = pending.get(id);
+        if (!res) return;
+        pending.delete(id);
+        let r;
+        try { r = JSON.parse(json); } catch (e) { r = { ok: false, error: 'bad reply' }; }
+        res(r);
+      });
       q.splice(0).forEach(x => call(...x));
     });
   }

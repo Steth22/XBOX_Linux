@@ -106,6 +106,24 @@ def require_admin(uid: int) -> None:
         raise RequestError('only an administrator can do this')
 
 
+GREETER_USER = 'urax-greeter'
+
+
+def require_admin_or_greeter(uid: int) -> None:
+    """The profile picker (running as urax-greeter) may add profiles, like PS4's New user."""
+    try:
+        if pwd.getpwuid(uid).pw_name == GREETER_USER:
+            return
+    except KeyError:
+        pass
+    require_admin(uid)
+
+
+def has_admin_profile() -> bool:
+    admins = set(grp.getgrnam(ADMIN_GROUP).gr_mem)
+    return any(p['user'] in admins for p in profiles() if not p['guest'])
+
+
 def require_self_or_admin(uid: int, user: str) -> None:
     if uid != 0 and pwd.getpwuid(uid).pw_name != user and not is_admin(uid):
         raise RequestError('not allowed for this profile')
@@ -162,12 +180,15 @@ def op_list(uid, req):
 
 
 def op_create(uid, req):
-    require_admin(uid)
+    require_admin_or_greeter(uid)
     name = clean_name(req.get('name'))
     color = int(req.get('color', 0)) % COLOR_COUNT
     pin = req.get('pin')
     user = username_for(name)
-    run('useradd', '-m', '-c', name, '-G', ','.join(PROFILE_GROUPS), '-s', '/bin/bash', user)
+    groups = list(PROFILE_GROUPS)
+    if not has_admin_profile():
+        groups.append(ADMIN_GROUP)  # the first profile on a fresh system administers it
+    run('useradd', '-m', '-c', name, '-G', ','.join(groups), '-s', '/bin/bash', user)
     run('passwd', '-d', user)  # profile picker + PIN is the lock; no Linux password
     meta = {'name': name, 'color': color, 'created': int(time.time())}
     if pin is not None:
@@ -230,7 +251,7 @@ def op_verify_pin(uid, req):
 
 
 def op_guest_start(uid, req):
-    require_admin(uid)
+    require_admin_or_greeter(uid)
     if any(p['user'] == GUEST_USER for p in profiles()):
         return {'user': GUEST_USER}
     run('useradd', '-m', '-c', 'Guest', '-G', ','.join(PROFILE_GROUPS), '-s', '/bin/bash', GUEST_USER)
@@ -239,7 +260,7 @@ def op_guest_start(uid, req):
 
 
 def op_guest_end(uid, req):
-    require_admin(uid)
+    require_admin_or_greeter(uid)
     if any(p['user'] == GUEST_USER for p in profiles()):
         run('userdel', '-r', '-f', GUEST_USER)  # guest keeps no data (plan 2.2)
     _meta_path(GUEST_USER).unlink(missing_ok=True)

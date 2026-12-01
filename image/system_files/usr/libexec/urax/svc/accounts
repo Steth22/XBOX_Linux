@@ -1,0 +1,18 @@
+#!/usr/bin/python3
+"""svc/accounts: forwards one request from the shell to urax-accountsd.
+
+stdin: {"op": "list" | "create" | "verify_pin" | ...}   stdout: the daemon's JSON reply.
+"""
+import json
+import socket
+import sys
+
+try:
+    req = json.load(sys.stdin)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(10)
+        s.connect('/run/urax/accounts.sock')
+        s.sendall(json.dumps(req).encode() + b'\n')
+        sys.stdout.write(s.makefile('rb').readline().decode())
+except Exception as e:
+    print(json.dumps({'ok': False, 'error': f'accounts unavailable: {type(e).__name__}'}))

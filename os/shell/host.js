@@ -11,9 +11,36 @@
   I.files = svg('<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z"/>');
   I.game = svg('<rect x="2.5" y="7" width="19" height="10" rx="5"/><path d="M7 10v4M5 12h4"/><circle cx="16" cy="11" r=".6"/><circle cx="18" cy="13" r=".6"/>');
 
-  // 1) Power on by itself: the real machine already booted.
-  const pw = document.getElementById('pw');
-  if (pw) setTimeout(() => pw.click(), 300);
+  // 1) The greeter already showed the boot animation and profile picker: greet the signed-in
+  //    profile and go Home. Without accounts (older image), fall back to the design's power-on.
+  const me = (U.sys() || {}).user;
+  U.svc('accounts', { op: 'list' }).then(r => {
+    const a = r.ok && r.result.find(x => x.user === me);
+    if (!a) { const pw = document.getElementById('pw'); if (pw) pw.click(); return; }
+    const u = { n: a.name, c: AVC[a.color % AVC.length], pin: '', user: a.user, guest: a.guest ? 1 : 0 };
+    users.splice(0, users.length, u);
+    login(u);
+  });
+
+  // Switch user = sign out; greetd shows the profile picker again. Open apps close (owner
+  // decision: PS4-style switching, not fast user switching).
+  switchUser = function () {
+    dgOpen({ t: 'Switch user', x: 'Open apps and games will close.', btns: [
+      { t: 'Switch user', f() { dgClose(); toast('Signing out…'); U.svc('session', { op: 'logout' }); } },
+      { t: 'Cancel', dn: 1, f() { dgClose(); } }] });
+  };
+
+  // Start in Console Mode, PC Mode, or whichever was used last (Settings › Accounts).
+  const pref = (k, v) => U.svc('session', { op: 'prefs-set', key: k, value: v });
+  U.svc('session', { op: 'prefs-get' }).then(r => {
+    const p = (r.ok && r.result) || {};
+    if (p.bootMode) S.bootMode = p.bootMode;
+    const pc = S.bootMode === 'PC Mode' || (S.bootMode === 'Last used' && p.lastMode === 'pc');
+    if (pc) setTimeout(() => U.pcMode(), 2500);
+    let seen = S.bootMode;
+    setInterval(() => { if (S.bootMode !== seen) { seen = S.bootMode; pref('bootMode', seen); } }, 1000);
+  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) pref('lastMode', 'console'); });
 
   // 2) Real launches. Built-ins (Gallery, Library, PC Mode) stay inside the UI.
   const run = (name, exec) => { toast('Starting ' + name + '…'); U.launch(exec); };
@@ -23,7 +50,7 @@
     if (a && a.exec) { run(a.n, a.exec); return; }
     return _launch(i, obj);
   };
-  pcOpen = function () { qpClose(); toast('Switching to PC Mode'); U.pcMode(); };
+  pcOpen = function () { qpClose(); toast('Switching to PC Mode'); pref('lastMode', 'pc'); U.pcMode(); };
   libRun = function (it) {
     if (it.exec) { libClose(); run(it.n, it.exec); return; }
     toast(it.n + ' is not installed');

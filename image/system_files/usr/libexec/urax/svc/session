@@ -1,0 +1,90 @@
+#!/usr/bin/python3
+"""svc/session: log in from the profile picker (greeter) and log out (Switch user).
+
+Ops:
+  login   {"user": "name"}  (greeter only) start that user's desktop session through greetd.
+                           The PIN was already checked by urax-accountsd; profiles have no
+                           Linux password, so greetd's auth step is empty.
+  logout  {}                end the current session; greetd brings the profile picker back.
+  prefs-get / prefs-set {"key", "value"}  per-user shell preferences (boot mode, tile order...).
+"""
+import json
+import os
+import socket
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+SESSION_CMD = ['/usr/bin/startplasma-wayland']
+PREFS = Path.home() / '.config' / 'uraxos' / 'prefs.json'
+
+
+def greetd(msg: dict) -> dict:
+    """greetd IPC: 4-byte native-endian length + JSON, both ways."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.connect(os.environ['GREETD_SOCK'])
+        data = json.dumps(msg).encode()
+        s.sendall(struct.pack('=I', len(data)) + data)
+        n = struct.unpack('=I', s.recv(4))[0]
+        buf = b''
+        while len(buf) < n:
+            buf += s.recv(n - len(buf))
+        return json.loads(buf)
+
+
+def login(user: str) -> dict:
+    if 'GREETD_SOCK' not in os.environ:
+        return {'ok': False, 'error': 'not running as the greeter'}
+    r = greetd({'type': 'create_session', 'username': user})
+    # Passwordless profiles may still get one empty secret prompt; answer it.
+    while r.get('type') == 'auth_message':
+        r = greetd({'type': 'post_auth_message_response', 'response': ''})
+    if r.get('type') != 'success':
+        greetd({'type': 'cancel_session'})
+        return {'ok': False, 'error': r.get('description', 'login failed')}
+    r = greetd({'type': 'start_session', 'cmd': SESSION_CMD, 'env': []})
+    if r.get('type') != 'success':
+        return {'ok': False, 'error': r.get('description', 'could not start session')}
+    return {'ok': True}  # greetd ends the greeter; the session starts
+
+
+def logout() -> dict:
+    sid = os.environ.get('XDG_SESSION_ID')
+    cmd = ['loginctl', 'terminate-session', sid] if sid else ['loginctl', 'terminate-user', os.environ.get('USER', '')]
+    subprocess.Popen(cmd)
+    return {'ok': True}
+
+
+def prefs_load() -> dict:
+    try:
+        return json.loads(PREFS.read_text())
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def main() -> None:
+    req = json.load(sys.stdin)
+    op = req.get('op')
+    if op == 'login':
+        out = login(str(req.get('user', '')))
+    elif op == 'logout':
+        out = logout()
+    elif op == 'prefs-get':
+        out = {'ok': True, 'result': prefs_load()}
+    elif op == 'prefs-set':
+        p = prefs_load()
+        p[str(req['key'])] = req.get('value')
+        PREFS.parent.mkdir(parents=True, exist_ok=True)
+        PREFS.write_text(json.dumps(p))
+        out = {'ok': True}
+    else:
+        out = {'ok': False, 'error': 'unknown op'}
+    print(json.dumps(out))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as e:
+        print(json.dumps({'ok': False, 'error': f'{type(e).__name__}: {e}'}))

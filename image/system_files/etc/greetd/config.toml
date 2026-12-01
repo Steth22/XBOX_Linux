@@ -1,0 +1,9 @@
+# UraxOS login: the profile picker is our own greeter (urax-shell --greeter) running in cage,
+# a one-window Wayland compositor. Picking a profile starts that user's Plasma session;
+# signing out (Switch user) returns here.
+[terminal]
+vt = 1
+
+[default_session]
+command = "cage -s -d -- /usr/bin/urax-shell --greeter"
+user = "urax-greeter"

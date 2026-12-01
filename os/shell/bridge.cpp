@@ -32,8 +32,29 @@ QString Bridge::run(const QString &program, const QStringList &args, int timeout
   return QString::fromUtf8(p.readAllStandardOutput()).trimmed();
 }
 
+void Bridge::svc(int id, const QString &name, const QString &json) {
+  static const QRegularExpression safe("^[a-z][a-z0-9-]{0,31}$");
+  if (!safe.match(name).hasMatch()) { emit svcReply(id, "{\"ok\":false,\"error\":\"bad service\"}"); return; }
+  auto *p = new QProcess(this);
+  connect(p, &QProcess::finished, this, [this, p, id](int code, QProcess::ExitStatus) {
+    QString out = QString::fromUtf8(p->readAllStandardOutput()).trimmed();
+    if (out.isEmpty()) out = QString("{\"ok\":false,\"error\":\"service exited %1\"}").arg(code);
+    emit svcReply(id, out);
+    p->deleteLater();
+  });
+  connect(p, &QProcess::errorOccurred, this, [this, p, id](QProcess::ProcessError e) {
+    if (e != QProcess::FailedToStart) return;
+    emit svcReply(id, "{\"ok\":false,\"error\":\"service missing\"}");
+    p->deleteLater();
+  });
+  p->start("/usr/libexec/urax/svc/" + name, {});
+  p->write(json.toUtf8());
+  p->closeWriteChannel();
+}
+
 QJsonObject Bridge::systemInfo() {
   QJsonObject o;
+  o["user"] = qEnvironmentVariable("USER");
   QString cpu = "CPU";
   QFile f("/proc/cpuinfo");
   if (f.open(QIODevice::ReadOnly)) {

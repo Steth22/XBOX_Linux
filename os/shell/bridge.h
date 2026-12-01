@@ -40,10 +40,15 @@ public slots:
   void showDesktop(bool on);
   void setInput(const QString &rectsJson);      // clickable areas of this surface (CSS px)
   void setExclusive(int px);                    // space reserved at the bottom (taskbar)
+  // Generic, non-blocking call into a UraxOS service (/usr/libexec/urax/svc/<name>).
+  // New features live in those services so this class stops growing; the answer
+  // arrives as svcReply(id, json).
+  void svc(int id, const QString &name, const QString &json);
 
 signals:
   void altF4();
   void windowsChanged();
+  void svcReply(int id, const QString &json);
 
 private:
   QWidget *m_window;

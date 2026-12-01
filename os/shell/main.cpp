@@ -72,8 +72,10 @@ int main(int argc, char *argv[]) {
   if (dev) qputenv("URAX_DEV", "1");
 
   const bool desktop = app.arguments().contains("--desktop");
-  const QString mode = desktop ? "desktop" : "console";
-  const QString instance = desktop ? "uraxos-desktop" : "uraxos-shell";
+  // --greeter: boot animation + profile picker before login (run by greetd inside cage).
+  const bool greeter = !desktop && app.arguments().contains("--greeter");
+  const QString mode = desktop ? "desktop" : (greeter ? "greeter" : "console");
+  const QString instance = desktop ? "uraxos-desktop" : (greeter ? "uraxos-greeter" : "uraxos-shell");
 
   // Single instance: a second start brings Console Mode back (desktop: does nothing).
   QLocalSocket probe;
@@ -118,7 +120,8 @@ int main(int argc, char *argv[]) {
     const QString sys = QString::fromUtf8(QJsonDocument(info).toJson(QJsonDocument::Compact));
     addScript(page, "qwebchannel", readFile(":/qtwebchannel/qwebchannel.js"), QWebEngineScript::DocumentCreation);
     addScript(page, "urax-bridge", "window.__URAX_SYS=" + sys + ";\n" + readFile(uiDir + "/bridge.js"), QWebEngineScript::DocumentCreation);
-    addScript(page, "urax-host", readFile(uiDir + (desktop ? "/host-pc.js" : "/host.js")), QWebEngineScript::DocumentReady);
+    const QString host = desktop ? "/host-pc.js" : (greeter ? "/host-greeter.js" : "/host.js");
+    addScript(page, "urax-host", readFile(uiDir + host), QWebEngineScript::DocumentReady);
     page->load(QUrl::fromLocalFile(uiDir + "/index.html"));
     return view;
   };
