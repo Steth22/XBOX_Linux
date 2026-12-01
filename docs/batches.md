@@ -80,3 +80,14 @@
 **ملاحظة صادقة:** "Activity cards" (تكمّل من نفس المرحلة مثل PS5) ما تنفع، لأن ألعاب Steam ما تعطي النظام وين وصلت. البديل: "كمّل آخر لعبة".
 
 **التجربة:** 3 مستخدمين (واحد بـ PIN)، ضيف، تبديل، قفل، ترتيب البلاطات ومجلد، إقلاع على PC Mode.
+
+---
+
+## Update 2026-12-01 (owner)
+- Batches 1-12 are done (plus per-app Quick Settings on the taskbar, the owner's batch-9 idea).
+- New order for the rest: 13 store and backups, 14 security and family, 15 personalization and
+  media, **16 Windows-style features** (new: Properties, End task, Pin to taskbar, Open file
+  location, Run as..., context menus like Windows), 17 developer tools, 18 Arabic and RTL.
+- Then a feature check against the most important PC and console features.
+- **PS4 comes last**, after everything above and the owner's final approval (light variant, ~3-4 GB).
+- Testing meanwhile: VirtualBox on the owner's PC (`Start UraxOS test.cmd`), never his real PC.
