@@ -22,6 +22,11 @@ on:
         type: boolean
         default: false
 
+# A newer push replaces a build still running for the same branch (the image is the whole OS).
+concurrency:
+  group: uraxos-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
   packages: write

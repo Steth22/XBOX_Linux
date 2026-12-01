@@ -586,6 +586,41 @@
   setTimeout(loadVideos, 3000);
   capStatus();
 
+  // 19) Phone link (KDE Connect): pair with a code check, send files/photos, phone as remote.
+  const ph = (op, x) => U.svc('phone', Object.assign({ op }, x || {}));
+  let PHONES = [];
+  const asked = new Set();
+  function loadPhones() {
+    ph('list').then(r => { if (r.ok) { PHONES = r.result; redraw(); } });
+    ph('requests').then(r => {
+      ((r.ok && r.result) || []).forEach(d => {
+        if (asked.has(d.id)) return;
+        asked.add(d.id);
+        dgOpen({ t: d.n + ' wants to link', x: 'Make sure the phone shows the same code: ' + (d.code || '—'), btns: [
+          { t: 'Link', f() { dgClose(); ph('accept', { id: d.id }).then(x => { toast(x.ok ? d.n + ' is linked' : 'Linking failed'); loadPhones(); }); } },
+          { t: 'Not now', dn: 1, f() { dgClose(); ph('reject', { id: d.id }); setTimeout(() => asked.delete(d.id), 60000); } }] });
+      });
+    });
+  }
+  setInterval(loadPhones, 5000);
+  loadPhones();
+  function phonePage(d) {
+    dgOpen({ t: d.n, x: (d.reachable ? 'Connected' : 'Not nearby') + (d.battery != null ? ' • battery ' + d.battery + '%' : ''), list: true, btns: [
+      { t: 'Send files and photos', f() { dgClose(); toast('Choose files in the window that opens'); ph('send', { id: d.id }).then(r => { if (r.ok) toast('Sent ' + r.result.sent + ' file(s) to ' + d.n); else if (r.error !== 'cancelled') toast('Could not send to ' + d.n); }); } },
+      { t: 'Ring my phone', f() { dgClose(); ph('ring', { id: d.id }).then(r => toast(r.ok ? 'Ringing ' + d.n : 'Could not reach ' + d.n)); } },
+      { t: 'Unlink', dn: 1, f() { dgClose(); ph('unpair', { id: d.id }).then(() => { toast(d.n + ' unlinked'); loadPhones(); }); } },
+      { t: 'Close', dn: 1, f() { dgClose(); } }] });
+  }
+  const _dev = cat('Devices').r;
+  cat('Devices').r = () => {
+    const rows = _dev();
+    rows.push(hd('Phone'));
+    PHONES.filter(d => d.paired).forEach(d => rows.push(ac(d.n + (d.reachable ? ' • connected' : ' • not nearby'), () => phonePage(d))));
+    PHONES.filter(d => !d.paired && d.reachable).forEach(d => rows.push(ac('Link ' + d.n, () => ph('pair', { id: d.id }).then(r => toast(r.ok ? 'Accept on ' + d.n + ' and compare the code' : 'Could not reach ' + d.n)))));
+    rows.push(ac('How to link a phone', () => dgOpen({ t: 'Link your phone', x: '1. Install KDE Connect on the phone (Play Store, F-Droid or App Store).\n2. Same Wi-Fi as this PC.\n3. Pick this PC in the app and press Pair, then accept here after comparing the code.', btns: [{ t: 'OK', f() { dgClose(); } }] })));
+    return rows;
+  };
+
   wifiConnect = n => connect(n, '');
   wifiJoin = function (n) {
     if (!n.lock || n.saved) { connect(n, ''); return; }

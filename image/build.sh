@@ -60,6 +60,10 @@ PY
     > /etc/containers/registries.d/uraxos.yaml
 fi
 
+# Phone link: KDE Connect (encrypted pairing). Open its ports on the local network only.
+dnf5 -y install kdeconnectd 2>/dev/null || dnf5 -y install kde-connect 2>/dev/null || true
+firewall-offline-cmd --add-service=kdeconnect 2>/dev/null || true
+
 # Our PC Mode replaces the Plasma desktop shell; KWin stays as the window engine.
 install -d /etc/systemd/user
 ln -sf /dev/null /etc/systemd/user/plasma-plasmashell.service
