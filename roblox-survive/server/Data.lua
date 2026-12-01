@@ -70,6 +70,7 @@ function Data.loadProfile(player)
 	if ok and type(res) == "table" then
 		p.lang = (res.lang == "en") and "en" or "ar"
 		p.look = Appearance.sanitize(res.look)
+		p.controls = require(game:GetService("ReplicatedStorage").Shared.Controls).sanitize(res.controls)
 		p.lifeXp = math.max(0, tonumber(res.lifeXp) or 0)
 		-- achievements: counters and the ones already earned
 		if type(res.ach) == "table" then
@@ -104,6 +105,8 @@ function Data.loadProfile(player)
 	if player.Parent then
 		profiles[player] = p
 		player:SetAttribute("Lang", p.lang) -- the loading screen speaks the player's language
+		-- the player's own key bindings and phone button places (client/Binds.lua reads this)
+		if p.controls then player:SetAttribute("Controls", game:GetService("HttpService"):JSONEncode(p.controls)) end
 		if p.lifeXp > 0 or p._migrated then boardDirty[player] = true end
 	end
 	-- write the repaired value straight away so a second server can't add it again
@@ -129,7 +132,7 @@ end
 function Data.saveProfile(player)
 	local p = profiles[player]
 	if not p or p._noSave then return end
-	local copy = { lang = p.lang, look = p.look, lifeXp = p.lifeXp, season = Config.XP_SEASON, rooms = p.rooms, owned = p.owned, ach = p.ach }
+	local copy = { lang = p.lang, look = p.look, lifeXp = p.lifeXp, season = Config.XP_SEASON, rooms = p.rooms, owned = p.owned, ach = p.ach, controls = p.controls }
 	try(function()
 		profileStore:SetAsync("p_" .. player.UserId, copy)
 	end)

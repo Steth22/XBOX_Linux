@@ -1277,6 +1277,23 @@ end
 local actions = {}
 
 function actions.select(player, room, i) select(player, i) end
+-- the player's key bindings / button layout: checked, kept in their profile, saved a few seconds later
+local controlsDirty = {}
+function actions.saveControls(player, room, json)
+	local profile = Data.profile(player)
+	if not profile or type(json) ~= "string" or #json > 4000 then return end
+	local HttpService = game:GetService("HttpService")
+	local ok, t = pcall(HttpService.JSONDecode, HttpService, json)
+	if not ok then return end
+	profile.controls = require(ReplicatedStorage.Shared.Controls).sanitize(t)
+	player:SetAttribute("Controls", HttpService:JSONEncode(profile.controls))
+	if controlsDirty[player] then return end
+	controlsDirty[player] = true
+	task.delay(6, function()
+		controlsDirty[player] = nil
+		Data.saveProfile(player)
+	end)
+end
 -- right click: use the held item (eat, drink, place, wear); if it can't be used, eat the food in the off hand
 function actions.use(player, room, i)
 	i = tonumber(i)

@@ -6,6 +6,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo layou
 FILES = [
  ("ReplicatedStorage/Shared/Config","ModuleScript","shared/Config.lua"),
  ("ReplicatedStorage/Shared/Format","ModuleScript","shared/Format.lua"),
+ ("ReplicatedStorage/Shared/Controls","ModuleScript","shared/Controls.lua"),
  ("ReplicatedStorage/Shared/Locale","ModuleScript","shared/Locale.lua"),
  ("ReplicatedStorage/Shared/Items","ModuleScript","shared/Items.lua"),
  ("ReplicatedStorage/Shared/House","ModuleScript","shared/House.lua"),
@@ -47,6 +48,9 @@ FILES = [
  ("StarterPlayer/StarterPlayerScripts/Client/MapImage","ModuleScript","client/MapImage.lua"),
  ("StarterPlayer/StarterPlayerScripts/Client/CameraRig","ModuleScript","client/CameraRig.lua"),
  ("StarterPlayer/StarterPlayerScripts/Client/Held","ModuleScript","client/Held.lua"),
+ ("StarterPlayer/StarterPlayerScripts/Client/Binds","ModuleScript","client/Binds.lua"),
+ ("StarterPlayer/StarterPlayerScripts/Client/ControlsUI","ModuleScript","client/ControlsUI.lua"),
+ ("StarterPlayer/StarterPlayerScripts/Client/MapCells","ModuleScript","client/MapCells.lua"),
  ("StarterPlayer/StarterPlayerScripts/Client/Effects","ModuleScript","client/Effects.lua"),
  ("StarterPlayer/StarterPlayerScripts/Client/LobbyUI","ModuleScript","client/LobbyUI.lua"),
  ("StarterPlayer/StarterPlayerScripts/Client/WorldUI","ModuleScript","client/WorldUI.lua"),

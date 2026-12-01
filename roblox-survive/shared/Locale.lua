@@ -42,7 +42,7 @@ L.ar = {
 	accept = "قبول", decline = "رفض", deleted = "تم الحذف", confirmDelete = "اضغط مرة أخرى للحذف", roomsCount = "غرفك %d/%d",
 	mob_boar = "خنزير بري", mob_bear = "دب", mob_spider = "عنكبوت", mob_alpha = "زعيم الذئاب",
 	bossSpawnX = "ظهر %s!", bossDownX = "سقط %s!",
-	toOff = "لليد الثانية", camBack = "الكاميرا: خلف اللاعب", camTop = "الكاميرا: من الأعلى",
+	toOff = "لليد الثانية", camNormal = "المنظور: عادي", camFirst = "المنظور: أول", controls = "إعدادات الأزرار", tabPC = "الحاسب", tabPad = "يد التحكم", tabPhone = "الجوال", pressKey = "اضغط الزر...", resetControls = "إرجاع الافتراضي", editLayout = "ترتيب أزرار الشاشة", layoutHint = "اسحب أي زر إلى المكان الذي يناسبك", layoutDone = "تم", padHint = "اختر سطرًا ثم اضغط الزر الجديد في يد التحكم", bn_bag = "الحقيبة", bn_menu = "القائمة", bn_map = "الخريطة", bn_index = "سجل الكائنات", bn_skills = "المهارات", bn_camera = "تغيير المنظور", bn_interact = "التفاعل", bn_use = "استعمال الغرض", bn_drop = "رمي", bn_offhand = "اليد الثانية", bn_prev = "الخانة السابقة", bn_next = "الخانة التالية", bn_slot1 = "الخانة 1", bn_slot2 = "الخانة 2", bn_slot3 = "الخانة 3", bn_slot4 = "الخانة 4", bn_slot5 = "الخانة 5",
 	dragTip = "اسحب لتبديل الأماكن، أو اضغط للخيارات", drop1 = "رمي 1", dropAll = "رمي الكل", split = "تقسيم", dragHere = "اسحب هنا للرمي",
 
 	cat_special = "نوادر", cat_potions = "جرعات", o_black = "التاجر السري", p_sleep = "نَم", o_bed = "سرير",
@@ -131,7 +131,7 @@ L.en = {
 	accept = "Accept", decline = "Decline", deleted = "Deleted", confirmDelete = "Tap again to delete", roomsCount = "Your rooms %d/%d",
 	mob_boar = "Boar", mob_bear = "Bear", mob_spider = "Spider", mob_alpha = "Alpha Wolf",
 	bossSpawnX = "%s has appeared!", bossDownX = "%s has fallen!",
-	toOff = "To off hand", camBack = "Camera: behind", camTop = "Camera: above",
+	toOff = "To off hand", camNormal = "View: normal", camFirst = "View: first person", controls = "Controls", tabPC = "PC", tabPad = "Controller", tabPhone = "Phone", pressKey = "Press...", resetControls = "Reset to default", editLayout = "Move screen buttons", layoutHint = "Drag any button where you want it", layoutDone = "Done", padHint = "Pick a row, then press the new controller button", bn_bag = "Bag", bn_menu = "Menu", bn_map = "Map", bn_index = "Creature index", bn_skills = "Skills", bn_camera = "Change view", bn_interact = "Interact", bn_use = "Use item", bn_drop = "Drop", bn_offhand = "Off hand", bn_prev = "Previous slot", bn_next = "Next slot", bn_slot1 = "Slot 1", bn_slot2 = "Slot 2", bn_slot3 = "Slot 3", bn_slot4 = "Slot 4", bn_slot5 = "Slot 5",
 	dragTip = "Drag to move, tap for options", drop1 = "Drop 1", dropAll = "Drop all", split = "Split", dragHere = "Drag here to drop",
 
 	cat_special = "Rare", cat_potions = "Potions", o_black = "Secret Trader", p_sleep = "Sleep", o_bed = "Bed",

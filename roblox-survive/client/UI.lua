@@ -238,12 +238,24 @@ function UI.usingGamepad()
 end
 
 -- a small badge with the real button glyph of the current device (PlayStation / Xbox / keyboard)
+-- every hint on screen, so a changed binding can be shown at once (UI.refreshHints)
+local hints = setmetatable({}, { __mode = "k" })
+function UI.refreshHints()
+	for _, update in pairs(hints) do pcall(update) end
+end
+
+-- keyboardText and gamepadKey may be functions, for bindings the player can change
 function UI.keyHint(parent, keyboardText, gamepadKey, pos, anchor)
 	local f = UI.frame({ Name = "KeyHint", Size = UDim2.fromOffset(28, 28), Position = pos, AnchorPoint = anchor or Vector2.new(0.5, 0.5), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.35, ZIndex = 30, Parent = parent })
 	UI.corner(f, 8)
 	local img = UI.new("ImageLabel", { Size = UDim2.fromScale(0.9, 0.9), Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5), BackgroundTransparency = 1, ZIndex = 31, Parent = f })
-	local txt = UI.text({ Text = keyboardText or "", Size = UDim2.fromScale(1, 1), TextSize = 14, ZIndex = 31, Parent = f })
+	local txt = UI.text({ Text = "", Size = UDim2.fromScale(1, 1), TextSize = 14, ZIndex = 31, Parent = f })
+	local kbArg, padArg = keyboardText, gamepadKey
 	local function update()
+		local keyboardText = kbArg
+		if type(kbArg) == "function" then keyboardText = kbArg() end
+		local gamepadKey = padArg
+		if type(padArg) == "function" then gamepadKey = padArg() end
 		local pad = UI.usingGamepad()
 		local touch = UserInputService:GetLastInputType() == Enum.UserInputType.Touch
 		f.Visible = not touch and (pad and gamepadKey ~= nil or (not pad and keyboardText ~= nil))
@@ -255,10 +267,12 @@ function UI.keyHint(parent, keyboardText, gamepadKey, pos, anchor)
 		else
 			img.Visible = false
 			txt.Visible = true
+			txt.Text = keyboardText or ""
 			f.Size = UDim2.fromOffset(math.max(28, #(keyboardText or "") * 9 + 12), 28)
 		end
 	end
 	update()
+	hints[f] = update
 	UserInputService.LastInputTypeChanged:Connect(update)
 	return f
 end

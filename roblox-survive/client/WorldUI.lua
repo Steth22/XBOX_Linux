@@ -17,6 +17,9 @@ local Icons = require(script.Parent:WaitForChild("Icons"))
 local ItemView = require(script.Parent:WaitForChild("ItemView"))
 local MapImage = require(script.Parent:WaitForChild("MapImage"))
 local CameraRig = require(script.Parent:WaitForChild("CameraRig"))
+local Binds = require(script.Parent:WaitForChild("Binds"))
+local ControlsUI = require(script.Parent:WaitForChild("ControlsUI"))
+local MapCells = require(script.Parent:WaitForChild("MapCells"))
 local Held = require(script.Parent:WaitForChild("Held"))
 local Effects = require(script.Parent:WaitForChild("Effects"))
 local Bestiary = require(Shared:WaitForChild("Bestiary"))
@@ -77,6 +80,25 @@ function M.start(gui, remotes)
 		if snd then pcall(Effects.play, snd[1], nil, snd[2], snd[3]) end
 		task.spawn(function() pcall(function() remotes.World:InvokeServer(action, a, b) end) end)
 	end
+	Binds.start(function(json) act("saveControls", json) end)
+	Binds.changed:Connect(function() UI.refreshHints() end)
+	-- hint texts and glyphs that follow the player's bindings
+	local function kbHint(id) return function() local n = Binds.get(id, "kb") return n ~= "" and Binds.label(n) or nil end end
+	local function padHint(id) return function() return Binds.code(Binds.get(id, "pad")) end end
+	-- the on-screen buttons a phone player can move: id -> { obj, where it sits by default }
+	local movable = {}
+	local editingHud = false -- the player is dragging the screen buttons around
+	local function hudPlace(id)
+		local m = movable[id]
+		if not m then return end
+		local x, y = Binds.hud(id)
+		m.obj.Position = m.base + UDim2.fromOffset(x, y)
+	end
+	local function hudRegister(id, obj)
+		movable[id] = { obj = obj, base = obj.Position }
+		hudPlace(id)
+	end
+	Binds.changed:Connect(function() for id in pairs(movable) do hudPlace(id) end end)
 
 	---------------------------------------------------------------- slot widget
 	local function slotWidget(parent, size, order)
@@ -293,9 +315,10 @@ function M.start(gui, remotes)
 		end)
 		hot[i] = w
 	end
+	UI.keyHint(hotbar, nil, padHint("prev"), UDim2.new(0, -6, 0, -10), Vector2.new(1, 0.5))
+	UI.keyHint(hotbar, nil, padHint("next"), UDim2.new(1, 6, 0, -10), Vector2.new(0, 0.5))
+	hudRegister("hotbar", hotbar)
 	UI.enter(hotbar, 0.2, 40)
-	UI.keyHint(hotbar, nil, Enum.KeyCode.ButtonL1, UDim2.new(0, -6, 0, -10), Vector2.new(1, 0.5))
-	UI.keyHint(hotbar, nil, Enum.KeyCode.ButtonR1, UDim2.new(1, 6, 0, -10), Vector2.new(0, 0.5))
 
 	local function sideButton(icon, offsetX, cb)
 		local b = UI.button({ Text = "", Size = UDim2.fromOffset(60, 60), AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, offsetX, 1, -16), BackgroundColor3 = c.card, Parent = root }, cb)
@@ -1241,166 +1264,10 @@ function M.start(gui, remotes)
 		local hrp = char and char:FindFirstChild("HumanoidRootPart")
 		return (hrp and hrp.Position.Y < -26) and "under" or "surface"
 	end
-	local CAVE_COLOR = {
-		forest = Color3.fromRGB(128, 112, 92), hills = Color3.fromRGB(128, 112, 92), mountains = Color3.fromRGB(112, 112, 124),
-		snow = Color3.fromRGB(170, 205, 228), desert = Color3.fromRGB(204, 172, 120), jungle = Color3.fromRGB(74, 118, 82),
-		volcano = Color3.fromRGB(160, 74, 40), beach = Color3.fromRGB(196, 186, 156),
-	}
-	local ROCK = Color3.fromRGB(34, 32, 36)
-	local cellColor, terrainColor, caveColor -- defined just below
-	local regionLabels
-	-- draws the explored part of a layer into `parent` (px = pixels per map cell).
-	-- Each row is drawn as a few long strips of one colour (not one frame per cell), and only
-	-- rows whose explored cells changed are redrawn, so switching maps stays smooth.
-	local function drawLayer(parent, px, layer, z, cache)
-		local N = Config.MAP_CELLS
-		local H = Biomes.HALF
-		local ex = layer == "under" and mapExplored2 or mapExplored
-		cache = cache or {}
-		cache.rows = cache.rows or {}
-		cache.sig = cache.sig or {}
-		if #ex < N * N then return cache end
-		local fine = layer == "under" and #caveMask == maskN * maskN
-		local sub = fine and maskN // N or 1
-		local R = N * sub -- rows / columns at drawing resolution
-		local step = px / sub
-		for cz = 0, N - 1 do
-			local sig = ex:sub(cz * N + 1, cz * N + N)
-			if cache.sig[cz] ~= sig then
-				cache.sig[cz] = sig
-				for _, f in ipairs(cache.rows[cz] or {}) do f:Destroy() end
-				local frames = {}
-				cache.rows[cz] = frames
-				if sig:find("1", 1, true) then
-					for rz = cz * sub, cz * sub + sub - 1 do
-						local runStart, runColor = nil, nil
-						local function flush(endX)
-							if runStart then
-								table.insert(frames, UI.frame({ Size = UDim2.fromOffset(math.ceil((endX - runStart) * step) + 1, math.ceil(step) + 1), Position = UDim2.fromOffset(math.floor(runStart * step), math.floor(rz * step)), BackgroundColor3 = runColor, BorderSizePixel = 0, ZIndex = z, Parent = parent }))
-							end
-							runStart, runColor = nil, nil
-						end
-						for rx = 0, R do
-							local col = nil
-							if rx < R then
-								local cx = rx // sub
-								if sig:sub(cx + 1, cx + 1) == "1" then
-									local wx, wz = -H + (rx + 0.5) * (2 * H / R), -H + (rz + 0.5) * (2 * H / R)
-									if layer == "under" and caveColor(rx, rz, R) then
-										col = caveColor(rx, rz, R)
-									elseif fine then
-										local k = rz * maskN + rx + 1
-										col = caveMask:sub(k, k) == "1" and (CAVE_COLOR[Biomes.at(wx, wz)] or CAVE_COLOR.forest) or ROCK
-									elseif layer == "under" then
-										col = ROCK
-									else
-										col = terrainColor(rx, rz, R) or cellColor(wx, wz)
-									end
-								end
-							end
-							if col ~= runColor then
-								flush(rx)
-								if col then runStart, runColor = rx, col end
-							end
-						end
-					end
-				end
-			end
-		end
-		return cache
-	end
 	local POI_ICON = { village = { "village", Color3.fromRGB(242, 193, 78) }, trader = { "coin", Color3.fromRGB(255, 210, 90) }, cave = { "cave", Color3.fromRGB(170, 150, 200) },
 		dwarf = { "coin", Color3.fromRGB(255, 170, 70) }, camp = { "home", Color3.fromRGB(255, 200, 120) }, ruins = { "medal", Color3.fromRGB(242, 193, 78) } }
 	local function poiLayer(poi) return poi[4] == "under" and "under" or "surface" end
-	local REGION_COLOR = {
-		forest = Color3.fromRGB(70, 128, 60), hills = Color3.fromRGB(128, 156, 88), snow = Color3.fromRGB(226, 232, 240),
-		desert = Color3.fromRGB(218, 188, 128), mountains = Color3.fromRGB(128, 128, 138), beach = Color3.fromRGB(224, 208, 158),
-		jungle = Color3.fromRGB(36, 104, 58), volcano = Color3.fromRGB(82, 52, 46),
-	}
-	local SEA = Color3.fromRGB(44, 92, 140)
-	-- the real ground of each map cell, sampled from the world (workspace TerrainMap)
-	local TPAL = { Color3.fromRGB(30, 78, 130), Color3.fromRGB(52, 110, 170), Color3.fromRGB(86, 140, 66), Color3.fromRGB(44, 104, 58),
-		Color3.fromRGB(120, 100, 70), Color3.fromRGB(96, 78, 56), Color3.fromRGB(222, 200, 140), Color3.fromRGB(196, 150, 100),
-		Color3.fromRGB(236, 242, 248), Color3.fromRGB(180, 214, 236), Color3.fromRGB(128, 128, 134), Color3.fromRGB(230, 96, 30),
-		Color3.fromRGB(70, 62, 62), Color3.fromRGB(200, 196, 180), Color3.fromRGB(190, 160, 112), Color3.fromRGB(168, 78, 54) }
-	local TSHADE = { 0.86, 0.94, 1, 1.08 }
-	local tcache = {}
-	function terrainColor(rx, rz, R)
-		local tm = workspace:GetAttribute("TerrainMap")
-		local tn = workspace:GetAttribute("TerrainMapN")
-		if type(tm) ~= "string" or type(tn) ~= "number" or #tm ~= tn * tn then return nil end
-		local x, z = rx * tn // R, rz * tn // R
-		local k = z * tn + x + 1
-		local v = string.byte(tm, k) - 48
-		local col = tcache[v]
-		if not col then
-			local base = TPAL[v // 4 + 1] or TPAL[11]
-			local f = TSHADE[v % 4 + 1]
-			col = Color3.new(math.min(1, base.R * f), math.min(1, base.G * f), math.min(1, base.B * f))
-			tcache[v] = col
-		end
-		return col
-	end
-	-- the caves, sampled the same way (workspace CaveMap): floors by material, water, lava, solid rock
-	local CPAL = { ROCK, Color3.fromRGB(52, 110, 170), Color3.fromRGB(240, 110, 30), Color3.fromRGB(150, 128, 100), Color3.fromRGB(120, 122, 132),
-		Color3.fromRGB(200, 224, 240), Color3.fromRGB(210, 186, 130), Color3.fromRGB(96, 124, 72), Color3.fromRGB(116, 88, 80), Color3.fromRGB(206, 200, 178) }
-	local CSHADE = { 0.8, 0.9, 1, 1.1 }
-	local ccache = {}
-	function caveColor(rx, rz, R)
-		local cm = workspace:GetAttribute("CaveMap")
-		local tn = workspace:GetAttribute("TerrainMapN")
-		if type(cm) ~= "string" or type(tn) ~= "number" or #cm ~= tn * tn then return nil end
-		local x, z = rx * tn // R, rz * tn // R
-		local v = string.byte(cm, z * tn + x + 1) - 48
-		local col = ccache[v]
-		if not col then
-			local p = v // 4
-			local base = CPAL[p + 1] or ROCK
-			local f = p == 0 and 1 or CSHADE[v % 4 + 1]
-			col = Color3.new(math.min(1, base.R * f), math.min(1, base.G * f), math.min(1, base.B * f))
-			ccache[v] = col
-		end
-		return col
-	end
-	function cellColor(x, z)
-		local d = math.max(math.abs(x), math.abs(z))
-		if d > Biomes.SEA then return SEA end
-		local col = REGION_COLOR[Biomes.at(x, z)] or REGION_COLOR.forest
-		local n = math.floor(math.noise(x / 180, z / 180, 5.5) * 0.18 / 0.06 + 0.5) * 0.06
-		if n == 0 then return col end
-		return n > 0 and col:Lerp(Color3.new(1, 1, 1), n) or col:Lerp(Color3.new(0, 0, 0), -n)
-	end
 	local mapCells = {} -- index -> Frame (kept between opens)
-	-- where to write each region's name: the sampled spot of that region closest to its average position
-	local regionCache = nil
-	function regionLabels()
-		if regionCache then return regionCache end
-		local H = Biomes.HALF
-		local pts = {}
-		for gx = 0, 47 do
-			for gz = 0, 47 do
-				local x, z = -H + (gx + 0.5) * (2 * H / 48), -H + (gz + 0.5) * (2 * H / 48)
-				if math.max(math.abs(x), math.abs(z)) < Biomes.SEA - 40 then
-					local b = Biomes.at(x, z)
-					pts[b] = pts[b] or {}
-					table.insert(pts[b], Vector2.new(x, z))
-				end
-			end
-		end
-		regionCache = {}
-		for b, list in pairs(pts) do
-			local sum = Vector2.zero
-			for _, p in ipairs(list) do sum += p end
-			local avg = sum / #list
-			local best, bd = list[1], math.huge
-			for _, p in ipairs(list) do
-				local d = (p - avg).Magnitude
-				if d < bd then best, bd = p, d end
-			end
-			table.insert(regionCache, { b, best.X, best.Y })
-		end
-		return regionCache
-	end
 	local function mapModal(layerOverride)
 		local layer = layerOverride or currentLayer()
 		local content = openModal("map", T("map") .. "  |  " .. T(layer == "under" and "mapCaves" or "mapSurface"), UDim2.fromOffset(580, 650))
@@ -1436,7 +1303,7 @@ function M.start(gui, remotes)
 			return ex:sub(i, i) == "1"
 		end
 		-- the explored cells of this layer: one picture, or (if the device can't) strips of frames
-		if not mapPicture(canvas, SIZE, layer, 54) then mapCells = drawLayer(canvas, cell, layer, 54, {}) end
+		if not mapPicture(canvas, SIZE, layer, 54) then mapCells = MapCells.drawLayer(canvas, cell, layer, 54, {}, ex, caveMask, maskN) end
 		-- the mine rails, where you have been
 		if layer == "under" then
 			for line in string.gmatch(ReplicatedStorage:GetAttribute("RailLines") or "", "[^|]+") do
@@ -1475,7 +1342,7 @@ function M.start(gui, remotes)
 			if def and (poiLayer(poi) == layer or poi[1] == "cave") and (always or explored(poi[2], poi[3])) then marker(def[1], poi[2], poi[3], def[2], always and 28 or 22) end
 		end
 		-- region names, at a spot inside each region near its middle
-		for _, rl in ipairs(regionLabels()) do
+		for _, rl in ipairs(MapCells.regionLabels()) do
 			local lbl = UI.text({ Text = T("biome_" .. rl[1]), Size = UDim2.fromOffset(140, 22), AnchorPoint = Vector2.new(0.5, 0.5), Position = toMap(rl[2], rl[3]), TextSize = 17, TextColor3 = Color3.fromRGB(255, 244, 220), TextTransparency = 0.05, TextStrokeTransparency = 0.25, TextStrokeColor3 = Color3.fromRGB(20, 16, 12), ZIndex = 57, Parent = canvas })
 			keepSize(lbl)
 		end
@@ -1634,6 +1501,7 @@ function M.start(gui, remotes)
 	end)
 	UI.corner(mini, 14)
 	UI.stroke(mini, c.card2, 2)
+	hudRegister("minimap", mini)
 	local K = MINI / VIEW -- pixels per stud
 	local H2 = Biomes.HALF
 	local canvasS = UI.frame({ Size = UDim2.fromOffset(2 * H2 * K, 2 * H2 * K), BackgroundTransparency = 1, ZIndex = 2, Parent = mini })
@@ -1647,10 +1515,10 @@ function M.start(gui, remotes)
 		local N = Config.MAP_CELLS
 		local cw = 2 * H2 / N
 		if miniPicS == nil then miniPicS = mapPicture(canvasS, 2 * H2 * K, "surface", 3) or false end
-		if not miniPicS then drawLayer(canvasS, cw * K, "surface", 3, miniCells) end
+		if not miniPicS then MapCells.drawLayer(canvasS, cw * K, "surface", 3, miniCells, mapExplored, caveMask, maskN) end
 		-- the caves picture is only made once you go underground
 		if miniPicU == nil and (miniUnder or not mapPic) then miniPicU = mapPicture(canvasU, 2 * H2 * K, "under", 3) or false end
-		if miniPicU == false then drawLayer(canvasU, cw * K, "under", 3, miniCellsU) end
+		if miniPicU == false then MapCells.drawLayer(canvasU, cw * K, "under", 3, miniCellsU, mapExplored2, caveMask, maskN) end
 		for idx, poi in ipairs(mapPoisList) do
 			local cx = math.floor((poi[2] + H2) / cw)
 			local cz = math.floor((poi[3] + H2) / cw)
@@ -2255,6 +2123,17 @@ function M.start(gui, remotes)
 		end)
 	end
 
+	-- the controls window (keys, controller buttons, phone layout) lives in ControlsUI
+	local controlsUI = ControlsUI.new({
+		root = root, movable = movable, hudPlace = hudPlace,
+		T = T, lang = function() return lang end,
+		openModal = openModal,
+		close = function() if closeModal then closeModal() end end,
+		kind = function() return modalKind end,
+		editing = function(v) editingHud = v end,
+		rebuild = function(fn) rebuilding = true fn() rebuilding = false end,
+	})
+
 	local function menuModal()
 		local content = openModal("menu", T("menu"), UDim2.fromOffset(520, 600))
 		local owner = state and state.isOwner
@@ -2289,7 +2168,7 @@ function M.start(gui, remotes)
 				end
 			end)
 		end
-		UI.text({ Text = T("code") .. ":  " .. tostring(state and state.code or "...") .. ((state and state.locked) and ("   |   " .. T("roomLocked")) or ""), Size = UDim2.new(1, -60, 0, 36), Position = UDim2.fromOffset(lang == "ar" and 60 or 0, 64 + shift), TextSize = 22, TextColor3 = c.gold, ZIndex = 53, Parent = content })
+		UI.text({ Text = T("code") .. ":  " .. tostring(state and state.code or "...") .. ((state and state.locked) and ("   |   " .. T("roomLocked")) or ""), Size = UDim2.new(1, -112, 0, 36), Position = UDim2.fromOffset(lang == "ar" and 112 or 0, 64 + shift), TextSize = 22, TextColor3 = c.gold, ZIndex = 53, Parent = content })
 		-- invite friends: a person icon with a little "+" in its corner
 		local inv = UI.button({ Text = "", Size = UDim2.fromOffset(46, 46), AnchorPoint = Vector2.new(lang == "ar" and 0 or 1, 0), Position = UDim2.new(lang == "ar" and 0 or 1, 0, 0, 59 + shift), BackgroundColor3 = c.accent, ZIndex = 54, Parent = content }, function()
 			local SocialService = game:GetService("SocialService")
@@ -2301,6 +2180,10 @@ function M.start(gui, remotes)
 			end
 		end)
 		Icons.draw("friend", inv, 28, c.bg, UDim2.fromScale(0.5, 0.52), Vector2.new(0.5, 0.5))
+		local setB = UI.button({ Text = "", Size = UDim2.fromOffset(46, 46), AnchorPoint = Vector2.new(lang == "ar" and 0 or 1, 0), Position = UDim2.new(lang == "ar" and 0 or 1, lang == "ar" and 56 or -56, 0, 59 + shift), BackgroundColor3 = c.card2, ZIndex = 54, Parent = content }, function()
+			controlsUI.open()
+		end)
+		Icons.draw("settings", setB, 28, c.text, UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5))
 		local plus = UI.frame({ Size = UDim2.fromOffset(20, 20), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(1, -3, 0, 3), BackgroundColor3 = c.gold, ZIndex = 56, Parent = inv })
 		UI.corner(plus, 10)
 		UI.stroke(plus, c.bg, 2)
@@ -2770,8 +2653,8 @@ function M.start(gui, remotes)
 	local skB = sideButton("skill", -half, function()
 		if modalKind == "skills" then closeModal() elseif state then skillsModal() end
 	end)
-	UI.keyHint(bagB, "E", Enum.KeyCode.ButtonY, UDim2.new(1, 4, 0, -4))
-	UI.keyHint(skB, "K", Enum.KeyCode.DPadUp, UDim2.new(1, 4, 0, -4))
+	UI.keyHint(bagB, kbHint("bag"), padHint("bag"), UDim2.new(1, 4, 0, -4))
+	UI.keyHint(skB, kbHint("skills"), padHint("skills"), UDim2.new(1, 4, 0, -4))
 	local mb = UI.button({ Text = "", Size = UDim2.fromOffset(52, 52), AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -14, 0, 228), BackgroundColor3 = c.card, Parent = root }, function()
 		if modalKind == "menu" then closeModal() elseif state then menuModal() end
 	end)
@@ -2780,13 +2663,18 @@ function M.start(gui, remotes)
 		if modalKind == "index" then closeModal() elseif state then indexModal() end
 	end)
 	Icons.draw("book", ib, 26, c.gold, UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5))
-	UI.keyHint(ib, "Z", Enum.KeyCode.DPadLeft, UDim2.new(0, -4, 1, 4), Vector2.new(1, 0))
+	UI.keyHint(ib, kbHint("index"), padHint("index"), UDim2.new(0, -4, 1, 4), Vector2.new(1, 0))
 	local mapB = UI.button({ Text = "", Size = UDim2.fromOffset(52, 52), AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -134, 0, 228), BackgroundColor3 = c.card, Parent = root }, function()
 		if modalKind == "map" then closeModal() elseif state then act("map") mapModal() end
 	end)
 	Icons.draw("map", mapB, 26, Color3.fromRGB(150, 200, 120), UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5))
-	UI.keyHint(mapB, "M", Enum.KeyCode.DPadRight, UDim2.new(0, -4, 1, 4), Vector2.new(1, 0))
-	UI.keyHint(mb, "Tab", Enum.KeyCode.DPadDown, UDim2.new(0, -4, 1, 4), Vector2.new(1, 0))
+	UI.keyHint(mapB, kbHint("map"), padHint("map"), UDim2.new(0, -4, 1, 4), Vector2.new(1, 0))
+	UI.keyHint(mb, kbHint("menu"), padHint("menu"), UDim2.new(0, -4, 1, 4), Vector2.new(1, 0))
+	hudRegister("bag", bagB)
+	hudRegister("skills", skB)
+	hudRegister("menu", mb)
+	hudRegister("index", ib)
+	hudRegister("map", mapB)
 
 	---------------------------------------------------------------- aiming for ranged tools
 	local cross = UI.frame({ Size = UDim2.fromOffset(10, 10), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), BackgroundColor3 = c.text, Visible = false, Parent = gui })
@@ -2800,11 +2688,6 @@ function M.start(gui, remotes)
 		local target
 		if UserInputService.MouseEnabled and not UserInputService.TouchEnabled then
 			target = player:GetMouse().Hit.Position
-		elseif CameraRig.mode == "top" then
-			-- from above the middle of the screen is the ground: shoot the way the character faces
-			local hrp = char:FindFirstChild("HumanoidRootPart")
-			if not hrp then return nil end
-			target = head.Position + hrp.CFrame.LookVector * 200
 		else
 			local rp = RaycastParams.new()
 			rp.FilterType = Enum.RaycastFilterType.Exclude
@@ -2844,41 +2727,61 @@ function M.start(gui, remotes)
 	if player.Character then watchCharacter(player.Character) end
 	player.CharacterAdded:Connect(watchCharacter)
 
-	---------------------------------------------------------------- camera: two fixed views, the button (or V / R3) switches
+	---------------------------------------------------------------- camera: normal or first person, the button or V switches
 	local camBtn = UI.button({ Text = "", Size = UDim2.fromOffset(58, 58), AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -40, 1, -190), BackgroundColor3 = c.card, Parent = root }, function()
 		CameraRig.toggle()
 	end)
 	UI.stroke(camBtn, c.card2, 2)
 	Icons.draw("person", camBtn, 28, c.text, UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5))
-	UI.keyHint(camBtn, "V", Enum.KeyCode.ButtonR3, UDim2.new(0, -4, 0, -4), Vector2.new(1, 0))
+	UI.keyHint(camBtn, kbHint("camera"), padHint("camera"), UDim2.new(0, -4, 0, -4), Vector2.new(1, 0))
 	CameraRig.changed:Connect(function(mode)
 		Effects.ui("click")
-		UI.tween(camBtn, 0.15, { BackgroundColor3 = mode == "top" and c.accent or c.card })
-		UI.toast(root, T(mode == "top" and "camTop" or "camBack"))
+		UI.tween(camBtn, 0.15, { BackgroundColor3 = mode == "first" and c.accent or c.card })
+		UI.toast(root, T(mode == "first" and "camFirst" or "camNormal"))
 	end)
 	-- on PC / console the button sits by the hotbar's right side instead of the touch jump area
+	hudRegister("camera", camBtn)
 	local function placeCamBtn()
 		local touch = UserInputService:GetLastInputType() == Enum.UserInputType.Touch
-		camBtn.Position = touch and UDim2.new(1, -40, 1, -190) or UDim2.new(1, -24, 1, -24)
+		movable.camera.base = touch and UDim2.new(1, -40, 1, -190) or UDim2.new(1, -24, 1, -24)
+		hudPlace("camera")
 	end
 	placeCamBtn()
 	UserInputService.LastInputTypeChanged:Connect(placeCamBtn)
-	UserInputService.InputBegan:Connect(function(input, processed)
-		if (not processed and input.KeyCode == Enum.KeyCode.V) or input.KeyCode == Enum.KeyCode.ButtonR3 then CameraRig.toggle() end
+	-- first person locks the mouse: a visible Modal button frees it while a window is open
+	local freeMouse = UI.new("TextButton", { Name = "FreeMouse", Text = "", Size = UDim2.fromOffset(0, 0), BackgroundTransparency = 1, Modal = true, Visible = false, Parent = gui })
+	-- after the camera has run, so its mouse lock doesn't win over an open window
+	game:GetService("RunService"):BindToRenderStep("FreeMouse", Enum.RenderPriority.Last.Value, function()
+		local open = modalKind ~= nil or editingHud or sleepShade.Visible
+		freeMouse.Visible = open
+		if open and CameraRig.firstPerson() then UserInputService.MouseBehavior = Enum.MouseBehavior.Default end
+		local char = player.Character
+		local tool = char and char:FindFirstChildOfClass("Tool")
+		-- a crosshair in first person, and for ranged tools
+		cross.Visible = not open and (CameraRig.firstPerson() or (tool ~= nil and tool:GetAttribute("Ranged") == true))
 	end)
 
 	---------------------------------------------------------------- localized prompts
 	local promptHooked = setmetatable({}, { __mode = "k" })
 	-- E opens the bag, so things in the world are used with R (set as soon as a prompt appears, so its
 	-- label shows R from the start)
-	for _, d in ipairs(workspace:GetDescendants()) do
-		if d.ClassName == "ProximityPrompt" then d.KeyboardKeyCode = Enum.KeyCode.R end
+	local function keyPrompt(pr)
+		local kb, pad = Binds.code(Binds.get("interact", "kb")), Binds.code(Binds.get("interact", "pad"))
+		if kb and kb.EnumType == Enum.KeyCode then pr.KeyboardKeyCode = kb end
+		if pad then pr.GamepadKeyCode = pad end
 	end
+	local function keyAll()
+		for _, d in ipairs(workspace:GetDescendants()) do
+			if d.ClassName == "ProximityPrompt" then keyPrompt(d) end
+		end
+	end
+	keyAll()
+	Binds.changed:Connect(keyAll)
 	workspace.DescendantAdded:Connect(function(d)
-		if d.ClassName == "ProximityPrompt" then d.KeyboardKeyCode = Enum.KeyCode.R end
+		if d.ClassName == "ProximityPrompt" then keyPrompt(d) end
 	end)
 	ProximityPromptService.PromptShown:Connect(function(prompt)
-		prompt.KeyboardKeyCode = Enum.KeyCode.R
+		keyPrompt(prompt)
 		local key = prompt:GetAttribute("Key")
 		if key then prompt.ActionText = T("p_" .. key) end
 		-- prompts whose action changes (a door: open / close)
@@ -2946,63 +2849,74 @@ function M.start(gui, remotes)
 			cycleHotbar(input.Position.Z > 0 and -1 or 1)
 		end
 	end)
-	UserInputService.InputBegan:Connect(function(input, processed)
-		if not state then return end
-		local k = input.KeyCode
-		-- controller buttons (PlayStation / Xbox); work even while a menu has focus
-		if k == Enum.KeyCode.ButtonL1 and not modalKind then cycleHotbar(-1) return end
-		if k == Enum.KeyCode.ButtonR1 and not modalKind then cycleHotbar(1) return end
-		if k == Enum.KeyCode.ButtonY then
-			if modalKind == "bag" then closeModal() elseif not modalKind then pending = nil bagModal() end
-			return
+	-- every key and controller button goes through the player's bindings (client/Binds.lua)
+	local function toggle(kind, open)
+		if modalKind == kind then closeModal() elseif not modalKind or kind ~= "menu" then pending = nil open() end
+	end
+	local function offhandKey()
+		-- food or a light into the off hand (or back out): in the bag the slot under the mouse,
+		-- otherwise the held item
+		local i = (modalKind == "bag" and (hoverIdx or pending)) or (not modalKind and state.sel) or nil
+		local sl = i and i > 0 and i < 100 and state.slots[i]
+		local d = sl and Items.get(sl.id)
+		if d and (d.kind == "light" or d.kind == "food" or d.kind == "heal") then
+			act("move", i, 101)
+			pending = nil
+		elseif state.off and (i == 101 or not sl) then
+			act("unequipOff")
 		end
-		if k == Enum.KeyCode.DPadUp and not modalKind then skillsModal() return end
-		if k == Enum.KeyCode.DPadDown and not modalKind then menuModal() return end
-		if k == Enum.KeyCode.DPadLeft and not modalKind then indexModal() return end
-		if k == Enum.KeyCode.DPadRight and not modalKind then act("map") mapModal() return end
-		if processed then return end
-		-- photo mode has its own keys (E / Q move its camera)
+	end
+	local function useHeldItem()
+		if not modalKind and ((state.sel or 0) > 0 or state.off) then act("use", state.sel or 0) end
+	end
+	-- a held right click turns the camera: only a short, still click uses the item
+	local rcAt, rcMoved = nil, 0
+	UserInputService.InputChanged:Connect(function(input)
+		if rcAt and input.UserInputType == Enum.UserInputType.MouseMovement then rcMoved += input.Delta.Magnitude end
+	end)
+	UserInputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton2 and rcAt then
+			local short = os.clock() - rcAt < 0.35 and (CameraRig.firstPerson() or rcMoved < 10)
+			rcAt = nil
+			if short then useHeldItem() end
+		end
+	end)
+	UserInputService.InputBegan:Connect(function(input, processed)
+		if not state or Binds.capturing or editingHud then return end
+		local id, dev = Binds.actionOf(input)
+		if not id then return end
+		-- controller buttons work even while a menu has focus; keys don't while the game used them
+		if dev == "kb" and processed and input.KeyCode ~= Enum.KeyCode.Tab then return end
+		if UserInputService:GetFocusedTextBox() then return end
+		-- photo mode has its own keys
 		local photoMod = script.Parent:FindFirstChild("Photo")
 		if photoMod and require(photoMod).active() then return end
-		-- the keyboard: E bag, Q drop, M map, F off hand, Tab menu, Z index, K skills, V camera,
-		-- R use what's in front of you, 1-5 hotbar, right click use the held item
-		local function toggle(kind, open)
-			if modalKind == kind then closeModal() elseif not modalKind or kind ~= "menu" then pending = nil open() end
-		end
-		if input.UserInputType == Enum.UserInputType.MouseButton2 then
-			if not modalKind and ((state.sel or 0) > 0 or state.off) then act("use", state.sel or 0) end
-			return
-		end
-		local keys = { Enum.KeyCode.One, Enum.KeyCode.Two, Enum.KeyCode.Three, Enum.KeyCode.Four, Enum.KeyCode.Five }
-		for i, kk in ipairs(keys) do
-			if k == kk then pickSlot(state.sel == i and 0 or i) return end
-		end
-		if k == Enum.KeyCode.E then
+		if id == "bag" then
 			toggle("bag", bagModal)
-		elseif k == Enum.KeyCode.M then
+		elseif id == "map" then
 			toggle("map", function() act("map") mapModal() end)
-		elseif k == Enum.KeyCode.Tab then
+		elseif id == "menu" then
 			toggle("menu", menuModal)
-		elseif k == Enum.KeyCode.Z then
+		elseif id == "index" then
 			toggle("index", indexModal)
-		elseif k == Enum.KeyCode.K then
+		elseif id == "skills" then
 			toggle("skills", skillsModal)
-		elseif k == Enum.KeyCode.Q and not modalKind then
-			-- throw one of the held item
+		elseif id == "camera" then
+			if not modalKind then CameraRig.toggle() end
+		elseif id == "use" then
+			if input.UserInputType == Enum.UserInputType.MouseButton2 then rcAt, rcMoved = os.clock(), 0 else useHeldItem() end
+		elseif id == "drop" then
 			local sel = state.sel or 0
-			if sel > 0 and state.slots[sel] then act("discard", sel, 1) end
-		elseif k == Enum.KeyCode.F and (not modalKind or modalKind == "bag") then
-			-- food or a light into the off hand (or back out): in the bag the slot under the mouse,
-			-- otherwise the held item
-			local i = (modalKind == "bag" and (hoverIdx or pending)) or (not modalKind and state.sel) or nil
-			local sl = i and i > 0 and i < 100 and state.slots[i]
-			local d = sl and Items.get(sl.id)
-			if d and (d.kind == "light" or d.kind == "food" or d.kind == "heal") then
-				act("move", i, 101)
-				pending = nil
-			elseif state.off and (i == 101 or not sl) then
-				act("unequipOff")
-			end
+			if not modalKind and sel > 0 and state.slots[sel] then act("discard", sel, 1) end
+		elseif id == "offhand" then
+			if not modalKind or modalKind == "bag" then offhandKey() end
+		elseif id == "prev" then
+			if not modalKind then cycleHotbar(-1) end
+		elseif id == "next" then
+			if not modalKind then cycleHotbar(1) end
+		elseif string.sub(id, 1, 4) == "slot" then
+			local i = tonumber(string.sub(id, 5))
+			if i and i <= Config.HOTBAR then pickSlot(state.sel == i and 0 or i) end
 		end
 	end)
 

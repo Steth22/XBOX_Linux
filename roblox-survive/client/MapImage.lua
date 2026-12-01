@@ -12,7 +12,7 @@ local RunService = game:GetService("RunService")
 local MapImage = {}
 MapImage.__index = MapImage
 
-local P = 512 -- pixels across the whole world (3072 studs: 6 studs a pixel)
+local P = 768 -- pixels across the whole world (3072 studs: 4 studs a pixel)
 local BUDGET = 0.003 -- seconds of drawing per frame at most
 
 -- palettes: the same colours the old map used (index = palette number + 1)
@@ -26,19 +26,18 @@ local CAVES = { ROCK, { 52, 110, 170 }, { 240, 110, 30 }, { 150, 128, 100 }, { 1
 local CAVE_SHADE = { 0.8, 0.9, 1, 1.1 }
 local OUTLINE = { surface = { 34, 46, 58 }, under = { 14, 12, 16 } }
 
--- per character code (0..63): r, g, b and how much it counts as "the other side" of an outline
--- (water on the surface, solid rock in the caves)
+-- per ground kind (0..15): its colour, whether it counts as "the other side" of an outline (water on the
+-- surface, solid rock in the caves), and the brightness of its four hill shades
 local function palette(layer)
 	local pal = {}
-	for v = 0, 63 do
-		local p, s = v // 4, v % 4 + 1
-		local base, f, side
+	for p = 0, 15 do
+		local base, shade, side
 		if layer == "surface" then
-			base, f, side = SURFACE[p + 1] or SURFACE[11], SURFACE_SHADE[s], p <= 1 and 1 or 0
+			base, shade, side = SURFACE[p + 1] or SURFACE[11], SURFACE_SHADE, p <= 1 and 1 or 0
 		else
-			base, f, side = CAVES[p + 1] or ROCK, p == 0 and 1 or CAVE_SHADE[s], p == 0 and 1 or 0
+			base, shade, side = CAVES[p + 1] or ROCK, p == 0 and { 1, 1, 1, 1 } or CAVE_SHADE, p == 0 and 1 or 0
 		end
-		pal[v] = { math.min(255, base[1] * f), math.min(255, base[2] * f), math.min(255, base[3] * f), side }
+		pal[p] = { base[1], base[2], base[3], side, shade }
 	end
 	return pal
 end
@@ -124,7 +123,6 @@ function MapImage:drawBase(L, y0, y1)
 		L.x0, L.x1, L.fx = axis(tn)
 		L.z0, L.z1, L.fz = axis(tn)
 		L.rowCache = {}
-		L.softCache = {}
 	end
 	local pal, x0s, x1s, fxs = L.pal, L.x0, L.x1, L.fx
 	local line = OUTLINE[L.layer]
@@ -132,60 +130,69 @@ function MapImage:drawBase(L, y0, y1)
 		local r = L.rowCache[z]
 		if not r then
 			r = { string.byte(map, z * tn + 1, z * tn + tn) }
-			for i = 1, tn do r[i] = pal[r[i] - 48] or pal[40] end
+			for i = 1, tn do r[i] = r[i] - 48 end
 			L.rowCache[z] = r
 			-- only the rows near the one being drawn are needed
-			L.rowCache[z - 4] = nil
+			L.rowCache[z - 3] = nil
 		end
 		return r
 	end
-	-- each sample's colour softened with its neighbours (a 1-2-1 blur), so the borders between ground
-	-- types become smooth curves instead of the steps of the sample grid; { r, g, b, side } per sample
-	local function soft(z)
-		local r = L.softCache[z]
-		if r then return r end
-		r = table.create(tn * 4, 0)
-		local rows = { codes(math.max(z - 1, 0)), codes(z), codes(math.min(z + 1, tn - 1)) }
-		for x = 1, tn do
-			local sr, sg, sb, ss, sw = 0, 0, 0, 0, 0
-			for dz = 1, 3 do
-				local row = rows[dz]
-				local wz = dz == 2 and 2 or 1
-				for dx = -1, 1 do
-					local c = row[math.clamp(x + dx, 1, tn)]
-					local w = wz * (dx == 0 and 2 or 1)
-					sr += c[1] * w sg += c[2] * w sb += c[3] * w ss += c[4] * w sw += w
-				end
-			end
-			local o = (x - 1) * 4
-			r[o + 1], r[o + 2], r[o + 3], r[o + 4] = sr / sw, sg / sw, sb / sw, ss / sw
-		end
-		L.softCache[z] = r
-		L.softCache[z - 3] = nil
-		return r
-	end
+	-- Crisp, rounded areas instead of blur or blocks: each pixel takes ONE ground kind, the one with the most
+	-- weight among the four samples round it, so borders run diagonally between samples; only the single
+	-- pixel on a border is mixed (anti-aliasing). The hill shade alone is blended smoothly.
+	local edge = 1.6 * tn / P -- how much the weights change across about one pixel
+	local kind, weight = table.create(4, 0), table.create(4, 0)
 	local base = L.base
 	for py = y0, y1 do
 		local za, zb, fz = L.z0[py], L.z1[py], L.fz[py]
-		local ra, rb = soft(za), soft(zb)
+		local ra, rb = codes(za), codes(zb)
 		local o = py * P * 3
 		for px = 0, P - 1 do
-			local xa, xb, fx = x0s[px] * 4, x1s[px] * 4, fxs[px]
-			local w00, w10, w01, w11 = (1 - fx) * (1 - fz), fx * (1 - fz), (1 - fx) * fz, fx * fz
-			local r = ra[xa + 1] * w00 + ra[xb + 1] * w10 + rb[xa + 1] * w01 + rb[xb + 1] * w11
-			local g = ra[xa + 2] * w00 + ra[xb + 2] * w10 + rb[xa + 2] * w01 + rb[xb + 2] * w11
-			local b = ra[xa + 3] * w00 + ra[xb + 3] * w10 + rb[xa + 3] * w01 + rb[xb + 3] * w11
-			-- a thin dark line where land meets water (or open cave meets rock)
-			local side = ra[xa + 4] * w00 + ra[xb + 4] * w10 + rb[xa + 4] * w01 + rb[xb + 4] * w11
-			if side > 0.36 and side < 0.64 then
-				local k = (1 - math.abs(side - 0.5) / 0.14) * 0.6
-				r, g, b = r + (line[1] - r) * k, g + (line[2] - g) * k, b + (line[3] - b) * k
+			local xa, xb, fx = x0s[px] + 1, x1s[px] + 1, fxs[px]
+			local v1, v2, v3, v4 = ra[xa], ra[xb], rb[xa], rb[xb]
+			local w1, w2, w3, w4 = (1 - fx) * (1 - fz), fx * (1 - fz), (1 - fx) * fz, fx * fz
+			local k1, k2, k3, k4 = v1 // 4, v2 // 4, v3 // 4, v4 // 4
+			local r, g, b, shade
+			local c1 = pal[k1] or pal[10]
+			shade = c1[5][v1 % 4 + 1] * w1 + (pal[k2] or pal[10])[5][v2 % 4 + 1] * w2
+				+ (pal[k3] or pal[10])[5][v3 % 4 + 1] * w3 + (pal[k4] or pal[10])[5][v4 % 4 + 1] * w4
+			if k1 == k2 and k1 == k3 and k1 == k4 then
+				r, g, b = c1[1], c1[2], c1[3]
+			else
+				-- the two kinds with the most weight here
+				kind[1], kind[2], kind[3], kind[4] = k1, k2, k3, k4
+				weight[1], weight[2], weight[3], weight[4] = w1, w2, w3, w4
+				for i = 2, 4 do
+					for j = 1, i - 1 do
+						if kind[i] == kind[j] then weight[j] += weight[i] weight[i] = -1 break end
+					end
+				end
+				local best, second, bw, sw = k1, nil, -1, -1
+				for i = 1, 4 do
+					local w = weight[i]
+					if w > bw then
+						second, sw = best, bw
+						best, bw = kind[i], w
+					elseif w > sw then
+						second, sw = kind[i], w
+					end
+				end
+				local A, B = pal[best] or pal[10], pal[second or best] or pal[10]
+				local t = math.clamp(0.5 + (bw - math.max(sw, 0)) / edge, 0.5, 1)
+				r = B[1] + (A[1] - B[1]) * t
+				g = B[2] + (A[2] - B[2]) * t
+				b = B[3] + (A[3] - B[3]) * t
+				-- a thin dark line where land meets water (or open cave meets rock)
+				local side = c1[4] * w1 + (pal[k2] or pal[10])[4] * w2 + (pal[k3] or pal[10])[4] * w3 + (pal[k4] or pal[10])[4] * w4
+				local off = math.abs(side - 0.5)
+				if off < edge * 0.6 then
+					local k = (1 - off / (edge * 0.6)) * 0.75
+					r, g, b = r + (line[1] - r) * k, g + (line[2] - g) * k, b + (line[3] - b) * k
+				end
 			end
-			-- a soft, irregular grain, like paper
-			local grain = math.noise(px * 0.21, py * 0.21, 7.3) * 7
-			buffer.writeu8(base, o, math.clamp(r + grain, 0, 255))
-			buffer.writeu8(base, o + 1, math.clamp(g + grain, 0, 255))
-			buffer.writeu8(base, o + 2, math.clamp(b + grain, 0, 255))
+			buffer.writeu8(base, o, math.clamp(r * shade, 0, 255))
+			buffer.writeu8(base, o + 1, math.clamp(g * shade, 0, 255))
+			buffer.writeu8(base, o + 2, math.clamp(b * shade, 0, 255))
 			o += 3
 		end
 	end
