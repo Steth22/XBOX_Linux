@@ -33,13 +33,15 @@ def greetd(msg: dict) -> dict:
         return json.loads(buf)
 
 
-def login(user: str) -> dict:
+def login(user: str, password: str = '') -> dict:
     if 'GREETD_SOCK' not in os.environ:
         return {'ok': False, 'error': 'not running as the greeter'}
     r = greetd({'type': 'create_session', 'username': user})
-    # Passwordless profiles may still get one empty secret prompt; answer it.
+    # UraxOS profiles have no Linux password: answer the prompt empty. Accounts made by an
+    # installer have one: the picker asked for it and passes it here.
     while r.get('type') == 'auth_message':
-        r = greetd({'type': 'post_auth_message_response', 'response': ''})
+        secret = r.get('auth_message_type') in ('secret', 'visible')
+        r = greetd({'type': 'post_auth_message_response', 'response': password if secret else None})
     if r.get('type') != 'success':
         greetd({'type': 'cancel_session'})
         return {'ok': False, 'error': r.get('description', 'login failed')}
@@ -67,7 +69,7 @@ def main() -> None:
     req = json.load(sys.stdin)
     op = req.get('op')
     if op == 'login':
-        out = login(str(req.get('user', '')))
+        out = login(str(req.get('user', '')), str(req.get('password') or ''))
     elif op == 'logout':
         out = logout()
     elif op == 'prefs-get':

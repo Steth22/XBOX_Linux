@@ -75,9 +75,24 @@ def save_meta(user: str, meta: dict) -> None:
     tmp.replace(_meta_path(user))
 
 
+def password_users() -> set:
+    """Accounts that have a real Linux password (made outside UraxOS, e.g. by an installer).
+    The picker asks for that password instead of a PIN."""
+    users = set()
+    try:
+        for line in Path('/etc/shadow').read_text().splitlines():
+            parts = line.split(':')
+            if len(parts) > 1 and parts[1] and not parts[1].startswith(('!', '*')):
+                users.add(parts[0])
+    except OSError:
+        pass
+    return users
+
+
 def profiles() -> list:
     """All human accounts (regular uid range with a login shell), oldest first."""
     out = []
+    pw_users = password_users()
     for pw in sorted(pwd.getpwall(), key=lambda p: p.pw_uid):
         if not FIRST_UID <= pw.pw_uid <= LAST_UID or pw.pw_shell.endswith('nologin'):
             continue
@@ -87,6 +102,7 @@ def profiles() -> list:
             'name': meta.get('name') or pw.pw_gecos.split(',')[0] or pw.pw_name,
             'color': meta.get('color', 0),
             'has_pin': bool(meta.get('pin')),
+            'password': pw.pw_name in pw_users,
             'guest': pw.pw_name == GUEST_USER,
         })
     return out

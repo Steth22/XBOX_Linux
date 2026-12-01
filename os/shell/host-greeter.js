@@ -10,7 +10,7 @@
     return U.svc('accounts', { op: 'list' }).then(r => {
       if (!r.ok) { toast('Profiles unavailable'); return; }
       accounts = r.result.filter(a => !a.guest);
-      users.splice(0, users.length, ...accounts.map(a => ({ n: a.name, c: AVC[a.color % AVC.length], pin: a.has_pin ? '****' : '', user: a.user })));
+      users.splice(0, users.length, ...accounts.map(a => ({ n: a.name, c: AVC[a.color % AVC.length], pin: a.has_pin ? '****' : '', user: a.user, password: a.password })));
     });
   }
 
@@ -96,7 +96,14 @@
 
   // Login: keep the design's welcome, then hand over to the user's session.
   const _login = login;
-  login = async function (u) {
+  login = async function (u, password) {
+    // Accounts made by an installer have a Linux password: ask for it first.
+    if (u.password && password == null) {
+      dgOpen({ t: u.n, x: 'Enter the password for this account', input: { ph: 'Password', pw: 1 }, btns: [
+        { t: 'Sign in', f() { const v = $('#dgin').value; dgClose(); login(u, v); } },
+        { t: 'Back', dn: 1, f() { dgClose(); } }] });
+      return;
+    }
     let name = u.user;
     if (u.guest) {
       const r = await U.svc('accounts', { op: 'guest_start' });
@@ -104,7 +111,7 @@
       name = r.result.user;
     }
     _login(u);
-    const r = await U.svc('session', { op: 'login', user: name });
+    const r = await U.svc('session', { op: 'login', user: name, password: password || '' });
     if (!r.ok) { toast('Could not sign in: ' + (r.error || 'unknown error')); setTimeout(switchUser, 1500); }
   };
 })();
