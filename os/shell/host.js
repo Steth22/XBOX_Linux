@@ -655,6 +655,34 @@
     }
   });
 
+  // 21) Backup and reset: signed game-save backups (USB too), weekly auto backup, factory
+  //     reset (admin, asks twice), local problem report.
+  const bk = (op, x) => U.svc('backup', Object.assign({ op }, x || {}));
+  let BK = [];
+  const loadBk = () => bk('list').then(r => { BK = r.ok ? r.result : []; redraw(); });
+  setTimeout(loadBk, 5000);
+  bk('auto-get').then(r => { if (r.ok) put({ bk: !!r.result }); });
+  watch('bk', v => bk('auto-set', { on: v }).then(r => toast(r.ok ? (v ? 'Weekly save backup on' : 'Weekly save backup off') : 'Could not change auto backup')));
+  const gb2 = b => b > 1e9 ? (b / 1e9).toFixed(1) + ' GB' : Math.max(1, Math.round(b / 1e6)) + ' MB';
+  cat('Backup and reset').r = () => {
+    const rows = [hd('Game saves'), tg('Automatic backup (weekly)', 'bk'),
+      ac('Back up now', () => { toast('Backing up your game saves…'); bk('backup').then(r => { toast(r.ok ? 'Backed up ' + r.result.files + ' files' : (r.error || 'Backup failed')); loadBk(); }); }),
+      ac('Restore from USB', () => { toast('Choose the backup in the window that opens'); bk('import').then(r => { if (r.ok) { toast('Backup added. Restore it from the list'); loadBk(); } else if (r.error !== 'cancelled') toast(r.error); }); })];
+    BK.slice(0, 8).forEach(b => rows.push(ac(b.name + ' • ' + gb2(b.size), () => dgOpen({ t: 'Backup ' + b.name, x: 'Saves can only be restored on this PC, and only if the backup was not changed.', btns: [
+      { t: 'Restore', f() { dgClose(); toast('Restoring…'); bk('restore', { name: b.name }).then(r => toast(r.ok ? 'Restored ' + r.result.files + ' files' : r.error)); } },
+      { t: 'Copy to USB', f() { dgClose(); toast('Choose the USB drive in the window that opens'); bk('export', { name: b.name }).then(r => { if (r.ok) toast('Copied to the drive'); else if (r.error !== 'cancelled') toast(r.error); }); } },
+      { t: 'Close', dn: 1, f() { dgClose(); } }] }))));
+    rows.push(hd('Help'));
+    rows.push(ac('Create a problem report', () => { toast('Collecting information…'); bk('report').then(r => toast(r.ok ? 'Saved in your home folder: ' + r.result.file.split('/').pop() : 'Could not create the report')); }));
+    rows.push(hd('Reset'));
+    rows.push(ac('Factory reset', () => dgOpen({ t: 'Factory reset?', x: 'Erases every profile, their files, save backups, games and apps on this PC. Other disks are not touched. This cannot be undone.', btns: [
+      { t: 'Continue', dn: 1, f() { dgClose(); setTimeout(() => dgOpen({ t: 'Are you sure?', x: 'UraxOS restarts and starts again from the beginning.', btns: [
+        { t: 'Erase everything', dn: 1, f() { dgClose(); bk('factory-reset').then(r => { if (!r.ok) toast(r.error); }); } },
+        { t: 'Cancel', f() { dgClose(); } }] }), 250); } },
+      { t: 'Cancel', f() { dgClose(); } }] })));
+    return rows;
+  };
+
   wifiConnect = n => connect(n, '');
   wifiJoin = function (n) {
     if (!n.lock || n.saved) { connect(n, ''); return; }

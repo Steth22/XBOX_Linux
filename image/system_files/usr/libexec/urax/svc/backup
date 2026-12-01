@@ -1,0 +1,111 @@
+#!/usr/bin/python3
+"""svc/backup: Settings > Backup and reset.
+
+Game saves:  backup | list | restore {name} | export {name} (pick a folder, e.g. USB) |
+             import (pick a backup file)  -> forwarded to urax-backupd (signed backups)
+Auto backup: auto-get | auto-set {on}     -> weekly user timer
+Reset:       factory-reset                -> admin only; erases every profile on next start
+Report:      report                       -> a local problem report file (nothing is sent)
+"""
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HOME = Path.home()
+
+
+def daemon(req):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(600)
+        s.connect('/run/urax/backup.sock')
+        s.sendall(json.dumps(req).encode() + b'\n')
+        return json.loads(s.makefile('rb').readline())
+
+
+def pick(kind):
+    args = ['kdialog', '--title', 'UraxOS backup']
+    if kind == 'folder':
+        args += ['--getexistingdirectory', '/run/media/' + os.environ.get('USER', '')]
+    else:
+        args += ['--getopenfilename', '/run/media/' + os.environ.get('USER', ''), 'UraxOS saves (*.tar.gz)']
+    r = subprocess.run(args, capture_output=True, text=True)
+    return r.stdout.strip()
+
+
+def sh(*cmd, timeout=60):
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    return r.returncode, r.stdout
+
+
+def report():
+    lines = [f'UraxOS problem report {time.strftime("%Y-%m-%d %H:%M:%S")}', '']
+    try:
+        lines += ['== image', Path('/usr/share/uraxos/image.env').read_text()]
+    except OSError:
+        pass
+    for title, cmd in [('system', ['uname', '-a']), ('bootc', ['bootc', 'status']),
+                       ('graphics', ['sh', '-c', 'lspci | grep -iE "vga|3d|display"']),
+                       ('UraxOS services', ['systemctl', '--no-pager', 'status', 'urax-accountsd.socket', 'urax-backupd.socket', 'greetd']),
+                       ('session services', ['systemctl', '--user', '--no-pager', 'status', 'urax-notifyd']),
+                       ('errors this boot', ['journalctl', '-b', '-p', 'err', '--no-pager', '-n', '300']),
+                       ('session log', ['journalctl', '--user', '-b', '--no-pager', '-n', '400'])]:
+        code, out = sh(*cmd)
+        lines += [f'== {title}', out, '']
+    run = Path(os.environ.get('XDG_RUNTIME_DIR', '')) / 'urax'
+    for log in sorted(run.glob('*.log')) if run.exists() else []:
+        lines += [f'== {log.name}', log.read_text(errors='ignore')[-20000:], '']
+    out = HOME / f'UraxOS problem report {time.strftime("%Y-%m-%d %H-%M")}.txt'
+    out.write_text('\n'.join(lines))
+    return {'ok': True, 'result': {'file': str(out)}}
+
+
+TIMER = HOME / '.config' / 'systemd' / 'user'
+
+
+def auto_set(on):
+    TIMER.mkdir(parents=True, exist_ok=True)
+    (TIMER / 'urax-save-backup.service').write_text(
+        '[Unit]\nDescription=UraxOS weekly game-save backup\n\n[Service]\nType=oneshot\n'
+        'ExecStart=/bin/sh -c \'echo "{\\"op\\": \\"backup\\"}" | /usr/libexec/urax/svc/backup\'\n')
+    (TIMER / 'urax-save-backup.timer').write_text(
+        '[Unit]\nDescription=UraxOS weekly game-save backup\n\n[Timer]\nOnCalendar=weekly\nPersistent=true\n\n'
+        '[Install]\nWantedBy=timers.target\n')
+    sh('systemctl', '--user', 'daemon-reload')
+    sh('systemctl', '--user', 'enable' if on else 'disable', '--now', 'urax-save-backup.timer')
+    return {'ok': True}
+
+
+def main():
+    r = json.load(sys.stdin)
+    op = r.get('op')
+    if op in ('backup', 'list', 'restore'):
+        out = daemon(r)
+    elif op == 'export':
+        dest = r.get('dest') or pick('folder')
+        out = daemon({'op': 'export', 'name': r.get('name'), 'dest': dest}) if dest else {'ok': False, 'error': 'cancelled'}
+    elif op == 'import':
+        path = r.get('path') or pick('file')
+        out = daemon({'op': 'import', 'path': path}) if path else {'ok': False, 'error': 'cancelled'}
+    elif op == 'auto-get':
+        out = {'ok': True, 'result': sh('systemctl', '--user', 'is-enabled', 'urax-save-backup.timer')[0] == 0}
+    elif op == 'auto-set':
+        out = auto_set(bool(r.get('on')))
+    elif op == 'factory-reset':
+        code, txt = sh('pkexec', '/usr/libexec/urax/urax-factory-reset', 'arm', timeout=120)
+        out = {'ok': code == 0, 'error': None if code == 0 else 'Only the administrator profile can reset UraxOS'}
+    elif op == 'report':
+        out = report()
+    else:
+        out = {'ok': False, 'error': 'unknown op'}
+    print(json.dumps(out))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as e:
+        print(json.dumps({'ok': False, 'error': f'{type(e).__name__}: {e}'}))

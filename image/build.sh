@@ -24,7 +24,9 @@ chmod 755 /usr/libexec/urax/svc/* /usr/libexec/urax/urax-notifyd
 systemctl --global enable urax-notifyd.service
 # Per-game settings: Steam games start through urax-run (prepared at sign-in, before Steam).
 systemctl --global enable urax-steam-prep.service
-chmod 755 /usr/bin/urax-run
+chmod 755 /usr/bin/urax-run /usr/libexec/urax/urax-backupd /usr/libexec/urax/urax-factory-reset
+# Signed game-save backups and the factory reset (armed from Settings, runs on next boot).
+systemctl enable urax-backupd.socket urax-factory-reset.service
 
 # Which image this system updates from. urax-update reads it; switching channel rewrites
 # the bootc origin, not this file.

@@ -70,7 +70,14 @@
   }
 
   // Built-in apps installed from Flathub on first boot take over the design's app keys.
-  const FLAT = { brave: ['com.brave.Browser', 'Brave'], discord: ['com.discordapp.Discord', 'Discord'], calc: ['org.kde.kcalc', 'Calculator'] };
+  // Urax Store: the Flathub catalog through the store app that is installed (Bazaar on
+  // Bazzite, else KDE Discover). Our own store window is a later step.
+  const FLAT = { brave: ['com.brave.Browser', 'Brave'], discord: ['com.discordapp.Discord', 'Discord'], calc: ['org.kde.kcalc', 'Calculator'],
+    store: ['io.github.kolunmi.Bazaar', 'Urax Store'] };
+  REAL.store = { exec: 'plasma-discover', app: 'org.kde.discover', n: 'Urax Store' };
+  PAPPS.store.open = () => openApp('store');
+  const sm = missing.indexOf('store');
+  if (sm >= 0) { missing.splice(sm, 1); if (!PSTART.includes('store')) PSTART.push('store'); }
   U.apps(list => {
     Object.keys(FLAT).forEach(k => {
       const [id, n] = FLAT[k];

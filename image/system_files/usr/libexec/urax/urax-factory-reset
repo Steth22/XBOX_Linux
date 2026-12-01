@@ -1,0 +1,25 @@
+#!/bin/bash
+# urax-factory-reset: put UraxOS back to "just installed".
+#   urax-factory-reset arm    (admin, from Settings) marks the reset and restarts
+#   urax-factory-reset run    (boot service) erases, then the first-time setup starts again
+# Erased: every profile and its files, account data, save backups, shared games, installed
+# apps, Wi-Fi networks, settings in /etc made after install. The system itself (/usr) and
+# other disks are never touched.
+set -u
+FLAG=/var/lib/urax/factory-reset
+case "${1:-}" in
+  arm)
+    touch "$FLAG"
+    systemctl reboot
+    ;;
+  run)
+    [ -e "$FLAG" ] || exit 0
+    for u in $(awk -F: '$3>=1000 && $3<60000 {print $1}' /etc/passwd); do userdel -r -f "$u" 2>/dev/null; done
+    rm -rf /var/lib/urax/accounts /var/lib/urax/backups /var/lib/urax/backup.key /var/lib/urax/apps-installed
+    find /var/lib/urax/games -mindepth 1 -delete 2>/dev/null
+    flatpak uninstall --system --all --noninteractive -y 2>/dev/null
+    rm -f /etc/NetworkManager/system-connections/*
+    rm -f "$FLAG"
+    ;;
+  *) echo "usage: urax-factory-reset arm|run" >&2; exit 2 ;;
+esac

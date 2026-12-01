@@ -1,0 +1,8 @@
+[Unit]
+Description=UraxOS game-save backups (signed, cannot be edited to cheat)
+Requires=urax-backupd.socket
+
+[Service]
+ExecStart=/usr/libexec/urax/urax-backupd
+PrivateTmp=yes
+NoNewPrivileges=yes

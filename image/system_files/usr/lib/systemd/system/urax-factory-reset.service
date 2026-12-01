@@ -1,0 +1,12 @@
+[Unit]
+Description=UraxOS factory reset (only when armed from Settings)
+ConditionPathExists=/var/lib/urax/factory-reset
+Before=greetd.service display-manager.service
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/urax/urax-factory-reset run
+
+[Install]
+WantedBy=multi-user.target

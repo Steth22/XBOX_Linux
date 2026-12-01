@@ -13,7 +13,8 @@ polkit.addRule(function (action, subject) {
     return subject.isInGroup("wheel") ? polkit.Result.YES : polkit.Result.NO;
   }
   if (action.id == "org.freedesktop.policykit.exec" &&
-      action.lookup("program") == "/usr/bin/waydroid") {
+      (action.lookup("program") == "/usr/bin/waydroid" ||
+       action.lookup("program") == "/usr/libexec/urax/urax-factory-reset")) {
     return subject.isInGroup("wheel") && subject.local && subject.active
       ? polkit.Result.YES : polkit.Result.NO;
   }
