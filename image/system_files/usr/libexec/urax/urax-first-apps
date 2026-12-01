@@ -1,0 +1,14 @@
+#!/bin/bash
+# Installs UraxOS's built-in apps from Flathub once, on the first boot with internet.
+# (Flatpaks live in /var, which belongs to the machine, so they cannot ship inside the image.)
+set -u
+STAMP=/var/lib/urax/apps-installed
+flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+mapfile -t APPS < <(grep -v '^\s*#' /usr/share/uraxos/apps.list | grep -v '^\s*$')
+failed=0
+for app in "${APPS[@]}"; do
+  flatpak install --system --noninteractive --or-update flathub "$app" || failed=$((failed + 1))
+done
+# Retry on the next boot if something failed (for example no internet yet).
+[ "$failed" -eq 0 ] && touch "$STAMP"
+exit 0

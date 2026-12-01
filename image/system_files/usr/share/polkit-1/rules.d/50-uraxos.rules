@@ -7,6 +7,16 @@ polkit.addRule(function (action, subject) {
     return subject.isInGroup("wheel") && subject.local && subject.active
       ? polkit.Result.YES : polkit.Result.NO;
   }
+  // Installing and removing apps (Urax Store, Settings > Apps) and setting up Android apps:
+  // the administrator profile only.
+  if (action.id.indexOf("org.freedesktop.Flatpak.") == 0 && subject.local && subject.active) {
+    return subject.isInGroup("wheel") ? polkit.Result.YES : polkit.Result.NO;
+  }
+  if (action.id == "org.freedesktop.policykit.exec" &&
+      action.lookup("program") == "/usr/bin/waydroid") {
+    return subject.isInGroup("wheel") && subject.local && subject.active
+      ? polkit.Result.YES : polkit.Result.NO;
+  }
   // Time zone: any signed-in profile at the machine.
   if (action.id == "org.freedesktop.timedate1.set-timezone" && subject.local && subject.active) {
     return polkit.Result.YES;

@@ -1,0 +1,13 @@
+[Unit]
+Description=UraxOS: install the built-in apps from Flathub (first boot)
+ConditionPathExists=!/var/lib/urax/apps-installed
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/urax/urax-first-apps
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

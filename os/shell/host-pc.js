@@ -69,6 +69,25 @@
     toast('Opening ' + PAPPS[k].n + '…');
   }
 
+  // Built-in apps installed from Flathub on first boot take over the design's app keys.
+  const FLAT = { brave: ['com.brave.Browser', 'Brave'], discord: ['com.discordapp.Discord', 'Discord'], calc: ['org.kde.kcalc', 'Calculator'] };
+  U.apps(list => {
+    Object.keys(FLAT).forEach(k => {
+      const [id, n] = FLAT[k];
+      if (!(list || []).some(x => (x.exec || '').includes(id))) return;
+      REAL[k] = { exec: 'flatpak run ' + id, app: id, n };
+      PAPPS[k].n = n;
+      PAPPS[k].open = () => openApp(k);
+      const mi = missing.indexOf(k);
+      if (mi >= 0) {
+        missing.splice(mi, 1);
+        if (!PSTART.includes(k)) PSTART.push(k);
+      }
+    });
+    if (REAL.brave.app === 'com.brave.Browser') DESK.forEach(d => { if (d.app === 'brave') d.n = 'Brave'; });
+    if (SURF === 'bar') pcTaskbar();
+  });
+
   // Extra installed apps (flatpak, desktop files) appear in Start too.
   U.apps(list => {
     (list || []).filter(x => x.src !== 'steam').forEach(x => {

@@ -60,6 +60,12 @@ PY
     > /etc/containers/registries.d/uraxos.yaml
 fi
 
+# Built-in apps come from Flathub on first boot (see /usr/share/uraxos/apps.list).
+chmod 755 /usr/libexec/urax/urax-first-apps
+systemctl enable urax-first-apps.service
+# Android apps (set up on demand in Settings > Apps; downloads Android the first time).
+dnf5 -y install waydroid 2>/dev/null || echo "note: waydroid not in repos"
+
 # Phone link: KDE Connect (encrypted pairing). Open its ports on the local network only.
 dnf5 -y install kdeconnectd 2>/dev/null || dnf5 -y install kde-connect 2>/dev/null || true
 firewall-offline-cmd --add-service=kdeconnect 2>/dev/null || true

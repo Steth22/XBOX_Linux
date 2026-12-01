@@ -1,0 +1,120 @@
+#!/usr/bin/python3
+"""svc/apps: Settings > Apps.
+
+Ops:
+  list                         installed Flatpak apps (name, id, size)
+  uninstall {id}               remove one (administrator profile; polkit rule)
+  default-browser / set-browser {desktop}   default web browser
+  startup / set-startup {file, on}          apps that start after sign-in
+  android-status / android-setup            Android apps through Waydroid
+"""
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+HOME = Path.home()
+AUTOSTART = HOME / '.config' / 'autostart'
+
+
+def sh(*cmd, timeout=60):
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    return r.returncode, r.stdout.strip()
+
+
+def flatpaks():
+    code, out = sh('flatpak', 'list', '--app', '--columns=name,application,size,installation')
+    apps = []
+    for line in out.splitlines():
+        parts = line.split('\t')
+        if len(parts) >= 3:
+            apps.append({'n': parts[0], 'id': parts[1], 'size': parts[2], 'where': parts[3] if len(parts) > 3 else ''})
+    return apps
+
+
+def browsers():
+    found = []
+    for d in (Path('/var/lib/flatpak/exports/share/applications'), HOME / '.local/share/flatpak/exports/share/applications',
+              Path('/usr/share/applications')):
+        for f in d.glob('*.desktop') if d.exists() else []:
+            t = f.read_text(errors='ignore')
+            if 'x-scheme-handler/https' in t and 'NoDisplay=true' not in t:
+                name = (re.search(r'^Name=(.*)$', t, re.M) or [None, f.stem])[1]
+                found.append({'n': name, 'desktop': f.name})
+    return found
+
+
+def startup():
+    items = []
+    for d in (Path('/etc/xdg/autostart'), AUTOSTART):
+        for f in d.glob('*.desktop') if d.exists() else []:
+            if f.name.startswith('uraxos-') or f.name.startswith('org.kde.'):
+                continue  # system parts of UraxOS / Plasma
+            t = f.read_text(errors='ignore')
+            name = (re.search(r'^Name=(.*)$', t, re.M) or [None, f.stem])[1]
+            user = AUTOSTART / f.name
+            on = 'Hidden=true' not in (user.read_text(errors='ignore') if user.exists() else t)
+            items.append({'n': name, 'file': f.name, 'on': on})
+    seen, out = set(), []
+    for i in items:
+        if i['file'] not in seen:
+            seen.add(i['file'])
+            out.append(i)
+    return out
+
+
+def set_startup(file, on):
+    if not re.fullmatch(r'[\w.-]+\.desktop', file or ''):
+        return {'ok': False}
+    src = AUTOSTART / file
+    if not src.exists():
+        sys_file = Path('/etc/xdg/autostart') / file
+        if not sys_file.exists():
+            return {'ok': False}
+        AUTOSTART.mkdir(parents=True, exist_ok=True)
+        src.write_text(sys_file.read_text(errors='ignore'))
+    t = re.sub(r'^Hidden=.*\n?', '', src.read_text(errors='ignore'), flags=re.M)
+    if not on:
+        t = t.replace('[Desktop Entry]', '[Desktop Entry]\nHidden=true', 1)
+    src.write_text(t)
+    return {'ok': True}
+
+
+def main():
+    r = json.load(sys.stdin)
+    op = r.get('op')
+    if op == 'list':
+        out = {'ok': True, 'result': flatpaks()}
+    elif op == 'uninstall':
+        app = r.get('id', '')
+        if not re.fullmatch(r'[\w.-]+', app):
+            out = {'ok': False}
+        else:
+            code, _ = sh('flatpak', 'uninstall', '--noninteractive', '-y', app, timeout=300)
+            out = {'ok': code == 0, 'error': None if code == 0 else 'Only the administrator profile can remove apps'}
+    elif op == 'default-browser':
+        out = {'ok': True, 'result': {'current': sh('xdg-settings', 'get', 'default-web-browser')[1], 'all': browsers()}}
+    elif op == 'set-browser':
+        d = r.get('desktop', '')
+        out = {'ok': bool(re.fullmatch(r'[\w.-]+\.desktop', d)) and sh('xdg-settings', 'set', 'default-web-browser', d)[0] == 0}
+    elif op == 'startup':
+        out = {'ok': True, 'result': startup()}
+    elif op == 'set-startup':
+        out = set_startup(r.get('file'), bool(r.get('on')))
+    elif op == 'android-status':
+        code, txt = sh('waydroid', 'status')
+        out = {'ok': True, 'result': {'installed': code == 0, 'ready': 'Session' in txt and 'RUNNING' in txt or 'Vendor type' in txt}}
+    elif op == 'android-setup':
+        code, txt = sh('pkexec', '/usr/bin/waydroid', 'init', timeout=1800)
+        out = {'ok': code == 0, 'error': None if code == 0 else 'Setup failed or not allowed (administrator only)'}
+    else:
+        out = {'ok': False, 'error': 'unknown op'}
+    print(json.dumps(out))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as e:
+        print(json.dumps({'ok': False, 'error': f'{type(e).__name__}: {e}'}))

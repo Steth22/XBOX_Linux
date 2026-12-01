@@ -86,8 +86,10 @@
     });
     const steam = apps.find(a => a.i === 'steam'), st = by('steam');
     if (st) tiles.push(Object.assign({}, steam, { exec: st.exec }));
+    const brave = list.find(x => (x.exec || '').includes('com.brave.Browser'));
     const ff = by('firefox');
-    if (ff) tiles.push({ n: 'Firefox', s: 'Web browser', exec: ff.exec, i: 'web', c: ['#ff7a3d', '#7a2a8a'], bg: 'radial-gradient(70% 60% at 70% 30%,#ff7a3d55,transparent 70%),linear-gradient(160deg,#2a1430,#0b0d14 75%)' });
+    if (brave) tiles.push(Object.assign({}, apps.find(a => a.i === 'brave') || { n: 'Brave', s: 'Web browser', i: 'web', c: ['#fb542b', '#7a1f0f'] }, { exec: brave.exec }));
+    else if (ff) tiles.push({ n: 'Firefox', s: 'Web browser', exec: ff.exec, i: 'web', c: ['#ff7a3d', '#7a2a8a'], bg: 'radial-gradient(70% 60% at 70% 30%,#ff7a3d55,transparent 70%),linear-gradient(160deg,#2a1430,#0b0d14 75%)' });
     const fm = by('dolphin');
     if (fm) tiles.push({ n: 'Files', s: 'Your files', exec: fm.exec, i: 'files', c: ['#4FB3F6', '#1d5a8a'], bg: 'radial-gradient(70% 60% at 50% 30%,#4FB3F655,transparent 70%),linear-gradient(160deg,#10243a,#0b0d14 75%)' });
     tiles.push(apps.find(a => a.i === 'lib'), apps.find(a => a.i === 'pc'));
@@ -620,6 +622,38 @@
     rows.push(ac('How to link a phone', () => dgOpen({ t: 'Link your phone', x: '1. Install KDE Connect on the phone (Play Store, F-Droid or App Store).\n2. Same Wi-Fi as this PC.\n3. Pick this PC in the app and press Pair, then accept here after comparing the code.', btns: [{ t: 'OK', f() { dgClose(); } }] })));
     return rows;
   };
+
+  // 20) Settings > Apps: installed apps (remove), default browser, startup apps, Android apps.
+  const ap = (op, x) => U.svc('apps', Object.assign({ op }, x || {}));
+  let APPS = { list: [], browser: null, startup: [], android: null };
+  const loadApps = () => Promise.all([ap('list'), ap('default-browser'), ap('startup'), ap('android-status')]).then(([a, b, s, d]) => {
+    APPS = { list: a.ok ? a.result : [], browser: b.ok ? b.result : null, startup: s.ok ? s.result : [], android: d.ok ? d.result : null };
+    if (APPS.browser) { const cur = APPS.browser.all.find(x => x.desktop === APPS.browser.current); if (cur) put({ defBrowser: cur.n }); }
+    redraw();
+  });
+  setTimeout(loadApps, 4000);
+  watch('defBrowser', v => { const b = APPS.browser && APPS.browser.all.find(x => x.n === v); if (b) ap('set-browser', { desktop: b.desktop }).then(r => toast(r.ok ? v + ' is the default browser' : 'Could not change the default browser')); });
+  SC.splice(SC.indexOf(cat('Storage and games')) + 1, 0, {
+    n: 'Apps', d: 'Installed apps, default apps and startup',
+    i: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+    r: () => {
+      const rows = [];
+      if (APPS.browser && APPS.browser.all.length) rows.push(se('Default browser', 'defBrowser', APPS.browser.all.map(b => b.n)));
+      rows.push(hd('Start after sign-in'));
+      APPS.startup.forEach(s => rows.push(tg(s.n, 'st_' + s.file, () => s.on, v => { s.on = v; ap('set-startup', { file: s.file, on: v }); })));
+      if (!APPS.startup.length) rows.push(inf('Start after sign-in', 'Nothing extra'));
+      rows.push(hd('Android apps'));
+      rows.push(APPS.android && APPS.android.ready ? inf('Android', 'Ready') : ac('Set up Android apps', () => dgOpen({ t: 'Android apps', x: 'Downloads Android once (about 1 GB). Then Android apps open like any other app.', btns: [
+        { t: 'Set up', f() { dgClose(); toast('Setting up Android… this takes a while'); ap('android-setup').then(r => { toast(r.ok ? 'Android apps are ready' : (r.error || 'Setup failed')); loadApps(); }); } },
+        { t: 'Cancel', dn: 1, f() { dgClose(); } }] })));
+      rows.push(inf('Windows apps', 'Open a .exe file and it runs with Bottles'));
+      rows.push(hd('Installed apps'));
+      APPS.list.forEach(a => rows.push(ac(a.n + ' • ' + a.size, () => dgOpen({ t: a.n, x: a.id, btns: [
+        { t: 'Uninstall', dn: 1, f() { dgClose(); toast('Removing ' + a.n + '…'); ap('uninstall', { id: a.id }).then(r => { toast(r.ok ? a.n + ' removed' : (r.error || 'Could not remove ' + a.n)); loadApps(); }); } },
+        { t: 'Close', f() { dgClose(); } }] }))));
+      return rows;
+    }
+  });
 
   wifiConnect = n => connect(n, '');
   wifiJoin = function (n) {
