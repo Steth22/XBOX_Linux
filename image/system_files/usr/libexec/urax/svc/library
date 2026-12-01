@@ -1,0 +1,303 @@
+#!/usr/bin/python3
+"""svc/library: games and apps for Home and the App Library.
+
+Ops:
+  list            Steam games (every library folder, incl. the shared /var/lib/urax/games),
+                  Heroic games (Epic, GOG, Amazon), play time and last played from Steam,
+                  cached art paths, custom art, compatibility (ProtonDB + anti-cheat)
+  art {appid}     download and cache a Steam game's art (cover, hero, header) once
+  set-art {key, path}   custom cover for an app the system does not know (owner decision:
+                        only apps without real art)
+  clean-info / clean {what: ["shader", "cache"]}   storage cleaner
+  friends {key?, steamid?}   Steam friends (needs the owner's Steam Web API key, saved per profile)
+"""
+import json
+import re
+import shutil
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+HOME = Path.home()
+CACHE = HOME / '.cache' / 'uraxos'
+ART = CACHE / 'art'
+CUSTOM = HOME / '.local' / 'share' / 'uraxos' / 'art'
+COMPAT = CACHE / 'compat.json'
+PREFS = HOME / '.config' / 'uraxos' / 'prefs.json'
+STEAM_ROOTS = [HOME / '.local/share/Steam', HOME / '.steam/steam', HOME / '.var/app/com.valvesoftware.Steam/.local/share/Steam']
+UA = {'User-Agent': 'UraxOS-library/1.0'}
+
+
+def fetch(url, timeout=8):
+    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r:
+        return r.read()
+
+
+def steam_root():
+    return next((r for r in STEAM_ROOTS if (r / 'steamapps').exists()), None)
+
+
+def libraries():
+    libs = []
+    for r in STEAM_ROOTS:
+        vdf = r / 'steamapps' / 'libraryfolders.vdf'
+        if vdf.exists():
+            libs.append(r / 'steamapps')
+            libs += [Path(p) / 'steamapps' for p in re.findall(r'"path"\s+"([^"]+)"', vdf.read_text(errors='ignore'))]
+    libs.append(Path('/var/lib/urax/games/steamapps'))
+    return list(dict.fromkeys(l for l in libs if l.exists()))
+
+
+def playtimes():
+    """Minutes played and last played time per appid, from Steam's localconfig.vdf."""
+    out = {}
+    root = steam_root()
+    if not root:
+        return out
+    for cfg in (root / 'userdata').glob('*/config/localconfig.vdf'):
+        text = cfg.read_text(errors='ignore')
+        for m in re.finditer(r'"(\d+)"\s*\{([^{}]*)\}', text):
+            body = m.group(2)
+            pt = re.search(r'"Playtime"\s+"(\d+)"', body)
+            lp = re.search(r'"LastPlayed"\s+"(\d+)"', body)
+            if pt or lp:
+                o = out.setdefault(m.group(1), {})
+                if pt:
+                    o['min'] = max(o.get('min', 0), int(pt.group(1)))
+                if lp:
+                    o['last'] = max(o.get('last', 0), int(lp.group(1)))
+    return out
+
+
+def local_art(appid):
+    """Art Steam already has on disk, then our own cache."""
+    found = {}
+    root = steam_root()
+    names = {'cover': 'library_600x900', 'hero': 'library_hero', 'header': 'header', 'logo': 'logo'}
+    for key, stem in names.items():
+        cands = []
+        if root:
+            lc = root / 'appcache' / 'librarycache'
+            cands += [lc / f'{appid}_{stem}.jpg', lc / f'{appid}_{stem}.png']
+            cands += sorted((lc / appid).rglob(f'{stem}*.jpg')) if (lc / appid).exists() else []
+        cands += [ART / appid / f'{stem}.jpg']
+        hit = next((c for c in cands if c.exists()), None)
+        if hit:
+            found[key] = str(hit)
+    return found
+
+
+def cache_art(appid):
+    if not appid.isdigit():
+        return {'ok': False, 'error': 'bad appid'}
+    d = ART / appid
+    d.mkdir(parents=True, exist_ok=True)
+    for stem in ('library_600x900', 'library_hero', 'header', 'logo'):
+        f = d / f'{stem}.jpg'
+        if f.exists():
+            continue
+        try:
+            f.write_bytes(fetch(f'https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/{stem}.jpg'))
+        except Exception:
+            pass
+    return {'ok': True, 'result': local_art(appid)}
+
+
+def compat(appids):
+    """ProtonDB tier + anti-cheat status, cached for a week per game."""
+    try:
+        db = json.loads(COMPAT.read_text())
+    except (FileNotFoundError, ValueError):
+        db = {}
+    now = time.time()
+    ac = db.get('_anticheat')
+    if not ac or now - db.get('_anticheat_at', 0) > 7 * 86400:
+        try:
+            games = json.loads(fetch('https://raw.githubusercontent.com/AreWeAntiCheatYet/AreWeAntiCheatYet/master/games.json', 15))
+            ac = {}
+            for g in games:
+                sid = str((g.get('storeIds') or {}).get('steam') or '')
+                if sid:
+                    ac[sid] = {'status': g.get('status'), 'anticheats': g.get('anticheats') or []}
+            db['_anticheat'], db['_anticheat_at'] = ac, now
+        except Exception:
+            ac = ac or {}
+    budget = 12  # at most a few network lookups per call; the rest come on later calls
+    for a in appids:
+        e = db.get(a)
+        if e and now - e.get('at', 0) < 7 * 86400:
+            continue
+        if budget <= 0:
+            break
+        budget -= 1
+        tier = None
+        try:
+            tier = json.loads(fetch(f'https://www.protondb.com/api/v1/reports/summaries/{a}.json')).get('tier')
+        except Exception:
+            pass
+        db[a] = {'tier': tier, 'at': now}
+    COMPAT.parent.mkdir(parents=True, exist_ok=True)
+    COMPAT.write_text(json.dumps(db))
+    out = {}
+    for a in appids:
+        tier = (db.get(a) or {}).get('tier')
+        anti = ac.get(a)
+        if anti and anti['status'] in ('Denied', 'Broken'):
+            out[a] = {'label': 'Anti-cheat blocks Linux', 'bad': True}
+        elif tier:
+            out[a] = {'label': {'platinum': 'Runs perfectly', 'gold': 'Runs well', 'silver': 'Runs with minor issues',
+                                'bronze': 'Runs with problems', 'borked': 'Does not run', 'native': 'Native Linux'}.get(tier, tier.title()),
+                      'bad': tier == 'borked'}
+    return out
+
+
+def heroic():
+    """Installed Epic/GOG/Amazon games from Heroic Games Launcher (native or Flatpak)."""
+    games = []
+    for base in (HOME / '.config' / 'heroic', HOME / '.var/app/com.heroicgameslauncher.hgl/config/heroic'):
+        epic = base / 'legendaryConfig' / 'legendary' / 'installed.json'
+        if epic.exists():
+            for app, g in json.loads(epic.read_text()).items():
+                games.append({'n': g.get('title', app), 'runner': 'legendary', 'id': app, 'src': 'epic'})
+        gog = base / 'gog_store' / 'installed.json'
+        if gog.exists():
+            for g in json.loads(gog.read_text()).get('installed', []):
+                games.append({'n': g.get('title') or g.get('appName'), 'runner': 'gog', 'id': g.get('appName'), 'src': 'gog'})
+        nile = base / 'nile_config' / 'nile' / 'installed.json'
+        if nile.exists():
+            for g in json.loads(nile.read_text()):
+                games.append({'n': g.get('title', g.get('id')), 'runner': 'nile', 'id': g.get('id'), 'src': 'amazon'})
+    return [{'n': g['n'], 'k': 'game', 'src': g['src'], 'exec': f"xdg-open heroic://launch?appName={g['id']}&runner={g['runner']}",
+             'key': f"heroic:{g['id']}", 'gb': 0} for g in games if g['id']]
+
+
+def steam_games():
+    out, seen = [], set()
+    pt = playtimes()
+    for lib in libraries():
+        for acf in lib.glob('appmanifest_*.acf'):
+            t = acf.read_text(errors='ignore')
+            get = lambda k: (re.search(rf'"{k}"\s+"([^"]*)"', t) or [None, ''])[1]
+            appid, name = get('appid'), get('name')
+            if not appid or not name or appid in seen or name.startswith(('Steamworks', 'Proton', 'Steam Linux Runtime')):
+                continue
+            seen.add(appid)
+            p = pt.get(appid, {})
+            out.append({'n': name, 'k': 'game', 'src': 'steam', 'sid': appid, 'gb': round(int(get('SizeOnDisk') or 0) / 1e9, 1),
+                        'exec': f'steam steam://rungameid/{appid}', 'hrs': round(p.get('min', 0) / 60),
+                        'lastPlayed': p.get('last', 0), 'art': local_art(appid), 'shared': str(lib).startswith('/var/lib/urax')})
+    return out
+
+
+def custom_art():
+    return {f.stem: str(f) for f in CUSTOM.glob('*.jpg')} if CUSTOM.exists() else {}
+
+
+def set_art(key, path):
+    if not path:  # let the person pick a picture with the desktop's file dialog
+        import subprocess
+        r = subprocess.run(['kdialog', '--title', 'Choose a picture', '--getopenfilename',
+                            str(HOME / 'Pictures'), 'Images (*.jpg *.jpeg *.png *.webp)'],
+                           capture_output=True, text=True)
+        path = r.stdout.strip()
+        if not path:
+            return {'ok': False, 'error': 'cancelled'}
+    src = Path(path).expanduser()
+    if not src.is_file() or src.suffix.lower() not in ('.jpg', '.jpeg', '.png', '.webp'):
+        return {'ok': False, 'error': 'pick a picture file'}
+    safe = re.sub(r'[^\w.-]', '_', key)[:80]
+    CUSTOM.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, CUSTOM / f'{safe}.jpg')
+    return {'ok': True, 'result': str(CUSTOM / f'{safe}.jpg')}
+
+
+def dir_size(p):
+    return sum(f.stat().st_size for f in p.rglob('*') if f.is_file()) if p.exists() else 0
+
+
+def clean_targets():
+    shader = [lib / 'shadercache' for lib in libraries()]
+    return {'shader': shader, 'cache': [CACHE / 'art', HOME / '.cache' / 'thumbnails']}
+
+
+def clean_info():
+    return {k: sum(dir_size(p) for p in v) for k, v in clean_targets().items()}
+
+
+def clean(what):
+    freed = 0
+    for k, paths in clean_targets().items():
+        if k not in what:
+            continue
+        for p in paths:
+            freed += dir_size(p)
+            shutil.rmtree(p, ignore_errors=True)
+    return {'ok': True, 'result': {'freed': freed}}
+
+
+def friends(key, steamid):
+    prefs = {}
+    try:
+        prefs = json.loads(PREFS.read_text())
+    except (FileNotFoundError, ValueError):
+        pass
+    key = key or prefs.get('steamKey')
+    if not steamid:
+        root = steam_root()
+        lu = root / 'config' / 'loginusers.vdf' if root else None
+        if lu and lu.exists():
+            t = lu.read_text(errors='ignore')
+            m = re.search(r'"(\d{17})"\s*\{[^}]*"MostRecent"\s+"1"', t) or re.search(r'"(\d{17})"', t)
+            steamid = m.group(1) if m else None
+    if not key:
+        return {'ok': False, 'error': 'need-key'}
+    if not steamid:
+        return {'ok': False, 'error': 'Sign in to Steam first'}
+    if key != prefs.get('steamKey'):
+        prefs['steamKey'] = key
+        PREFS.parent.mkdir(parents=True, exist_ok=True)
+        PREFS.write_text(json.dumps(prefs))
+    base = 'https://api.steampowered.com'
+    fl = json.loads(fetch(f'{base}/ISteamUser/GetFriendList/v1/?key={key}&steamid={steamid}&relationship=friend'))
+    ids = [f['steamid'] for f in fl.get('friendslist', {}).get('friends', [])][:100]
+    if not ids:
+        return {'ok': True, 'result': []}
+    ps = json.loads(fetch(f'{base}/ISteamUser/GetPlayerSummaries/v2/?key={key}&steamids={",".join(ids)}'))
+    state = {0: 'Offline', 1: 'Online', 2: 'Busy', 3: 'Away', 4: 'Snooze', 5: 'Looking to trade', 6: 'Looking to play'}
+    out = [{'n': p.get('personaname'), 'status': ('Playing ' + p['gameextrainfo']) if p.get('gameextrainfo') else state.get(p.get('personastate', 0), 'Offline'),
+            'online': p.get('personastate', 0) != 0, 'avatar': p.get('avatarmedium')} for p in ps.get('response', {}).get('players', [])]
+    out.sort(key=lambda f: (not f['online'], 'Playing' not in f['status'], (f['n'] or '').lower()))
+    return {'ok': True, 'result': out}
+
+
+def main():
+    r = json.load(sys.stdin)
+    op = r.get('op')
+    if op == 'list':
+        games = steam_games()
+        c = compat([g['sid'] for g in games])
+        for g in games:
+            if g['sid'] in c:
+                g['compat'] = c[g['sid']]
+        out = {'ok': True, 'result': {'steam': games, 'heroic': heroic(), 'customArt': custom_art()}}
+    elif op == 'art':
+        out = cache_art(str(r.get('appid', '')))
+    elif op == 'set-art':
+        out = set_art(str(r.get('key', '')), str(r.get('path', '')))
+    elif op == 'clean-info':
+        out = {'ok': True, 'result': clean_info()}
+    elif op == 'clean':
+        out = clean(r.get('what') or [])
+    elif op == 'friends':
+        out = friends(r.get('key'), r.get('steamid'))
+    else:
+        out = {'ok': False, 'error': 'unknown op'}
+    print(json.dumps(out))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as e:
+        print(json.dumps({'ok': False, 'error': f'{type(e).__name__}: {e}'}))

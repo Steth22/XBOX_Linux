@@ -392,6 +392,98 @@
     });
   });
 
+  // 15) App Library: play time, last played, Linux compatibility, Heroic games, cached art.
+  const lib = (op, x) => U.svc('library', Object.assign({ op }, x || {}));
+  let LIBX = { steam: [], heroic: [], customArt: {} };
+  const artUrl = it => {
+    const x = it.sid && LIBX.steam.find(g => g.sid === it.sid);
+    if (x && x.art && x.art.cover) return fileUrl(x.art.cover);
+    const c = LIBX.customArt[(it.key || it.n || '').replace(/[^\w.-]/g, '_')];
+    return c ? fileUrl(c) : null;
+  };
+  function mergeLib() {
+    const now = Date.now() / 1000;
+    LIBX.steam.forEach(g => {
+      const it = LIB.find(x => x.sid === g.sid);
+      if (!it) return;
+      it.hrs = g.hrs;
+      it.last = g.lastPlayed ? Math.round((now - g.lastPlayed) / 60) : 99999;
+      if (g.compat) it.compat = g.compat;
+      if (!g.art || !g.art.cover) lib('art', { appid: g.sid }).then(r => { if (r.ok) g.art = r.result; });
+    });
+    LIBX.heroic.forEach((h, k) => {
+      if (LIB.some(x => x.key === h.key)) return;
+      LIB.push({ n: h.n, k: 'game', src: h.src, exec: h.exec, key: h.key, inst: 1, last: 99999, hrs: 0, gb: 0, c: PAL[k % PAL.length] });
+    });
+    if (libOpen) libRedraw();
+  }
+  function loadLib() { lib('list').then(r => { if (r.ok) { LIBX = r.result; mergeLib(); } }); }
+  setTimeout(loadLib, 2000);
+  setInterval(loadLib, 120000);
+  const _libCov2 = libCov;
+  libCov = function (it) {
+    const u = artUrl(it);
+    return u ? "center/cover no-repeat url('" + u + "'),linear-gradient(160deg," + it.c[0] + ',' + it.c[1] + ')' : _libCov2(it);
+  };
+  // Custom picture only for apps the system has no real art for (owner decision).
+  const _libBtns = libBtns;
+  libBtns = function (it) {
+    const b = _libBtns(it);
+    if (it.inst && !it.sid) b.push({ t: 'Change picture', dn: 1, f() {
+      toast('Choose a picture in the window that opens');
+      lib('set-art', { key: it.key || it.n }).then(r => { if (r.ok) { toast('Picture changed'); loadLib(); } else if (r.error !== 'cancelled') toast(r.error || 'Could not change the picture'); });
+    } });
+    return b;
+  };
+
+  // Storage cleaner in Settings > Storage and games.
+  let CLEAN = null;
+  const loadClean = () => lib('clean-info').then(r => { if (r.ok) { CLEAN = r.result; redraw(); } });
+  loadClean();
+  const _sto2 = cat('Storage and games').r;
+  cat('Storage and games').r = () => {
+    const g = b => (b / 1e9).toFixed(1) + ' GB';
+    const rows = _sto2();
+    // Games installed once for every profile: add the shared folder as a Steam library.
+    rows.push(ac('Shared game folder in Steam', () => dgOpen({ t: 'Install games once for everyone',
+      x: 'In Steam: Storage > Add Drive > choose /var/lib/urax/games. Games installed there appear for every profile.', btns: [
+        { t: 'Open Steam storage', f() { dgClose(); U.launch('steam steam://open/settings/storage'); } },
+        { t: 'Close', dn: 1, f() { dgClose(); } }] })));
+    rows.push(hd('Clean up'));
+    rows.push(ac('Shader cache' + (CLEAN ? ' • ' + g(CLEAN.shader) : ''), () => lib('clean', { what: ['shader'] }).then(r => { toast(r.ok ? 'Freed ' + g(r.result.freed) + '. Games rebuild it as needed' : 'Could not clean'); loadClean(); })));
+    rows.push(ac('Picture cache' + (CLEAN ? ' • ' + g(CLEAN.cache) : ''), () => lib('clean', { what: ['cache'] }).then(r => { toast(r.ok ? 'Freed ' + g(r.result.freed) : 'Could not clean'); loadClean(); })));
+    return rows;
+  };
+
+  // 16) Steam friends in the Quick Menu and on the MQM's fifth slot.
+  let FRIENDS = null;
+  const FICO = '<circle cx="9" cy="8" r="3.2"/><path d="M3 19c.6-3.4 3-5 6-5s5.4 1.6 6 5M16 5.5a3 3 0 0 1 0 5.6M18 14.2c1.6.6 2.7 2.2 3 4.8"/>';
+  function loadFriends(key) {
+    return lib('friends', key ? { key } : {}).then(r => {
+      if (r.ok) FRIENDS = r.result;
+      else FRIENDS = { error: r.error };
+      return FRIENDS;
+    });
+  }
+  function askKey() {
+    dgOpen({ t: 'Steam friends', x: 'Paste your Steam Web API key (from steamcommunity.com/dev/apikey). It stays on this profile.', input: { ph: 'API key' }, btns: [
+      { t: 'Save', f() { const v = $('#dgin').value.trim(); if (!/^[0-9A-Fa-f]{32}$/.test(v)) { dgC.err = 'A Steam key has 32 letters and numbers.'; dgDraw(); return; } dgClose(); loadFriends(v).then(showFriends); } },
+      { t: 'Cancel', dn: 1, f() { dgClose(); } }] });
+  }
+  function showFriends() {
+    if (!FRIENDS || FRIENDS.error === 'need-key') { askKey(); return; }
+    if (FRIENDS.error) { toast(FRIENDS.error); return; }
+    dgOpen({ t: 'Friends', x: FRIENDS.filter(f => f.online).length + ' online', list: true,
+      btns: FRIENDS.slice(0, 30).map(f => ({ t: f.n, r: f.status, f() { dgClose(); U.launch('steam steam://open/friends'); } }))
+        .concat([{ t: 'Close', dn: 1, f() { dgClose(); } }]) });
+  }
+  const friendsRow = { t: () => 'Friends' + (Array.isArray(FRIENDS) ? ' (' + FRIENDS.filter(f => f.online).length + ' online)' : ''), p: FICO, act: 1, f() { qpClose(); loadFriends().then(showFriends); } };
+  QRALL.splice(Math.max(0, QRALL.findIndex(r => typeof r.t === 'string' && r.t === 'Sound')), 0, friendsRow);
+  Object.assign(Q[4], { n: 'Friends', p: FICO, f() { loadFriends().then(showFriends); } });
+  const wi = document.querySelectorAll('#wheel .wi')[4];
+  if (wi) wi.innerHTML = '<svg viewBox="0 0 24 24">' + FICO + '</svg>';
+  setTimeout(() => loadFriends(), 5000);
+
   wifiConnect = n => connect(n, '');
   wifiJoin = function (n) {
     if (!n.lock || n.saved) { connect(n, ''); return; }

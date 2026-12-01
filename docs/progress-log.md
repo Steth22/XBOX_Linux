@@ -117,4 +117,29 @@
 - Shared games folder `/var/lib/urax/games` (group `urax-games`); Steam is pointed at it in the Steam batch.
 - PIN lockout: 2 free wrong tries, then 30 s doubling up to 1 hour (never permanent).
 - Open: autologin/profile picker at boot (batch 2), first CI build not run yet.
+## 2026-12-01: Batches 2-8 (code written, not built yet: CI waits for the `workflow` token scope)
+- Architecture: `Bridge::svc(name, json)` runs `/usr/libexec/urax/svc/<name>` asynchronously; every new
+  feature is a small Python service (accounts, session, devices, notify, downloads, settings,
+  windows-import, library) instead of growing Bridge. `host-common.js` is shared by Console and PC Mode.
+- 2 Accounts: greetd + cage run `urax-shell --greeter` (boot + profile picker); PIN via accountsd;
+  Switch user = sign out (PS4 style); Start in Console / PC / Last used; no profile limit.
+- 3 Controllers: real Bluetooth screens, accessory batteries (UPower), light bar (profile / game / off),
+  right stick picks keys on the controller keyboard.
+- 4 Notifications: urax-notifyd owns org.freedesktop.Notifications; cards bottom right (glass),
+  phone cards top right, camera/mic indicator top left, sticky What's new with OK / More.
+- 5 Taskbar: Downloads button (Steam, browser, Flatpak), battery button (3 devices, hover panel with
+  12 h history + forecast, list with Disconnect), notifications in PC Mode, top-left hot corner.
+- 6 Settings: display (modes, HDR, VRR, night light, brightness, 15 s confirm), sound (outputs, mic
+  level + test, per-app volume), power profiles, storage, updates (admin only, polkit), new category
+  Time and language (time zone, Hijri, Umm al-Qura prayer times + notifications).
+- 7 First run: welcome, Wi-Fi, first profile = admin; import from Windows (read-only); installer
+  kickstart without partitioning; `docs/install-guide.md`.
+- 8 Library: play time / last played from Steam, Linux compatibility (ProtonDB + AreWeAntiCheatYet),
+  Heroic (Epic, GOG, Amazon), Steam art cache, custom picture only for unknown apps, shader/picture
+  cache cleaner, shared game folder guide, Steam friends in Quick Menu and MQM slot 5 (needs the
+  owner's Steam Web API key).
+- Deferred (needs a design or conflicts with it): Home tile reordering/folders, long-UB app switcher
+  (long UB is the Quick Menu in the design), taskbar on other edges, never-combine, search filters,
+  clipboard history (was part of the masked Plasma shell), player order (decided by each game).
+- NEXT: batch 9 (per-game settings) — STOP and ask the owner first; he has input on it.
 - Known gap: the Urax color scheme is installed but applied through kdeglobals only partly (the alpha merged the full color file); fix with the PC Mode batch.
