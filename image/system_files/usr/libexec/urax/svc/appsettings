@@ -1,0 +1,183 @@
+#!/usr/bin/python3
+"""svc/appsettings: per-app Quick Settings (taskbar right-click > Quick Settings).
+
+Permissions are real only for Flatpak apps (they run in a sandbox): network, all files,
+Pictures, microphone, camera. They are saved as per-profile Flatpak overrides, so each profile
+decides for itself; the app must be restarted to see a change. Built-in system apps have no
+sandbox, so only the other settings apply to them.
+
+Ops:
+  get {app}                 -> {flatpak, name, perms{...}, notify, autostart, volume}
+  set {app, key, value}     key: network | files | pictures | mic | cam | notify | autostart | volume
+  reset {app}               clear the app's data (Flatpak apps only; asks in the UI first)
+"""
+import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+HOME = Path.home()
+PREFS = HOME / '.config' / 'uraxos' / 'prefs.json'
+AUTOSTART = HOME / '.config' / 'autostart'
+
+
+def sh(*cmd, timeout=20):
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    return r.returncode, r.stdout
+
+
+def is_flatpak(app):
+    return re.fullmatch(r'[\w-]+(\.[\w-]+){2,}', app or '') and sh('flatpak', 'info', app)[0] == 0
+
+
+def perms_text(app):
+    """Effective permissions: what the app asks for, with this profile's overrides applied."""
+    _, base = sh('flatpak', 'info', '--show-permissions', app)
+    _, over = sh('flatpak', 'override', '--user', '--show', app)
+    return base, over
+
+
+def has(section_text, key, value):
+    m = re.search(rf'^{key}=(.*)$', section_text, re.M)
+    return bool(m) and value in m.group(1).split(';')
+
+
+def effective(app):
+    base, over = perms_text(app)
+
+    def flag(key, val):
+        neg = '!' + val
+        if has(over, key, neg):
+            return False
+        if has(over, key, val):
+            return True
+        return has(base, key, val)
+
+    files = flag('filesystems', 'home') or flag('filesystems', 'host')
+    return {
+        'network': flag('shared', 'network'),
+        'files': files,
+        'pictures': files or flag('filesystems', 'xdg-pictures'),
+        'mic': flag('sockets', 'pulseaudio') and not has(over, 'sockets', '!pulseaudio'),
+        'cam': flag('devices', 'all') or portal_allowed(app, 'camera'),
+    }
+
+
+def portal_allowed(app, what):
+    code, out = sh('flatpak', 'permission-show', app)
+    for line in out.splitlines():
+        if line.startswith('devices') and what in line:
+            return 'yes' in line
+    return False
+
+
+def prefs():
+    try:
+        return json.loads(PREFS.read_text())
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def desktop_file(app):
+    for d in (Path('/var/lib/flatpak/exports/share/applications'), HOME / '.local/share/flatpak/exports/share/applications',
+              Path('/usr/share/applications')):
+        f = d / f'{app}.desktop'
+        if f.exists():
+            return f
+    return None
+
+
+def get(app):
+    fp = bool(is_flatpak(app))
+    df = desktop_file(app)
+    name = app
+    if df:
+        m = re.search(r'^Name=(.*)$', df.read_text(errors='ignore'), re.M)
+        name = m.group(1) if m else app
+    muted = prefs().get('mutedApps', [])
+    auto = AUTOSTART / f'{app}.desktop'
+    return {'flatpak': fp, 'name': name, 'perms': effective(app) if fp else None,
+            'notify': name not in muted and app not in muted,
+            'autostart': auto.exists() and 'Hidden=true' not in auto.read_text(errors='ignore'),
+            'hasDesktop': bool(df)}
+
+
+OVERRIDE = {
+    'network': ('--share=network', '--unshare=network'),
+    'files': ('--filesystem=home', '--nofilesystem=home'),
+    'pictures': ('--filesystem=xdg-pictures', '--nofilesystem=xdg-pictures'),
+    'mic': ('--socket=pulseaudio', '--nosocket=pulseaudio'),
+}
+
+
+def set_(app, key, value):
+    on = bool(value)
+    if key in OVERRIDE or key == 'cam':
+        if not is_flatpak(app):
+            return {'ok': False, 'error': 'Permissions apply to store (Flatpak) apps only'}
+        if key == 'cam':
+            sh('flatpak', 'override', '--user', '--device=all' if on else '--nodevice=all', app)
+            sh('flatpak', 'permission-set', 'devices', 'camera', app, 'yes' if on else 'no')
+        else:
+            if key == 'files' and not on:
+                sh('flatpak', 'override', '--user', '--nofilesystem=host', app)
+            sh('flatpak', 'override', '--user', OVERRIDE[key][0 if on else 1], app)
+        return {'ok': True, 'result': {'restart': True}}
+    if key == 'notify':
+        p = prefs()
+        name = get(app)['name']
+        muted = [m for m in p.get('mutedApps', []) if m not in (app, name)]
+        if not on:
+            muted += [app, name]
+        p['mutedApps'] = muted
+        PREFS.parent.mkdir(parents=True, exist_ok=True)
+        PREFS.write_text(json.dumps(p))
+        return {'ok': True}
+    if key == 'autostart':
+        auto = AUTOSTART / f'{app}.desktop'
+        if on:
+            df = desktop_file(app)
+            if not df:
+                return {'ok': False, 'error': 'This app cannot start by itself'}
+            AUTOSTART.mkdir(parents=True, exist_ok=True)
+            auto.write_text(re.sub(r'^Hidden=.*\n?', '', df.read_text(errors='ignore'), flags=re.M))
+        else:
+            auto.unlink(missing_ok=True)
+        return {'ok': True}
+    return {'ok': False, 'error': 'unknown setting'}
+
+
+def reset(app):
+    if not is_flatpak(app):
+        return {'ok': False, 'error': 'Only store apps can be reset'}
+    sh('flatpak', 'kill', app)
+    shutil.rmtree(HOME / '.var' / 'app' / app, ignore_errors=True)
+    sh('flatpak', 'override', '--user', '--reset', app)
+    return {'ok': True}
+
+
+def main():
+    r = json.load(sys.stdin)
+    app = str(r.get('app', ''))
+    if not re.fullmatch(r'[\w.-]{1,120}', app):
+        print(json.dumps({'ok': False, 'error': 'bad app'}))
+        return
+    op = r.get('op')
+    if op == 'get':
+        out = {'ok': True, 'result': get(app)}
+    elif op == 'set':
+        out = set_(app, r.get('key'), r.get('value'))
+    elif op == 'reset':
+        out = reset(app)
+    else:
+        out = {'ok': False, 'error': 'unknown op'}
+    print(json.dumps(out))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as e:
+        print(json.dumps({'ok': False, 'error': f'{type(e).__name__}: {e}'}))

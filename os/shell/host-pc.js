@@ -132,7 +132,9 @@
       b.oncontextmenu = e => {
         e.preventDefault(); e.stopPropagation();
         const ws = WINS.filter(w => keyOf(w) === a);
+        const appId = REAL[a] ? REAL[a].app : (a.startsWith('w:') ? a.slice(2) : (ws[0] && ws[0].app));
         pcCtx(e, [{ t: PAPPS[a].n, ic: 'app', f: () => PAPPS[a].open ? (REAL[a] ? U.spawn(REAL[a].exec) : PAPPS[a].open()) : 0 }]
+          .concat(appId && window.uxQuickSettings ? [{ t: 'Quick Settings', ic: 'set', f: () => window.uxQuickSettings(appId, PAPPS[a].n) }] : [])
           .concat(ws.length ? [{ sep: 1 }, { t: ws.length > 1 ? 'Close all windows' : 'Close window', ic: 'close', f: () => ws.forEach(w => U.winClose(w.id)) }] : []));
       };
     });
@@ -241,6 +243,52 @@
         dev('bt-disconnect', { mac: d.mac }).then(r => { toast(r.ok ? d.n + ' disconnected' : 'Could not disconnect ' + d.n); poll(); });
       });
     }
+
+    // Per-app Quick Settings (owner's batch-9 idea): permissions + other settings for one app,
+    // opened from the app's right-click menu on the taskbar.
+    window.uxQuickSettings = function (app, title) {
+      const as = (op, x) => U.svc('appsettings', Object.assign({ op, app }, x || {}));
+      const row = (label, sub, on, key) => '<div class="uxqs" data-k="' + key + '" style="display:flex;align-items:center;gap:14px;padding:10px 0;border-bottom:1px solid #2A3A55;cursor:pointer">' +
+        '<div style="flex:1"><b>' + label + '</b>' + (sub ? '<br><small style="color:#9FB3C8">' + sub + '</small>' : '') + '</div>' +
+        '<span style="width:44px;height:24px;border-radius:12px;position:relative;background:' + (on ? '#4FB3F6' : '#3a4b63') + '"><i style="position:absolute;top:3px;' + (on ? 'right:3px' : 'left:3px') + ';width:18px;height:18px;border-radius:50%;background:#fff"></i></span></div>';
+      const act = (label, key, danger) => '<button class="uxqa" data-k="' + key + '" style="margin:12px 8px 0 0;border:1px solid ' + (danger ? '#e8503a' : '#2A3A55') + ';background:none;color:' + (danger ? '#ff8a75' : '#E8F1FB') + ';border-radius:6px;padding:8px 14px;cursor:pointer;font:inherit">' + label + '</button>';
+      function draw(s) {
+        let h = '<div style="font-weight:700;font-size:18px">' + (title || s.name) + '</div><div style="color:#9FB3C8;margin-bottom:8px">Quick Settings</div>';
+        if (s.flatpak) {
+          const p = s.perms;
+          h += '<div style="font-weight:700;margin-top:6px">Permissions</div>' +
+            row('Network', 'Internet and local network', p.network, 'network') +
+            row('All files', 'Your home folder', p.files, 'files') +
+            row('Pictures', 'The Pictures folder', p.pictures, 'pictures') +
+            row('Microphone', 'Also controls this app\'s sound', p.mic, 'mic') +
+            row('Camera', '', p.cam, 'cam') +
+            '<small style="color:#9FB3C8">Changes apply the next time the app starts.</small>';
+        } else {
+          h += '<div style="color:#9FB3C8;padding:6px 0">Built-in system app: it is not sandboxed, so permissions do not apply.</div>';
+        }
+        h += '<div style="font-weight:700;margin-top:14px">Other settings</div>' +
+          row('Notifications', 'Show this app\'s notifications', s.notify, 'notify') +
+          (s.hasDesktop ? row('Start after sign-in', '', s.autostart, 'autostart') : '');
+        if (s.flatpak) h += act('Reset app data', 'reset', true) + act('Uninstall', 'uninstall', true);
+        fly.innerHTML = h;
+        flyKind = 'qs';
+        fly.style.display = 'block';
+        fly.querySelectorAll('.uxqs').forEach(el => el.onclick = e => {
+          e.stopPropagation();
+          const k = el.dataset.k, cur = k in (s.perms || {}) ? s.perms[k] : s[k];
+          as('set', { key: k, value: !cur }).then(r => { if (!r.ok) toast(r.error || 'Could not change that'); load(); });
+        });
+        fly.querySelectorAll('.uxqa').forEach(el => el.onclick = e => {
+          e.stopPropagation();
+          const k = el.dataset.k;
+          if (el.dataset.sure !== '1') { el.dataset.sure = '1'; el.textContent = 'Press again to confirm'; return; }
+          if (k === 'reset') as('reset').then(r => { toast(r.ok ? (title || s.name) + ' was reset' : r.error); load(); });
+          else U.svc('apps', { op: 'uninstall', id: app }).then(r => { toast(r.ok ? (title || s.name) + ' removed' : (r.error || 'Could not remove it')); flyHide(); });
+        });
+      }
+      function load() { as('get').then(r => { if (r.ok) draw(r.result); else toast('No settings for this app'); }); }
+      load();
+    };
 
     // Our buttons sit at the start of the design's tray.
     const _tray = pcTray;

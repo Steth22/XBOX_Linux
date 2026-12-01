@@ -40,6 +40,17 @@ cond = threading.Condition()
 bus = None
 
 
+PREFS = Path.home() / '.config' / 'uraxos' / 'prefs.json'
+
+
+def muted(app: str, hints: dict) -> bool:
+    try:
+        m = set(json.loads(PREFS.read_text()).get('mutedApps', []))
+    except (FileNotFoundError, ValueError):
+        return False
+    return bool(m) and (app in m or str(hints.get('desktop-entry', '')) in m)
+
+
 def kind_of(app: str, hints: dict) -> str:
     cat = str(hints.get('category', '')).lower()
     a = app.lower()
@@ -54,6 +65,9 @@ def on_call(conn, sender, path, iface, method, params, invocation):
     global next_id
     if method == 'Notify':
         app, replaces, icon, summary, body, actions, hints, timeout = params.unpack()
+        if muted(app, hints):  # turned off in the app's Quick Settings: accept, but do not show
+            invocation.return_value(GLib.Variant('(u)', (replaces or 0,)))
+            return
         with cond:
             nid = replaces or next_id
             if not replaces:
