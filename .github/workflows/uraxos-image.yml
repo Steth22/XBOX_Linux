@@ -110,37 +110,44 @@ jobs:
             ${{ steps.meta.outputs.ref }}@${DIGEST}
 
       - name: VirtualBox disk and installer ISO
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.disk }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.disk && matrix.name == 'uraxos' }}
         run: |
           mkdir -p out
           # No preset user: UraxOS's own first-time setup creates the first (admin) profile.
           # The installer must never erase disks by itself: the kickstart below has no
           # partitioning, so the person installing chooses the disk (or free space next to
           # Windows) in the installer's storage screen.
-          cat > out/config.toml <<'EOF'
+          # Disk images take no customizations (empty config); the installer ISO gets the
+          # kickstart. Installer settings are refused for disk types, so they are kept apart.
+          printf '' > out/disk.toml
+          cat > out/iso.toml <<'EOF'
           [customizations.installer.kickstart]
           contents = """
           graphical
           lang en_US.UTF-8
           rootpw --lock
           """
-
-          [customizations.installer.modules]
-          disable = ["org.fedoraproject.Anaconda.Modules.Users"]
           EOF
+          set -o pipefail
           for type in vmdk anaconda-iso; do
-            sudo podman run --rm --privileged --pull=newer \
+            cfg=out/disk.toml; [ "$type" = anaconda-iso ] && cfg=out/iso.toml
+            if ! sudo podman run --rm --privileged --pull=newer \
               --security-opt label=type:unconfined_t \
-              -v ./out/config.toml:/config.toml:ro -v ./out:/output \
+              -v ./$cfg:/config.toml:ro -v ./out:/output \
               -v /var/lib/containers/storage:/var/lib/containers/storage \
               quay.io/centos-bootc/bootc-image-builder:latest \
-              --type $type --rootfs btrfs --local \
-              ${{ steps.meta.outputs.ref }}:${{ steps.meta.outputs.channel }}
+              --type $type --rootfs btrfs \
+              ${{ steps.meta.outputs.ref }}:${{ steps.meta.outputs.channel }} 2>&1 | tee /tmp/disk-$type.log; then
+              msg=$(tail -n 40 /tmp/disk-$type.log | sed -e 's/%/%25/g' -e 's/\r//g' | awk '{printf "%s%%0A", $0}')
+              echo "::error title=Disk build failed ($type)::${msg}"
+              [ "$type" = vmdk ] && exit 1
+            fi
           done
           sudo chown -R "$USER" out
+          ls -la out/*/ || true
 
       - name: Upload disk images
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.disk }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.disk && matrix.name == 'uraxos' }}
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}-${{ steps.meta.outputs.version }}-disks
