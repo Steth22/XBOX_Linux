@@ -1,0 +1,165 @@
+#!/usr/bin/python3
+"""svc/capture: recording, instant replay and live streaming with gpu-screen-recorder
+(GPU encoding: VAAPI on AMD/Intel, NVENC on NVIDIA). Game sound and microphone are saved as
+separate audio tracks (owner decision), so the voice can be removed later.
+
+Ops:
+  status
+  record-start / record-stop               -> ~/Videos/UraxOS/
+  replay-start {minutes} / replay-stop     rolling buffer kept in memory
+  replay-save                              writes the buffer to ~/Videos/UraxOS/Replays/
+  stream-start {service: twitch|youtube, key?} / stream-stop   (key saved per profile)
+  videos                                   list for the Gallery (with a thumbnail each)
+"""
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HOME = Path.home()
+OUT = HOME / 'Videos' / 'UraxOS'
+RUN = Path(os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}')) / 'urax'
+PREFS = HOME / '.config' / 'uraxos' / 'prefs.json'
+THUMBS = HOME / '.cache' / 'uraxos' / 'thumbs'
+RTMP = {'twitch': 'rtmp://live.twitch.tv/app/', 'youtube': 'rtmp://a.rtmp.youtube.com/live2/'}
+
+
+def gsr():
+    if shutil.which('gpu-screen-recorder'):
+        return ['gpu-screen-recorder']
+    if subprocess.run(['flatpak', 'info', 'com.dec05eba.gpu_screen_recorder'], capture_output=True).returncode == 0:
+        return ['flatpak', 'run', '--command=gpu-screen-recorder', 'com.dec05eba.gpu_screen_recorder']
+    return None
+
+
+def pidfile(kind):
+    return RUN / f'capture-{kind}.pid'
+
+
+def running(kind):
+    try:
+        pid = int(pidfile(kind).read_text())
+        os.kill(pid, 0)
+        return pid
+    except (FileNotFoundError, ValueError, ProcessLookupError, PermissionError):
+        return None
+
+
+def start(kind, args):
+    if running(kind):
+        return {'ok': True, 'result': 'already running'}
+    base = gsr()
+    if not base:
+        return {'ok': False, 'error': 'gpu-screen-recorder is not installed'}
+    RUN.mkdir(parents=True, exist_ok=True)
+    cmd = base + ['-w', 'screen', '-f', '60', '-a', 'default_output', '-a', 'default_input', '-q', 'very_high'] + args
+    p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=open(RUN / f'capture-{kind}.log', 'w'), start_new_session=True)
+    time.sleep(0.8)
+    if p.poll() is not None:
+        return {'ok': False, 'error': (RUN / f'capture-{kind}.log').read_text()[-200:] or 'recorder stopped'}
+    pidfile(kind).write_text(str(p.pid))
+    return {'ok': True}
+
+
+def stop(kind, sig=signal.SIGINT):
+    pid = running(kind)
+    if not pid:
+        return {'ok': True, 'result': 'not running'}
+    os.kill(pid, sig)
+    if sig == signal.SIGINT:
+        pidfile(kind).unlink(missing_ok=True)
+    return {'ok': True}
+
+
+def prefs():
+    try:
+        return json.loads(PREFS.read_text())
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def save_prefs(p):
+    PREFS.parent.mkdir(parents=True, exist_ok=True)
+    PREFS.write_text(json.dumps(p))
+    os.chmod(PREFS, 0o600)  # holds stream keys
+
+
+def thumb(video: Path):
+    THUMBS.mkdir(parents=True, exist_ok=True)
+    t = THUMBS / (video.stem + '.jpg')
+    if not t.exists() and shutil.which('ffmpeg'):
+        subprocess.run(['ffmpeg', '-loglevel', 'error', '-ss', '1', '-i', str(video), '-frames:v', '1', '-vf', 'scale=640:-1', str(t)],
+                       capture_output=True, timeout=20)
+    return str(t) if t.exists() else None
+
+
+def duration(video: Path):
+    if not shutil.which('ffprobe'):
+        return None
+    r = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', str(video)],
+                       capture_output=True, text=True, timeout=10)
+    try:
+        return round(float(r.stdout.strip()))
+    except ValueError:
+        return None
+
+
+def videos():
+    out = []
+    if OUT.exists():
+        for v in sorted(OUT.rglob('*.mp4'), key=lambda f: f.stat().st_mtime, reverse=True)[:200]:
+            out.append({'path': str(v), 'mtime': int(v.stat().st_mtime * 1000), 'size': v.stat().st_size,
+                        'thumb': thumb(v), 'sec': duration(v), 'replay': v.parent.name == 'Replays'})
+    return out
+
+
+def main():
+    r = json.load(sys.stdin)
+    op = r.get('op')
+    OUT.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime('%Y-%m-%d %H-%M-%S')
+    if op == 'status':
+        out = {'ok': True, 'result': {k: bool(running(k)) for k in ('record', 'replay', 'stream')} | {'available': bool(gsr())}}
+    elif op == 'record-start':
+        out = start('record', ['-c', 'mp4', '-o', str(OUT / f'UraxOS {stamp}.mp4')])
+    elif op == 'record-stop':
+        out = stop('record')
+    elif op == 'replay-start':
+        minutes = max(1, min(15, int(r.get('minutes', 15))))
+        (OUT / 'Replays').mkdir(parents=True, exist_ok=True)
+        out = start('replay', ['-c', 'mp4', '-r', str(minutes * 60), '-o', str(OUT / 'Replays')])
+    elif op == 'replay-save':
+        out = stop('replay', signal.SIGUSR1) if running('replay') else {'ok': False, 'error': 'Replay is off'}
+    elif op == 'replay-stop':
+        out = stop('replay')
+    elif op == 'stream-start':
+        svc = r.get('service')
+        p = prefs()
+        key = r.get('key') or p.get(f'streamKey_{svc}')
+        if svc not in RTMP:
+            out = {'ok': False, 'error': 'unknown service'}
+        elif not key:
+            out = {'ok': False, 'error': 'need-key'}
+        else:
+            if r.get('key'):
+                p[f'streamKey_{svc}'] = key
+                save_prefs(p)
+            out = start('stream', ['-c', 'flv', '-o', RTMP[svc] + key])
+    elif op == 'stream-stop':
+        out = stop('stream')
+    elif op == 'videos':
+        out = {'ok': True, 'result': videos()}
+    else:
+        out = {'ok': False, 'error': 'unknown op'}
+    print(json.dumps(out))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as e:
+        print(json.dumps({'ok': False, 'error': f'{type(e).__name__}: {e}'}))

@@ -513,6 +513,79 @@
     }), 600);
   };
 
+  // 18) Capture: recording, instant replay, going live; Share button; videos in the Gallery.
+  const cap = (op, x) => U.svc('capture', Object.assign({ op }, x || {}));
+  let CAP = { record: false, replay: false, stream: false, available: true };
+  const capStatus = () => cap('status').then(r => { if (r.ok) CAP = r.result; });
+  function replayApply() {
+    const m = parseInt(S.replay, 10);
+    cap('replay-stop').then(() => { if (m > 0) cap('replay-start', { minutes: m }).then(capStatus); else capStatus(); });
+  }
+  setTimeout(replayApply, 8000);
+  watch('replay', replayApply);
+  function recToggle() {
+    if (CAP.record) cap('record-stop').then(r => { toast(r.ok ? 'Recording saved to Gallery' : 'Could not stop recording'); capStatus(); setTimeout(loadVideos, 1500); });
+    else cap('record-start').then(r => { toast(r.ok ? 'Recording… (hold Share or use the Quick Menu to stop)' : (r.error || 'Could not start recording')); capStatus(); });
+  }
+  function replaySave() {
+    if (!CAP.replay) { toast('Replay is off (Settings > Storage and games)'); return; }
+    cap('replay-save').then(r => { toast(r.ok ? 'Saved the last ' + S.replay + ' to Gallery' : 'Could not save the replay'); setTimeout(loadVideos, 3000); });
+  }
+  function goLive(service) {
+    const start = key => cap('stream-start', { service, key }).then(r => {
+      if (r.error === 'need-key') {
+        dgOpen({ t: 'Go live on ' + (service === 'twitch' ? 'Twitch' : 'YouTube'), x: 'Paste your stream key. It stays on this profile.', input: { ph: 'Stream key', pw: 1 }, btns: [
+          { t: 'Go live', f() { const v = $('#dgin').value.trim(); if (v.length < 8) { dgC.err = 'That does not look like a stream key.'; dgDraw(); return; } dgClose(); start(v); } },
+          { t: 'Cancel', dn: 1, f() { dgClose(); } }] });
+        return;
+      }
+      toast(r.ok ? 'You are live' : (r.error || 'Could not go live'));
+      capStatus();
+    });
+    start();
+  }
+  const appRow = QRALL.find(r => r.ap);
+  if (appRow && Array.isArray(appRow.s)) {
+    const shot = appRow.s.find(x => x.n === 'Screenshot');
+    const keep = appRow.s.filter(x => x.n !== 'Save last 15 minutes');
+    appRow.s.splice(0, appRow.s.length, ...keep.slice(0, keep.indexOf(shot) + 1),
+      { get n() { return 'Save last ' + (S.replay === 'Off' ? 'minutes (Replay off)' : S.replay); }, f() { qpClose(); replaySave(); } },
+      { get n() { return CAP.record ? 'Stop recording' : 'Start recording'; }, f() { qpClose(); recToggle(); } },
+      { get n() { return CAP.stream ? 'Stop live stream' : 'Go live on Twitch'; }, f() { qpClose(); CAP.stream ? cap('stream-stop').then(() => { toast('Live stream ended'); capStatus(); }) : goLive('twitch'); } },
+      { n: 'Go live on YouTube', f() { qpClose(); goLive('youtube'); } },
+      ...keep.slice(keep.indexOf(shot) + 1));
+  }
+  // Share button (PS Share/Create, Xbox Share): tap = screenshot, hold 1 s = start/stop recording.
+  let shareAt = 0;
+  (function sharePoll() {
+    const p = (navigator.getGamepads ? [...navigator.getGamepads()] : []).find(Boolean);
+    const down = !!(p && p.buttons[8] && p.buttons[8].pressed);
+    if (down && !shareAt) shareAt = performance.now();
+    if (!down && shareAt) {
+      const held = performance.now() - shareAt;
+      shareAt = 0;
+      if (!document.hidden) { if (held > 1000) recToggle(); else flash(); }  // flash() saves the shot
+    }
+    requestAnimationFrame(sharePoll);
+  })();
+  // Recordings and replays in the Gallery.
+  const seenVid = new Set();
+  function loadVideos() {
+    cap('videos').then(r => {
+      ((r.ok && r.result) || []).forEach(v => {
+        if (seenVid.has(v.path)) return;
+        seenVid.add(v.path);
+        let s;
+        if (v.thumb) { GSRC.push(fileUrl(v.thumb)); s = GSRC.length - 1; }
+        const du = v.sec != null ? Math.floor(v.sec / 60) + ':' + String(v.sec % 60).padStart(2, '0') : '';
+        GAL.push({ id: ++gseq, t: 'vid', g: v.replay ? 'Replays' : 'Recordings', m: Math.max(0, Math.round((Date.now() - v.mtime) / 60000)), s, du, mb: v.sec || 0, file: v.path });
+      });
+      GAL.sort((a, b) => a.m - b.m);
+    });
+  }
+  setTimeout(loadVideos, 3000);
+  capStatus();
+
   wifiConnect = n => connect(n, '');
   wifiJoin = function (n) {
     if (!n.lock || n.saved) { connect(n, ''); return; }
