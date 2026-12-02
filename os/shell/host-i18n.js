@@ -122,6 +122,23 @@
     'Virus scan': 'فحص الفيروسات', 'Last scan': 'آخر فحص', 'Scan Downloads': 'فحص التنزيلات', 'Full scan (home folder)': 'فحص كامل (مجلد المستخدم)',
     'Device Manager (hardware list)': 'إدارة الأجهزة (قائمة القطع)', 'Device Manager': 'إدارة الأجهزة', 'Location': 'الموقع',
     'Use the dedicated graphics card': 'استخدام كرت الشاشة المنفصل',
+    // PC Mode windows (Files, Task Manager, Store, Text Editor, Photos)
+    'New folder': 'مجلد جديد', 'New file': 'ملف جديد', 'New text document': 'مستند نصي جديد', 'Empty Trash': 'إفراغ سلة المحذوفات',
+    'Delete permanently': 'حذف نهائي', 'Cut': 'قص', 'Copy': 'نسخ', 'Paste': 'لصق', 'Rename': 'إعادة تسمية', 'Open in Terminal': 'فتح في الطرفية',
+    'Show hidden files': 'إظهار الملفات المخفية', 'Hide hidden files': 'إخفاء الملفات المخفية', 'List view': 'عرض قائمة', 'Grid view': 'عرض شبكة',
+    'This folder is empty': 'هذا المجلد فارغ', 'Trash is empty': 'سلة المحذوفات فارغة', 'Loading…': 'جارٍ التحميل…', 'Restored': 'تمت الاستعادة',
+    'Date modified': 'تاريخ التعديل', 'Type': 'النوع', 'Modified': 'آخر تعديل', 'Owner': 'المالك', 
+    'Folder': 'مجلد', 'Text document': 'مستند نصي', 'Image': 'صورة', 'Audio': 'صوت', 'Archive': 'ملف مضغوط', 'Document': 'مستند',
+    'Processes': 'العمليات', 'Startup apps': 'تطبيقات بدء التشغيل', 'Details': 'التفاصيل', 'Services': 'الخدمات',
+    'End process': 'إنهاء العملية', 'Utilization': 'الاستخدام', 'Model': 'الطراز', 'Up time': 'مدة التشغيل',
+    'In use': 'قيد الاستخدام', 'Available': 'متاح', 'Swap': 'الذاكرة الافتراضية', 'Read speed': 'سرعة القراءة', 'Write speed': 'سرعة الكتابة',
+    'Send': 'إرسال', 'Receive': 'استقبال', 'Adapter': 'المحوّل', 'Running': 'يعمل', 'Stopped': 'متوقف', 'Enabled': 'مفعّل', 'Disabled': 'معطّل',
+    'Reading processes…': 'جارٍ قراءة العمليات…', 'Search Flathub': 'ابحث في Flathub', 'Searching Flathub…': 'جارٍ البحث في Flathub…',
+    'No apps found': 'لا توجد تطبيقات', 'No apps installed yet': 'لا توجد تطبيقات مثبتة بعد', 
+    'Browsers': 'المتصفحات', 'Creative': 'الإبداع', 'Development': 'التطوير', 'Productivity': 'الإنتاجية',
+    'Save as': 'حفظ باسم', 'New': 'جديد', 'Open a text file': 'فتح ملف نصي', 'Set as desktop background': 'تعيين كخلفية لسطح المكتب',
+    'No pictures here yet': 'لا توجد صور هنا بعد', 'Set as wallpaper': 'تعيين كخلفية', 'Show in Files': 'عرض في الملفات',
+    'No web browser is installed yet': 'لا يوجد متصفح مثبّت بعد', 'Connection': 'الاتصال', 'IP address': 'عنوان IP',
   };
 
   // Messages that carry a name or number: [English start, Arabic start].
