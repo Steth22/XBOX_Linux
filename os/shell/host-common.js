@@ -10,6 +10,11 @@
   // notifications) in localStorage and restores it on every load. Never save or restore it.
   saveOff = true;
   try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* storage unavailable */ }
+  // No sample games or pictures on any surface: the design's library also simulates a download
+  // ("Dead Cells is ready to play") that would pop up as a notification in PC Mode.
+  // Console Mode refills these from the real system (host.js).
+  LIB.splice(0, LIB.length);
+  GAL.splice(0, GAL.length);
 
   // Notifications from every app (urax-notifyd). A hidden surface only records history.
   function notifications() {
