@@ -1,0 +1,12 @@
+#!/bin/bash
+# Start the UraxOS greeter in cage. On machines without working GPU acceleration
+# (VMs without 3D, very old GPUs) the GLES renderer fails at startup, so retry
+# once with wlroots' software (pixman) renderer and software GL for the web view.
+START=$(date +%s)
+cage -s -d -- /usr/bin/urax-shell --greeter
+RC=$?
+if [ "$RC" -ne 0 ] && [ $(( $(date +%s) - START )) -lt 10 ]; then
+  export WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1
+  exec cage -s -d -- /usr/bin/urax-shell --greeter
+fi
+exit "$RC"
