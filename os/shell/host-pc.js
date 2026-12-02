@@ -126,9 +126,8 @@
   // Properties dialog, like Windows: name, type, version, size, location.
   function showProps(name, p) {
     const rows = [['Type', p.type], ['Version', p.version], ['Size', p.size], ['Source', p.source || p.package], ['Location', p.location], ['App ID', p.id], ['About', p.about]]
-      .filter(x => x[1]).map(x => '• ' + x[0] + ': ' + x[1]).join('\n');
-    dgOpen({ t: name + ' Properties', html: () => rows.split('
-').map(l => '<div style="text-align:left;margin:4px 0;word-break:break-all">' + l.replace(/[<>&]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c])) + '</div>').join(''), btns: [{ t: 'OK', f() { dgClose(); } }] });
+      .filter(x => x[1]).map(x => '• ' + x[0] + ': ' + x[1]);
+    dgOpen({ t: name + ' Properties', html: () => rows.map(l => '<div style="text-align:left;margin:4px 0;word-break:break-all">' + l.replace(/[<>&]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c])) + '</div>').join(''), btns: [{ t: 'OK', f() { dgClose(); } }] });
   }
 
   pcTbApp = function (a) {
