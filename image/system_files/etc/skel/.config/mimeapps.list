@@ -1,0 +1,10 @@
+[Default Applications]
+text/plain=uraxos-notes.desktop
+text/markdown=uraxos-notes.desktop
+text/x-log=uraxos-notes.desktop
+image/png=uraxos-photos.desktop
+image/jpeg=uraxos-photos.desktop
+image/webp=uraxos-photos.desktop
+image/gif=uraxos-photos.desktop
+image/bmp=uraxos-photos.desktop
+inode/directory=uraxos-files.desktop

@@ -12,17 +12,23 @@
     '#boot,#pcxf,#kb,#fw,#rest,#nwrap{display:none!important}' +
     '#stage>*:not(#pc):not(#toast):not(#dg){display:none!important}' +
     '#pc>*:not(#pcwins){display:none!important}' +
-    // The window fills the whole stage; KWin draws the real title bar and frame.
-    '#pcwins .pw{left:0!important;top:0!important;width:1920px!important;height:1080px!important;border-radius:0!important;box-shadow:none!important;border:0!important}' +
+    // Real size like any app (not the 1920x1080 console stage scaled into the window).
+    '#fit,#stage{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;margin:0!important}' +
+    '#stage{transform:none!important}' +
+    // The window fills the view; KWin draws the real title bar and frame.
+    '#pcwins .pw{left:0!important;top:0!important;width:100vw!important;height:100vh!important;border-radius:0!important;box-shadow:none!important;border:0!important}' +
     '#pcwins .pw .pwt,#pcwins .pw .prz{display:none!important}' +
     '#pcwins .pw .pwc{top:0!important;height:100%!important}';
   document.head.appendChild(css);
 
   const OPEN = {
     settings: () => pcSettings((U.sys() || {}).page || undefined),
-    files: () => pcExplorer((U.sys() || {}).page || undefined),
+    files: () => pcExplorer((U.sys() || {}).page || (U.sys() || {}).file || undefined),
     taskmgr: () => pcTaskMgr(),
     store: () => pcStore(),
+    calc: () => pcCalc(),
+    notes: () => pcNotes((U.sys() || {}).file || null),
+    photos: () => pcPhotos((U.sys() || {}).file || null),
   };
   const open = OPEN[NAME] || OPEN.settings;
 
@@ -30,6 +36,11 @@
   const _pcCloseWin = pcCloseWin;
   // (window.close(), never urax.quit(): that powers the device off.)
   pcCloseWin = function (w) { _pcCloseWin.apply(this, arguments); if (!pcWins.length) window.close(); };
+
+  // Keep the design's stage scale at 1 (its mouse mapping divides by it), also after resizes.
+  const native = () => { sc = 1; rot = false; stage.style.transform = 'none'; };
+  addEventListener('resize', native);
+  native();
 
   pcOpen();
   const xf = document.getElementById('pcxf');

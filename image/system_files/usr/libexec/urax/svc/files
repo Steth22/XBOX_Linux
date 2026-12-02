@@ -17,6 +17,9 @@ Ops:
   empty                       -> empties the Trash
   info {path}                 -> size (folders: total), item count, owner, permissions
   open {path}                 -> opens a file with its default app (folders: in the Files window)
+  read {path}                 -> text of a file (up to 4 MB) for the Text Editor
+  write {path, text, new?}    -> saves text (new: picks a free name in that folder) -> path
+  images {path}               -> the pictures in the same folder as path, sorted by name (Photos)
 """
 import json
 import os
@@ -239,6 +242,23 @@ def main():
             owner = str(st.st_uid)
         return {'size': size, 'count': count, 'owner': owner, 'perm': stat.filemode(st.st_mode),
                 'writable': os.access(p, os.W_OK), 'mod': int(st.st_mtime * 1000)}
+    if op == 'read':
+        p = Path(r['path'])
+        if p.stat().st_size > 4 * 1048576:
+            raise ValueError('This file is too big for the Text Editor')
+        return p.read_text(errors='replace')
+    if op == 'write':
+        p = Path(r['path'])
+        if r.get('new'):
+            p = unique(p.parent, clean_name(p.name))
+        tmp = p.with_name('.' + p.name + '.urax-save')
+        tmp.write_text(r.get('text', ''))
+        os.replace(tmp, p)
+        return str(p)
+    if op == 'images':
+        p = Path(r['path'])
+        d = p if p.is_dir() else p.parent
+        return sorted((str(c) for c in d.iterdir() if c.is_file() and kind(c, False) == 'img'), key=lambda s: s.lower())
     if op == 'open':
         subprocess.Popen(['xdg-open', r['path']], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         return {}

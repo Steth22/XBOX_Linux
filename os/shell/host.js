@@ -142,7 +142,7 @@
     if (!it || !it.file) return [{ t: 'Back', dn: 1, f() { gMenuClose(); } }];
     return [
       ...(it.t === 'img' ? [{ t: 'Set as wallpaper', f() { pref('wallpaper', it.file).then(() => toast('Wallpaper changed')); gMenuClose(); } }] : []),
-      { t: 'Show in Files', f() { gMenuClose(); U.launch('dolphin --select ' + shq(it.file)); } },
+      { t: 'Show in Files', f() { gMenuClose(); U.launch('urax-shell --window files ' + shq(it.file.split('/').slice(0, -1).join('/'))); } },
       { t: gdel ? 'Press again to delete' : 'Delete', dn: 1, f() {
         if (!gdel) { gdel = true; gMenuDraw(); return; }
         U.svc('media', { op: 'trash', path: it.file }).then(r => { if (r.ok) gDelete(); else { toast(r.error); gMenuClose(); } });
@@ -877,7 +877,7 @@
       nNotify({ app: 'System', ty: 'sys', t: d.label + ' connected', x: d.photos ? 'Photos found. Import them?' : 'Open it in Files?', sticky: 1,
         open: () => dgOpen({ t: d.label + ' (' + d.size + ')', x: 'What should happen with this drive?', list: true, btns: [
           ...(d.photos ? [{ t: 'Import photos and videos', f() { dgClose(); toast('Importing…'); hw('import-photos', { path: d.path }).then(x => toast(x.ok ? 'Imported ' + x.result.copied + ' files to Pictures' : 'Import failed')); } }] : []),
-          { t: 'Open in Files', f() { dgClose(); U.launch('dolphin "' + d.path.replace(/"/g, '') + '"'); } },
+          { t: 'Open in Files', f() { dgClose(); U.launch('urax-shell --window files "' + d.path.replace(/"/g, '') + '"'); } },
           { t: 'Do nothing', dn: 1, f() { dgClose(); } }] }) });
     });
     [...seenDrives].forEach(dev => { if (!list.some(d => d.dev === dev)) seenDrives.delete(dev); });

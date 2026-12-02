@@ -12,7 +12,9 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QFile>
+#include <QFileInfo>
 #include <QHash>
+#include <QUrl>
 #include <QJsonDocument>
 #include <QLocalServer>
 #include <QLocalSocket>
@@ -84,7 +86,7 @@ int main(int argc, char *argv[]) {
   // --greeter: boot animation + profile picker before login (run by greetd inside cage).
   const bool greeter = !desktop && app.arguments().contains("--greeter");
   // --window <name>: one of the design's PC Mode windows (e.g. settings) as its own normal window.
-  QString winName, winPage;
+  QString winName, winPage, winFile;
   {
     const QStringList args = app.arguments();
     const int wi = args.indexOf("--window");
@@ -94,11 +96,19 @@ int main(int argc, char *argv[]) {
     const int pi = args.indexOf("--page");
     static const QRegularExpression safePage("^[A-Za-z][A-Za-z ,&-]{0,40}$");
     if (pi >= 0 && pi + 1 < args.size() && safePage.match(args.at(pi + 1)).hasMatch()) winPage = args.at(pi + 1);
+    // --file <path> (or a bare path, as file managers pass it): the file to open (Text Editor, Photos).
+    const int fi = args.indexOf("--file");
+    QString f = fi >= 0 && fi + 1 < args.size() ? args.at(fi + 1) : QString();
+    if (f.isEmpty() && args.size() > 1 && !args.last().startsWith("-") && args.last() != winName && args.last() != winPage) f = args.last();
+    if (f.startsWith("file://")) f = QUrl(f).toLocalFile();
+    if (!f.isEmpty() && QFileInfo(f).isAbsolute() && QFileInfo::exists(f)) winFile = QFileInfo(f).absoluteFilePath();
   }
   const bool appwin = !desktop && !greeter && !winName.isEmpty();
   if (appwin) app.setDesktopFileName("uraxos-" + winName);
   const QString mode = desktop ? "desktop" : (greeter ? "greeter" : (appwin ? "window" : "console"));
-  const QString instance = desktop ? "uraxos-desktop" : (greeter ? "uraxos-greeter" : (appwin ? "uraxos-win-" + winName : "uraxos-shell"));
+  const QString instance = desktop ? "uraxos-desktop" : (greeter ? "uraxos-greeter" : (appwin ? "uraxos-win-" + winName : "uraxos-shell"))
+      // Text Editor and Photos open one window per file, like Windows; the others are single windows.
+      + ((winName == "notes" || winName == "photos") ? "-" + QString::number(QCoreApplication::applicationPid()) : QString());
 
   // Single instance: a second start brings Console Mode back (desktop: does nothing).
   QLocalSocket probe;
@@ -140,7 +150,7 @@ int main(int argc, char *argv[]) {
     QJsonObject info = Bridge::systemInfo();
     info["mode"] = mode;
     info["surface"] = surface;
-    if (appwin) { info["window"] = winName; info["page"] = winPage; }
+    if (appwin) { info["window"] = winName; info["page"] = winPage; info["file"] = winFile; }
     const QString sys = QString::fromUtf8(QJsonDocument(info).toJson(QJsonDocument::Compact));
     addScript(page, "qwebchannel", readFile(":/qtwebchannel/qwebchannel.js"), QWebEngineScript::DocumentCreation);
     addScript(page, "urax-bridge", "window.__URAX_SYS=" + sys + ";\n" + readFile(uiDir + "/bridge.js"), QWebEngineScript::DocumentCreation);
@@ -153,6 +163,7 @@ int main(int argc, char *argv[]) {
       addScript(page, "urax-files", readFile(uiDir + "/host-files.js"), QWebEngineScript::DocumentReady);
       addScript(page, "urax-taskmgr", readFile(uiDir + "/host-taskmgr.js"), QWebEngineScript::DocumentReady);
       addScript(page, "urax-store", readFile(uiDir + "/host-store.js"), QWebEngineScript::DocumentReady);
+      addScript(page, "urax-apps", readFile(uiDir + "/host-apps.js"), QWebEngineScript::DocumentReady);
       addScript(page, "urax-win", readFile(uiDir + "/host-win.js"), QWebEngineScript::DocumentReady);
     }
     page->load(QUrl::fromLocalFile(uiDir + "/index.html"));
@@ -210,9 +221,11 @@ int main(int argc, char *argv[]) {
     view->appWindow = true;
     // window.close() in the page (the design window's own Close) closes this window only.
     QObject::connect(view->page(), &QWebEnginePage::windowCloseRequested, view, &QWidget::close);
-    static const QHash<QString, QString> titles = {{"settings", "Settings"}, {"files", "Files"}, {"taskmgr", "Task Manager"}, {"store", "Urax Store"}};
+    static const QHash<QString, QString> titles = {{"settings", "Settings"}, {"files", "Files"}, {"taskmgr", "Task Manager"}, {"store", "Urax Store"},
+                                                   {"calc", "Calculator"}, {"notes", "Text Editor"}, {"photos", "Photos"}};
     view->setWindowTitle(titles.value(winName, "UraxOS"));
-    view->resize(1280, 720);
+    static const QHash<QString, QSize> sizes = {{"calc", QSize(400, 600)}, {"notes", QSize(900, 640)}, {"photos", QSize(1100, 720)}};
+    view->resize(sizes.value(winName, QSize(1280, 760)));
     view->show();
     view->setFocus();
     views << view;

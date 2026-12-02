@@ -2,7 +2,8 @@
 Type=Application
 Name=Files
 Comment=Browse and manage your files
-Exec=/usr/bin/urax-shell --window files
+Exec=/usr/bin/urax-shell --window files %f
+MimeType=inode/directory;
 Icon=uraxos-files
 Categories=System;FileTools;FileManager;
 Keywords=files;folders;explorer;

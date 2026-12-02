@@ -28,10 +28,11 @@
     // Our own Settings (the design's window, wired to the real system like Console Mode).
     settings: { exec: 'urax-shell --window settings', app: 'uraxos-settings' },
     taskmgr: { exec: 'urax-shell --window taskmgr', app: 'uraxos-taskmgr' },  // our Task Manager (real numbers)
-    notes: { exec: 'kwrite', app: 'org.kde.kwrite' },
-    photos: { exec: 'gwenview', app: 'org.kde.gwenview' }
+    notes: { exec: 'urax-shell --window notes', app: 'uraxos-notes' },    // our Text Editor (real files)
+    photos: { exec: 'urax-shell --window photos', app: 'uraxos-photos' }, // our Photos (real pictures)
+    calc: { exec: 'urax-shell --window calc', app: 'uraxos-calc' }
   };
-  const missing = ['discord', 'store', 'calc'];
+  const missing = ['discord', 'store'];
   Object.keys(REAL).forEach(k => {
     const r = REAL[k];
     if (r.n) { PAPPS[k].n = r.n; PAPPS[k].img = null; }
@@ -93,8 +94,7 @@
   // Built-in apps installed from Flathub on first boot take over the design's app keys.
   // Urax Store: the Flathub catalog through the store app that is installed (Bazaar on
   // Bazzite, else KDE Discover). Our own store window is a later step.
-  const FLAT = { brave: ['com.brave.Browser', 'Brave'], discord: ['com.discordapp.Discord', 'Discord'], calc: ['org.kde.kcalc', 'Calculator'],
-  };
+  const FLAT = { brave: ['com.brave.Browser', 'Brave'], discord: ['com.discordapp.Discord', 'Discord'] };
   REAL.store = { exec: 'urax-shell --window store', app: 'uraxos-store', n: 'Urax Store' };  // our store (real Flathub)
   PAPPS.store.open = () => openApp('store');
   const sm = missing.indexOf('store');

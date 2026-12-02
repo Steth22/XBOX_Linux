@@ -80,8 +80,8 @@
 
   // Win+X: the tools menu, like Windows.
   function tools() {
-    const items = [['Task Manager', () => U.spawn('plasma-systemmonitor')], ['Settings', () => U.spawn('systemsettings')],
-      ['Files', () => U.spawn('dolphin')], ['Terminal', () => U.spawn('konsole')], ['Disk management', () => U.spawn('partitionmanager')],
+    const items = [['Task Manager', () => U.spawn('urax-shell --window taskmgr')], ['Settings', () => U.spawn('urax-shell --window settings')],
+      ['Files', () => U.spawn('urax-shell --window files')], ['Terminal', () => U.spawn('konsole')], ['Disk management', () => U.spawn('partitionmanager')],
       ['Run', run], ['Lock', () => U.spawn('loginctl lock-session')], ['Switch to Console Mode', () => U.consoleMode()],
       ['Sign out', () => U.svc('session', { op: 'logout' })]];
     show('tools', '<div class="uxh">Tools</div>' + items.map((x, i) => '<div class="uxrow click" data-t="' + i + '"><b class="uxgrow">' + x[0] + '</b></div>').join(''), 'left:12px;bottom:76px;width:300px');

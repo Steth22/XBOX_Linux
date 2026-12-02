@@ -24,7 +24,7 @@
     function init() {
       fsv('places').then(r => {
         PLACES = r.ok ? r.result : { home: '/', folders: [], drives: [], trash: 0 };
-        go(start === 'pc' ? 'pc' : start === 'trash' ? 'trash:///' : PLACES.home, true);
+        go(start === 'pc' ? 'pc' : start === 'trash' ? 'trash:///' : (start && start[0] === '/' ? start : PLACES.home), true);
       });
     }
     function go(loc, noHistory) {

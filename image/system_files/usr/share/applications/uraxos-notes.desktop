@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Text Editor
+Comment=Write and edit text files
+Exec=/usr/bin/urax-shell --window notes %f
+Icon=accessories-text-editor
+Categories=Utility;TextEditor;
+MimeType=text/plain;text/markdown;text/x-log;
+StartupWMClass=uraxos-notes
