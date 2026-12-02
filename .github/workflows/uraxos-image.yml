@@ -28,7 +28,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write  # the shell binary release for test VMs
   packages: write
   id-token: write
 
@@ -96,6 +96,21 @@ jobs:
             sudo podman push --digestfile /tmp/digest ${{ steps.meta.outputs.ref }}:$t
           done
           echo "DIGEST=$(cat /tmp/digest)" >> "$GITHUB_ENV"
+
+      # The shell binary on its own (a few MB), so a test VM can take a new build without
+      # pulling the whole image. Release assets are not limited like Actions artifacts.
+      - name: Publish the shell binary for test VMs
+        if: ${{ matrix.name == 'uraxos' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          id=$(sudo podman create ${{ steps.meta.outputs.ref }}:${{ steps.meta.outputs.channel }} true)
+          sudo podman cp "$id:/usr/bin/urax-shell" ./urax-shell
+          sudo podman rm "$id" >/dev/null
+          sudo chown "$USER" urax-shell
+          gh release view shell-latest >/dev/null 2>&1 || gh release create shell-latest --prerelease --title "urax-shell (latest build, for test VMs)" --notes "Built from ${{ github.sha }}"
+          gh release upload shell-latest urax-shell --clobber
+          gh release edit shell-latest --notes "Built from ${{ github.sha }} (${{ steps.meta.outputs.version }})"
 
       - name: Sign (only when the SIGNING_SECRET key is set)
         if: ${{ env.HAS_SIGNING_KEY == 'true' }}
