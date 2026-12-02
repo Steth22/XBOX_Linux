@@ -142,4 +142,15 @@
   (long UB is the Quick Menu in the design), taskbar on other edges, never-combine, search filters,
   clipboard history (was part of the masked Plasma shell), player order (decided by each game).
 - NEXT: batch 9 (per-game settings) — STOP and ask the owner first; he has input on it.
+## 2026-12-02: Batches 9-25 + design audit (all built in CI, none run on hardware yet)
+- 9 per-game settings (urax-run) + per-app Quick Settings; 10 capture; 11 phone link; 12 built-in
+  apps; 13 backups/reset/report; 14 parental + firewall; 15 themes/media; 16 Windows menus;
+  17 developer; 18 Arabic layer; 19 Win+V/W/X/R/H + widgets + Focus; 20 screens/mouse/USB/GPU;
+  21 network extras; 22 app mode/presets/fonts/RGB; 23 photos/fingerprint/defaults/typing;
+  24 accessibility; 25 virus scan/location/apps/OCR/Device Manager.
+- Design audit: shared panel styles matched to the design tokens (see host-common.js `.ux*`).
+- Not done on purpose: Find my device (needs a server), receiving a screen cast (no stable
+  Linux support), voice access (dictation via Win+H instead).
+- Testing: VirtualBox disk of batches 1-12 is in the owner's Downloads; a new disk is needed for
+  13-25. PS4 comes last, after the owner's final approval.
 - Known gap: the Urax color scheme is installed but applied through kdeglobals only partly (the alpha merged the full color file); fix with the PC Mode batch.
