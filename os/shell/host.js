@@ -988,6 +988,36 @@
   const _time2 = cat('Time and language').r;
   cat('Time and language').r = () => _time2().concat([hd('Typing'), tg('Spell check in apps', 'spell'), tg('Autocorrect', 'autocorrect')]);
 
+  // 30) Batch 24: accessibility like Windows (saved per profile, re-applied at sign-in).
+  const ay = (op, x) => U.svc('a11y', Object.assign({ op }, x || {}));
+  const FILT = { 'Off': 'off', 'Red-green (protanopia)': 'protanopia', 'Green-red (deuteranopia)': 'deuteranopia', 'Blue-yellow (tritanopia)': 'tritanopia' };
+  const PTR = { 'Normal': 24, 'Large': 36, 'Larger': 48, 'Largest': 72 };
+  Object.assign(S, { mag: false, cfilt: 'Off', ptr: 'Normal', sticky: false, slowkeys: false, aflash: false, amono: false });
+  ay('apply').then(r => {
+    const a = (r.ok && r.result) || {};
+    put({ mag: !!a.magnifier, cfilt: Object.keys(FILT).find(k => FILT[k] === a.filter) || 'Off', ptr: Object.keys(PTR).find(k => PTR[k] === a.pointer) || 'Normal',
+      sticky: !!a.sticky, slowkeys: !!a.slowkeys, aflash: !!a.flash, amono: !!a.mono, sr: !!a.reader });
+  });
+  const _acc11 = cat('Accessibility').r;
+  cat('Accessibility').r = () => _acc11().concat([
+    hd('Vision'), tg('Magnifier (Win + plus / minus to zoom)', 'mag'), se('Color filters', 'cfilt', Object.keys(FILT)), se('Mouse pointer size', 'ptr', Object.keys(PTR)),
+    hd('Hearing'), tg('Mono audio', 'amono'), tg('Flash the screen for alerts', 'aflash'),
+    ac('Live captions', () => ay('captions').then(r => {
+      if (r.ok) return;
+      dgOpen({ t: 'Live captions', x: 'Captions for any sound, made on this PC (offline). Install Live Captions now?', btns: [
+        { t: 'Install', f() { dgClose(); toast('Installing Live Captions…'); U.launch('flatpak install --system -y --noninteractive flathub net.sapples.LiveCaptions'); } },
+        { t: 'Cancel', dn: 1, f() { dgClose(); } }] });
+    })),
+    hd('Keyboard'), tg('Sticky keys', 'sticky'), tg('Slow keys', 'slowkeys')]);
+  watch('mag', v => ay('set', { key: 'magnifier', value: v }));
+  watch('cfilt', v => ay('set', { key: 'filter', value: FILT[v] }));
+  watch('ptr', v => ay('set', { key: 'pointer', value: PTR[v] }).then(() => toast('Pointer size: ' + v.toLowerCase())));
+  watch('sticky', v => ay('set', { key: 'sticky', value: v }));
+  watch('slowkeys', v => ay('set', { key: 'slowkeys', value: v }));
+  watch('aflash', v => ay('set', { key: 'flash', value: v }));
+  watch('amono', v => ay('set', { key: 'mono', value: v }).then(() => toast('Mono audio ' + (v ? 'on' : 'off'))));
+  watch('sr', v => ay('set', { key: 'reader', value: v }).then(() => toast('Screen reader ' + (v ? 'on' : 'off'))));
+
   wifiConnect = n => connect(n, '');
   wifiJoin = function (n) {
     if (!n.lock || n.saved) { connect(n, ''); return; }

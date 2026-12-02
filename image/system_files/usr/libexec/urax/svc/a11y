@@ -1,0 +1,126 @@
+#!/usr/bin/python3
+"""svc/a11y: Windows' Accessibility page on KDE/PipeWire (batch 24). Saved per profile and
+re-applied at sign-in with `apply`.
+
+  set {key, value}   magnifier | filter (off|protanopia|deuteranopia|tritanopia) | pointer (24..96)
+                     | sticky | slowkeys | flash | mono | reader
+  apply              re-apply everything saved
+  captions           start Live Captions (offline; installed from the store on ask)
+"""
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+PREFS = Path.home() / '.config' / 'uraxos' / 'prefs.json'
+FILTERS = {'protanopia': '0', 'deuteranopia': '1', 'tritanopia': '2'}
+
+
+def sh(*cmd, timeout=20):
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    return r.returncode, r.stdout.strip()
+
+
+def kw(f, group, key, value):
+    sh('kwriteconfig6', '--file', f, '--group', group, '--key', key, str(value))
+
+
+def kwin_reload():
+    sh('busctl', '--user', 'call', 'org.kde.KWin', '/KWin', 'org.kde.KWin', 'reconfigure')
+
+
+def effect(name, on):
+    method = 'loadEffect' if on else 'unloadEffect'
+    sh('busctl', '--user', 'call', 'org.kde.KWin', '/Effects', 'org.kde.kwin.Effects', method, 's', name)
+
+
+def mono(on):
+    _, mods = sh('pactl', 'list', 'short', 'modules')
+    for line in mods.splitlines():
+        if 'sink_name=urax-mono' in line:
+            sh('pactl', 'unload-module', line.split()[0])
+    if on:
+        _, default = sh('pactl', 'get-default-sink')
+        sh('pactl', 'load-module', 'module-remap-sink', 'sink_name=urax-mono', f'master={default}',
+           'channels=2', 'channel_map=mono,mono', 'sink_properties=device.description=Mono')
+        sh('pactl', 'set-default-sink', 'urax-mono')
+
+
+def apply_one(key, value):
+    if key == 'magnifier':
+        kw('kwinrc', 'Plugins', 'zoomEnabled', 'true' if value else 'false')
+        effect('zoom', bool(value))
+    elif key == 'filter':
+        on = value in FILTERS
+        kw('kwinrc', 'Plugins', 'colorblindnesscorrectionEnabled', 'true' if on else 'false')
+        if on:
+            kw('kwinrc', 'Effect-colorblindnesscorrection', 'Mode', FILTERS[value])
+        effect('colorblindnesscorrection', False)
+        if on:
+            effect('colorblindnesscorrection', True)
+    elif key == 'pointer':
+        size = max(24, min(96, int(value)))
+        kw('kcminputrc', 'Mouse', 'cursorSize', size)
+        sh('plasma-apply-cursortheme', '--size', str(size))
+    elif key == 'sticky':
+        kw('kaccessrc', 'Keyboard', 'StickyKeys', 'true' if value else 'false')
+    elif key == 'slowkeys':
+        kw('kaccessrc', 'Keyboard', 'SlowKeys', 'true' if value else 'false')
+    elif key == 'flash':
+        kw('kaccessrc', 'Bell', 'VisibleBell', 'true' if value else 'false')
+        kw('kaccessrc', 'Bell', 'SystemBell', 'false' if value else 'true')
+    elif key == 'mono':
+        mono(bool(value))
+    elif key == 'reader':
+        if value:
+            subprocess.Popen(['orca', '--replace'], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            sh('pkill', '-x', 'orca')
+    else:
+        return False
+    if key in ('sticky', 'slowkeys', 'flash'):
+        subprocess.Popen(['kaccess'], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    kwin_reload()
+    return True
+
+
+def prefs():
+    try:
+        return json.loads(PREFS.read_text())
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def main():
+    r = json.load(sys.stdin)
+    op = r.get('op')
+    if op == 'set':
+        key, value = r.get('key'), r.get('value')
+        ok = apply_one(key, value)
+        if ok:
+            p = prefs()
+            p.setdefault('a11y', {})[key] = value
+            PREFS.parent.mkdir(parents=True, exist_ok=True)
+            PREFS.write_text(json.dumps(p))
+        out = {'ok': ok}
+    elif op == 'apply':
+        for k, v in prefs().get('a11y', {}).items():
+            if v not in (False, 'off', None, 24):
+                apply_one(k, v)
+        out = {'ok': True, 'result': prefs().get('a11y', {})}
+    elif op == 'captions':
+        if sh('flatpak', 'info', 'net.sapples.LiveCaptions')[0] == 0:
+            subprocess.Popen(['flatpak', 'run', 'net.sapples.LiveCaptions'], start_new_session=True)
+            out = {'ok': True}
+        else:
+            out = {'ok': False, 'error': 'need-install'}
+    else:
+        out = {'ok': False, 'error': 'unknown op'}
+    print(json.dumps(out))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as e:
+        print(json.dumps({'ok': False, 'error': f'{type(e).__name__}: {e}'}))
