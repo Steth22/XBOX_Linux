@@ -83,11 +83,18 @@
   GAL.splice(0, GAL.length);
   // Library > Add app: the real app store instead of the design's sample list.
   libAddApp = () => U.launch('flatpak run io.github.kolunmi.Bazaar || plasma-discover');
-  U.apps(list => {
+  let appsSig = '';
+  function applyApps(list) {
     if (!Array.isArray(list)) return;
+    // Apps installed later (first-boot Flathub apps, the store) show up without signing out.
+    const sig = list.map(x => x.exec).join('|');
+    if (sig === appsSig) return;
+    const first = !appsSig;
+    appsSig = sig;
+    const keep = apps[idx] && apps[idx].n;
     const items = list.map((x, k) => ({
       n: x.n, k: x.k, src: x.src, exec: x.exec, sid: x.sid, inst: 1, last: 0, hrs: 0, gb: x.gb || 0,
-      key: x.exec && x.exec.startsWith('firefox') ? 'web' : (x.k === 'game' ? 'game' : undefined),
+      key: x.exec && (x.exec.startsWith('firefox') || x.exec.includes('org.mozilla.firefox')) ? 'web' : (x.k === 'game' ? 'game' : undefined),
       c: PAL[k % PAL.length]
     }));
     LIB.splice(0, LIB.length, ...items);
@@ -102,7 +109,7 @@
     const steam = TPL.find(a => a.i === 'steam'), st = by('steam');
     if (st) tiles.push(Object.assign({}, steam, { exec: st.exec }));
     const brave = list.find(x => (x.exec || '').includes('com.brave.Browser'));
-    const ff = by('firefox');
+    const ff = by('firefox') || list.find(x => (x.exec || '').includes('org.mozilla.firefox'));  // RPM or Flatpak
     if (brave) tiles.push(Object.assign({}, TPL.find(a => a.i === 'brave') || { n: 'Brave', s: 'Web browser', i: 'web', c: ['#fb542b', '#7a1f0f'] }, { exec: brave.exec }));
     else if (ff) tiles.push({ n: 'Firefox', s: 'Web browser', exec: ff.exec, i: 'web', c: ['#ff7a3d', '#7a2a8a'], bg: 'radial-gradient(70% 60% at 70% 30%,#ff7a3d55,transparent 70%),linear-gradient(160deg,#2a1430,#0b0d14 75%)' });
     const fm = by('dolphin');
@@ -111,8 +118,11 @@
     apps.splice(0, apps.length, ...tiles.filter(Boolean));
     track.innerHTML = '';
     apps.forEach(mkTile);
-    go(Math.min(1, apps.length - 1), true);
-  });
+    const k = first ? -1 : apps.findIndex(a => a.n === keep);  // stay on the same tile
+    go(k >= 0 ? k : Math.min(1, apps.length - 1), true);
+  }
+  U.apps(applyApps);
+  setInterval(() => { if (!appOpen && !document.hidden) U.apps(applyApps); }, 30000);
 
   // 5) Gallery from ~/Pictures/Screenshots; screenshots are real files.
   function addPic(p, front) {
