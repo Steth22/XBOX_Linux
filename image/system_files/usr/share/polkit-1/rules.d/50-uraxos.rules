@@ -24,6 +24,12 @@ polkit.addRule(function (action, subject) {
       subject.local && subject.active) {
     return subject.isInGroup("wheel") ? polkit.Result.YES : polkit.Result.NO;
   }
+  // PC name and the clock (set by hand / automatic): the administrator profile only.
+  if ((action.id == "org.freedesktop.hostname1.set-static-hostname" || action.id == "org.freedesktop.hostname1.set-hostname" ||
+       action.id == "org.freedesktop.timedate1.set-time" || action.id == "org.freedesktop.timedate1.set-ntp") &&
+      subject.local && subject.active) {
+    return subject.isInGroup("wheel") ? polkit.Result.YES : polkit.Result.NO;
+  }
   // Time zone: any signed-in profile at the machine.
   if (action.id == "org.freedesktop.timedate1.set-timezone" && subject.local && subject.active) {
     return polkit.Result.YES;

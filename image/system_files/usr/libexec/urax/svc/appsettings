@@ -98,7 +98,9 @@ def get(app):
         name = m.group(1) if m else app
     muted = prefs().get('mutedApps', [])
     auto = AUTOSTART / f'{app}.desktop'
-    return {'flatpak': fp, 'name': name, 'perms': effective(app) if fp else None,
+    gpu = fp and 'DRI_PRIME=1' in perms_text(app)[1]
+    cards = len({p.name for p in Path('/sys/class/drm').glob('card[0-9]') if (p / 'device').exists()})
+    return {'flatpak': fp, 'name': name, 'perms': effective(app) if fp else None, 'gpu': gpu, 'gpus': cards,
             'notify': name not in muted and app not in muted,
             'autostart': auto.exists() and 'Hidden=true' not in auto.read_text(errors='ignore'),
             'hasDesktop': bool(df)}
@@ -124,6 +126,17 @@ def set_(app, key, value):
             if key == 'files' and not on:
                 sh('flatpak', 'override', '--user', '--nofilesystem=host', app)
             sh('flatpak', 'override', '--user', OVERRIDE[key][0 if on else 1], app)
+        return {'ok': True, 'result': {'restart': True}}
+    if key == 'gpu':
+        # Laptops / PCs with two graphics cards: run this app on the dedicated one.
+        if not is_flatpak(app):
+            return {'ok': False, 'error': 'Only store apps can be moved to the other GPU'}
+        envs = ['DRI_PRIME=1', '__NV_PRIME_RENDER_OFFLOAD=1', '__GLX_VENDOR_LIBRARY_NAME=nvidia', '__VK_LAYER_NV_optimus=NVIDIA_only']
+        for e in envs:
+            if on:
+                sh('flatpak', 'override', '--user', f'--env={e}', app)
+            else:
+                sh('flatpak', 'override', '--user', f'--unset-env={e.split("=")[0]}', app)
         return {'ok': True, 'result': {'restart': True}}
     if key == 'notify':
         p = prefs()

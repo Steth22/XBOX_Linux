@@ -71,6 +71,7 @@ fi
 
 # Windows-style shortcuts (Win+V/W/X/R/H) and clipboard history.
 dnf5 -y install wl-clipboard partitionmanager 2>/dev/null || dnf5 -y install wl-clipboard 2>/dev/null || true
+dnf5 -y install v4l-utils 2>/dev/null || true   # camera list in Settings > Devices
 chmod 755 /usr/bin/urax-shell-ctl /usr/libexec/urax/urax-clipd
 systemctl --global enable urax-clipd.service
 

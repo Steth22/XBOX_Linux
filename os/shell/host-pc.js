@@ -294,6 +294,7 @@
         } else {
           h += '<div style="color:#9FB3C8;padding:6px 0">Built-in system app: it is not sandboxed, so permissions do not apply.</div>';
         }
+        if (s.flatpak && s.gpus > 1) h += row('Use the dedicated graphics card', 'Faster for games and 3D; uses more power', s.gpu, 'gpu');
         h += '<div style="font-weight:700;margin-top:14px">Other settings</div>' +
           row('Notifications', 'Show this app\'s notifications', s.notify, 'notify') +
           (s.hasDesktop ? row('Start after sign-in', '', s.autostart, 'autostart') : '');

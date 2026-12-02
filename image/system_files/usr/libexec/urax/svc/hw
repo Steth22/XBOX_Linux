@@ -1,0 +1,202 @@
+#!/usr/bin/python3
+"""svc/hw: hardware settings that Windows has in Settings (batch 20).
+
+Displays  layout {mode: extend-right|extend-left|duplicate|only-first|only-second}
+          primary {output} | scale {output, scale} | hdr-tune {output, sdr, wcg}
+Mouse     input-get | input-set {key, value}   (speed, left-handed, natural scroll, scroll speed)
+          input-apply                           re-apply the profile's saved mouse settings
+Cameras   cameras
+USB       drives                                removable drives that are plugged in and mounted
+Device    rename {name}                         (administrator; polkit)
+Time      ntp {on} | set-time {iso}             automatic time, or set the clock by hand
+GPUs      gpus                                  how many graphics cards (for "use dedicated GPU")
+"""
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+PREFS = Path.home() / '.config' / 'uraxos' / 'prefs.json'
+KWIN = ('org.kde.KWin', '/org/kde/KWin/InputDevice')
+
+
+def sh(*cmd, timeout=20):
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    return r.returncode, r.stdout.strip()
+
+
+def outputs():
+    code, out = sh('kscreen-doctor', '-j')
+    return [o for o in json.loads(out).get('outputs', []) if o.get('connected')] if code == 0 else []
+
+
+def kd(*args):
+    code, out = sh('kscreen-doctor', *args)
+    return {'ok': code == 0, 'error': None if code == 0 else out[-200:]}
+
+
+def layout(mode):
+    outs = outputs()
+    if len(outs) < 2:
+        return {'ok': False, 'error': 'Only one screen is connected'}
+    a, b = outs[0], outs[1]
+    wa = (a.get('size') or {}).get('width') or 1920
+    wb = (b.get('size') or {}).get('width') or 1920
+    if mode == 'extend-right':
+        return kd(f"output.{a['name']}.enable", f"output.{b['name']}.enable", f"output.{a['name']}.position.0,0", f"output.{b['name']}.position.{wa},0")
+    if mode == 'extend-left':
+        return kd(f"output.{a['name']}.enable", f"output.{b['name']}.enable", f"output.{b['name']}.position.0,0", f"output.{a['name']}.position.{wb},0")
+    if mode == 'duplicate':
+        return kd(f"output.{a['name']}.enable", f"output.{b['name']}.enable", f"output.{a['name']}.position.0,0", f"output.{b['name']}.position.0,0")
+    if mode == 'only-first':
+        return kd(f"output.{a['name']}.enable", f"output.{b['name']}.disable")
+    if mode == 'only-second':
+        return kd(f"output.{b['name']}.enable", f"output.{a['name']}.disable")
+    return {'ok': False, 'error': 'unknown layout'}
+
+
+def safe(name):
+    if not re.fullmatch(r'[\w.-]+', name or ''):
+        raise ValueError('bad output')
+    return name
+
+
+def input_devices():
+    code, out = sh('busctl', '--user', 'tree', '--list', KWIN[0])
+    return [p for p in out.split() if p.startswith(KWIN[1] + '/')]
+
+
+def prop(path, name, sig=None, value=None):
+    if value is None:
+        code, out = sh('busctl', '--user', 'get-property', KWIN[0], path, 'org.kde.KWin.InputDevice', name)
+        return out.split(' ', 1)[1] if code == 0 and ' ' in out else None
+    return sh('busctl', '--user', 'set-property', KWIN[0], path, 'org.kde.KWin.InputDevice', name, sig, str(value))[0] == 0
+
+
+MOUSE = {'speed': ('pointerAcceleration', 'd'), 'leftHanded': ('leftHanded', 'b'),
+         'natural': ('naturalScroll', 'b'), 'scroll': ('scrollFactor', 'd')}
+
+
+def pointers():
+    return [p for p in input_devices() if prop(p, 'pointer') == 'true' and prop(p, 'touchpad') != 'true']
+
+
+def input_set(key, value, save=True):
+    if key not in MOUSE:
+        return {'ok': False}
+    name, sig = MOUSE[key]
+    v = ('true' if value else 'false') if sig == 'b' else max(-1.0 if key == 'speed' else 0.1, min(1.0 if key == 'speed' else 5.0, float(value)))
+    ok = all(prop(p, name, sig, v) for p in pointers()) if pointers() else False
+    if save:
+        try:
+            p = json.loads(PREFS.read_text())
+        except (FileNotFoundError, ValueError):
+            p = {}
+        p.setdefault('mouse', {})[key] = value
+        PREFS.parent.mkdir(parents=True, exist_ok=True)
+        PREFS.write_text(json.dumps(p))
+    return {'ok': ok}
+
+
+def main():
+    r = json.load(sys.stdin)
+    op = r.get('op')
+    if op == 'layout':
+        out = layout(r.get('mode'))
+    elif op == 'primary':
+        out = kd(f"output.{safe(r.get('output'))}.priority.1")
+    elif op == 'scale':
+        out = kd(f"output.{safe(r.get('output'))}.scale.{float(r.get('scale', 1)):g}")
+    elif op == 'hdr-tune':
+        o = safe(r.get('output'))
+        args = []
+        if 'sdr' in r:
+            args.append(f"output.{o}.sdr-brightness.{int(r['sdr'])}")
+        if 'wcg' in r:
+            args.append(f"output.{o}.wcg.{'enable' if r['wcg'] else 'disable'}")
+        out = kd(*args)
+    elif op == 'input-get':
+        ps = pointers()
+        cur = {}
+        if ps:
+            for key, (name, sig) in MOUSE.items():
+                v = prop(ps[0], name)
+                cur[key] = (v == 'true') if sig == 'b' else (float(v) if v else None)
+        out = {'ok': True, 'result': {'devices': len(ps), 'values': cur}}
+    elif op == 'input-set':
+        out = input_set(r.get('key'), r.get('value'))
+    elif op == 'input-apply':
+        try:
+            saved = json.loads(PREFS.read_text()).get('mouse', {})
+        except (FileNotFoundError, ValueError):
+            saved = {}
+        for k, v in saved.items():
+            input_set(k, v, save=False)
+        out = {'ok': True}
+    elif op == 'cameras':
+        code, txt = sh('v4l2-ctl', '--list-devices')
+        cams = [line.split(' (')[0].strip() for line in txt.splitlines() if line and not line.startswith('\t') and 'Metadata' not in line]
+        if code != 0:
+            cams = [str(p) for p in Path('/dev').glob('video*')]
+        out = {'ok': True, 'result': cams}
+    elif op == 'drives':
+        code, txt = sh('lsblk', '-J', '-o', 'PATH,RM,HOTPLUG,LABEL,MOUNTPOINT,SIZE,TRAN')
+        drives = []
+
+        def walk(ns):
+            for n in ns:
+                if (n.get('rm') or n.get('hotplug')) and n.get('mountpoint') and n['mountpoint'].startswith('/run/media/'):
+                    drives.append({'dev': n['path'], 'label': n.get('label') or 'USB drive', 'path': n['mountpoint'], 'size': n.get('size')})
+                walk(n.get('children') or [])
+        walk(json.loads(txt).get('blockdevices', []))
+        for d in drives:
+            d['photos'] = (Path(d['path']) / 'DCIM').is_dir()
+        out = {'ok': True, 'result': drives}
+    elif op == 'rename':
+        name = str(r.get('name', ''))
+        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9-]{0,62}', name):
+            out = {'ok': False, 'error': 'Use letters, numbers and dashes'}
+        else:
+            code, _ = sh('hostnamectl', 'set-hostname', name)
+            out = {'ok': code == 0, 'error': None if code == 0 else 'Only the administrator profile can rename the PC'}
+    elif op == 'ntp':
+        code, _ = sh('timedatectl', 'set-ntp', 'true' if r.get('on') else 'false')
+        out = {'ok': code == 0}
+    elif op == 'set-time':
+        t = str(r.get('iso', ''))
+        if not re.fullmatch(r'\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?', t):
+            out = {'ok': False}
+        else:
+            sh('timedatectl', 'set-ntp', 'false')
+            code, _ = sh('timedatectl', 'set-time', t)
+            out = {'ok': code == 0, 'error': None if code == 0 else 'Only the administrator profile can set the time'}
+    elif op == 'gpus':
+        cards = sorted({p.name for p in Path('/sys/class/drm').glob('card[0-9]') if (p / 'device').exists()})
+        out = {'ok': True, 'result': len(cards)}
+    elif op == 'import-photos':
+        src = Path(str(r.get('path', ''))) / 'DCIM'
+        if not str(src).startswith('/run/media/') or not src.is_dir():
+            out = {'ok': False}
+        else:
+            import shutil
+            import time
+            dest = Path.home() / 'Pictures' / ('Imported ' + time.strftime('%Y-%m-%d'))
+            n = 0
+            for f in src.rglob('*'):
+                if f.is_file() and f.suffix.lower() in ('.jpg', '.jpeg', '.png', '.heic', '.mp4', '.mov'):
+                    dest.mkdir(parents=True, exist_ok=True)
+                    if not (dest / f.name).exists():
+                        shutil.copy2(f, dest / f.name)
+                        n += 1
+            out = {'ok': True, 'result': {'copied': n, 'folder': str(dest)}}
+    else:
+        out = {'ok': False, 'error': 'unknown op'}
+    print(json.dumps(out))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as e:
+        print(json.dumps({'ok': False, 'error': f'{type(e).__name__}: {e}'}))

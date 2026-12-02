@@ -782,6 +782,83 @@
     }
   });
 
+  // 26) Batch 20: more displays, scale, HDR tuning, mouse, cameras, USB AutoPlay, PC name, clock.
+  const hw = (op, x) => U.svc('hw', Object.assign({ op }, x || {}));
+  Object.assign(S, { mlayout: 'Extend right', dscale: '100%', sdrb: 50, wcg: false, mspeed: 50, mleft: false, mnat: false, mscroll: 30, autoplay: true, ntp: true });
+  const LAYOUT = { 'Extend right': 'extend-right', 'Extend left': 'extend-left', 'Duplicate': 'duplicate', 'First screen only': 'only-first', 'Second screen only': 'only-second' };
+  const _disp = cat('Display').r;
+  cat('Display').r = () => {
+    const rows = _disp();
+    if (!DISP) return rows;
+    rows.push(se('Scale', 'dscale', ['100%', '125%', '150%', '175%', '200%']));
+    if (DISP.hdr) rows.push(sl('SDR brightness in HDR', 'sdrb'), tg('Wide color gamut', 'wcg'));
+    rows.push(hd('Multiple screens'), se('Screens', 'mlayout', Object.keys(LAYOUT)));
+    return rows;
+  };
+  watch('dscale', v => DISP && hw('scale', { output: DISP.name, scale: parseInt(v, 10) / 100 }));
+  watch('sdrb', v => DISP && hw('hdr-tune', { output: DISP.name, sdr: 100 + v * 4 }));
+  watch('wcg', v => DISP && hw('hdr-tune', { output: DISP.name, wcg: v }));
+  watch('mlayout', v => hw('layout', { mode: LAYOUT[v] }).then(r => { toast(r.ok ? 'Screens: ' + v : (r.error || 'Could not change the screens')); loadDisp(); }));
+
+  // Mouse (applied again at every sign-in from the profile's prefs), cameras, AutoPlay.
+  hw('input-apply');
+  hw('input-get').then(r => {
+    const v = r.ok && r.result.values;
+    if (v && v.speed != null) put({ mspeed: Math.round((v.speed + 1) * 50), mleft: !!v.leftHanded, mnat: !!v.natural, mscroll: Math.round((v.scroll || 1) * 20) });
+  });
+  watch('mspeed', v => hw('input-set', { key: 'speed', value: v / 50 - 1 }));
+  watch('mleft', v => hw('input-set', { key: 'leftHanded', value: v }));
+  watch('mnat', v => hw('input-set', { key: 'natural', value: v }));
+  watch('mscroll', v => hw('input-set', { key: 'scroll', value: Math.max(0.1, v / 20) }));
+  let CAMS = [];
+  hw('cameras').then(r => { CAMS = r.ok ? r.result : []; });
+  const _dev3 = cat('Devices').r;
+  cat('Devices').r = () => {
+    const rows = _dev3();
+    rows.push(hd('Mouse'), sl('Pointer speed', 'mspeed'), tg('Left-handed buttons', 'mleft'), tg('Natural scrolling', 'mnat'), sl('Scroll speed', 'mscroll'));
+    rows.push(hd('Cameras'));
+    if (CAMS.length) CAMS.forEach(c => rows.push(ac(c, () => U.launch('flatpak run org.kde.kamoso'))));
+    else rows.push(inf('Cameras', 'None connected'));
+    rows.push(hd('USB drives'), tg('AutoPlay (ask what to do)', 'autoplay'));
+    return rows;
+  };
+  KEEP.push('autoplay');
+  const seenDrives = new Set();
+  let firstDrives = true;
+  setInterval(() => hw('drives').then(r => {
+    const list = (r.ok && r.result) || [];
+    list.forEach(d => {
+      if (seenDrives.has(d.dev)) return;
+      seenDrives.add(d.dev);
+      if (firstDrives || !S.autoplay) return;
+      nNotify({ app: 'System', ty: 'sys', t: d.label + ' connected', x: d.photos ? 'Photos found. Import them?' : 'Open it in Files?', sticky: 1,
+        open: () => dgOpen({ t: d.label + ' (' + d.size + ')', x: 'What should happen with this drive?', list: true, btns: [
+          ...(d.photos ? [{ t: 'Import photos and videos', f() { dgClose(); toast('Importing…'); hw('import-photos', { path: d.path }).then(x => toast(x.ok ? 'Imported ' + x.result.copied + ' files to Pictures' : 'Import failed')); } }] : []),
+          { t: 'Open in Files', f() { dgClose(); U.launch('dolphin "' + d.path.replace(/"/g, '') + '"'); } },
+          { t: 'Do nothing', dn: 1, f() { dgClose(); } }] }) });
+    });
+    [...seenDrives].forEach(dev => { if (!list.some(d => d.dev === dev)) seenDrives.delete(dev); });
+    firstDrives = false;
+  }), 5000);
+
+  // About: rename the PC. Time and language: automatic time, or set the clock by hand.
+  const _about = cat('About').r;
+  cat('About').r = () => [ac('Device name: ' + ((DEV && DEV.host) || 'UraxOS'), () => dgOpen({ t: 'Rename this PC', x: 'Letters, numbers and dashes', input: { ph: 'New name' }, btns: [
+    { t: 'Rename', f() { const v = $('#dgin').value.trim(); dgClose(); hw('rename', { name: v }).then(r => { toast(r.ok ? 'This PC is now ' + v : r.error); if (r.ok) loadDev(); }); } },
+    { t: 'Cancel', dn: 1, f() { dgClose(); } }] }))].concat(_about());
+  const _time = cat('Time and language').r;
+  cat('Time and language').r = () => {
+    const rows = _time();
+    rows.splice(1, 0, tg('Set time automatically', 'ntp'), ac('Set the time and date', () => {
+      const now = new Date(), def = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0') + ' ' + now.toTimeString().slice(0, 5);
+      dgOpen({ t: 'Set the time', x: 'Format: YYYY-MM-DD HH:MM (for example ' + def + ')', input: { ph: def }, btns: [
+        { t: 'Set', f() { const v = $('#dgin').value.trim() || def; dgClose(); hw('set-time', { iso: v }).then(r => { toast(r.ok ? 'Time set' : (r.error || 'Use YYYY-MM-DD HH:MM')); if (r.ok) put({ ntp: false }); }); } },
+        { t: 'Cancel', dn: 1, f() { dgClose(); } }] });
+    }));
+    return rows;
+  };
+  watch('ntp', v => hw('ntp', { on: v }).then(r => { if (!r.ok) { toast('Only the administrator profile can change this'); put({ ntp: !v }); } }));
+
   wifiConnect = n => connect(n, '');
   wifiJoin = function (n) {
     if (!n.lock || n.saved) { connect(n, ''); return; }
