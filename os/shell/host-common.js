@@ -29,7 +29,8 @@
   // Camera / microphone in use: icon + what is used, in the corner opposite the cards.
   function privacy(parent, pos) {
     const el = document.createElement('div');
-    el.style.cssText = 'position:absolute;' + pos + ';z-index:10002;display:none;gap:10px;align-items:center;padding:8px 16px;border-radius:999px;background:rgba(14,22,40,.62);backdrop-filter:blur(24px);border:1px solid #2A3A55;color:#E8F1FB;font-weight:600;font-size:18px;pointer-events:none';
+    el.className = 'uxpill';
+    el.style.cssText = 'position:absolute;z-index:10002;display:none;font-size:16px;pointer-events:none;' + pos;
     parent.appendChild(el);
     const MIC = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#ffb04f" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
     const CAM = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#7cc86a" stroke-width="2" stroke-linecap="round"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3"/></svg>';
@@ -51,16 +52,19 @@
   // same radius, spacing, row height, button and switch sizes as the design's own flyouts.
   const css = document.createElement('style');
   css.textContent = [
-    '.uxp{position:absolute;z-index:10001;background:rgba(14,22,40,.96);backdrop-filter:blur(30px);border:1px solid #2A3A55;border-radius:10px;box-shadow:0 30px 90px rgba(0,0,0,.6);padding:18px 20px;color:#E8F1FB;font-size:16px;line-height:1.35;box-sizing:border-box}',
+    // Same tokens as the design's #pcfly / .psb / .pcci: 10px panels, 6px buttons, 20px padding,
+    // 15-16px text, filled buttons without borders.
+    '.uxp{position:absolute;z-index:10001;background:rgba(14,22,40,.96);backdrop-filter:blur(30px);border:1px solid #2A3A55;border-radius:10px;box-shadow:0 30px 90px rgba(0,0,0,.6);padding:20px;color:#E8F1FB;font-size:16px;line-height:1.35;box-sizing:border-box}',
     '.uxh{font-weight:700;font-size:18px;margin:0 0 10px}',
     '.uxsec{font-weight:700;font-size:15px;color:#E8F1FB;margin:14px 0 4px}',
     '.uxrow{display:flex;align-items:center;gap:12px;min-height:48px;padding:6px 0;border-bottom:1px solid #2A3A55;box-sizing:border-box}',
     '.uxrow:last-child{border-bottom:0}.uxrow.click{cursor:pointer}.uxrow.click:hover{background:rgba(79,179,246,.08)}',
     '.uxgrow{flex:1;min-width:0}.uxgrow b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
     '.uxsub{color:#9FB3C8;font-size:14px}',
-    '.uxbtn{height:36px;padding:0 16px;border-radius:6px;border:1px solid #2A3A55;background:none;color:#E8F1FB;font:inherit;font-size:15px;cursor:pointer}',
-    '.uxbtn:hover{border-color:var(--blue,#4FB3F6)}.uxbtn.pri{background:var(--blue,#4FB3F6);border-color:var(--blue,#4FB3F6);color:#0B1220;font-weight:700}',
-    '.uxbtn.danger{border-color:#e8503a;color:#ff8a75}.uxbtns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}',
+    '.uxbtn{min-height:34px;padding:6px 14px;border-radius:6px;border:0;background:rgba(232,241,251,.08);color:#E8F1FB;font:inherit;font-size:15px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;box-sizing:border-box}',
+    '.uxbtn:hover{background:rgba(232,241,251,.16)}.uxbtn.pri{background:var(--blue,#4FB3F6);color:#0B1220;font-weight:700}.uxbtn.pri:hover{filter:brightness(1.08)}',
+    '.uxbtn.danger{background:rgba(232,80,58,.16);color:#ff8a75}.uxbtn.danger:hover{background:rgba(232,80,58,.26)}.uxbtns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}',
+    '.uxw{width:440px}.uxw.wide{width:520px}',
     '.uxtg{flex:none;width:44px;height:24px;border-radius:12px;position:relative;background:#3a4b63}.uxtg.on{background:var(--blue,#4FB3F6)}',
     '.uxtg i{position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:left .15s}.uxtg.on i{left:23px}',
     '.uxbar{height:6px;border-radius:3px;background:#2A3A55;overflow:hidden}.uxbar i{display:block;height:100%;background:var(--blue,#4FB3F6)}',

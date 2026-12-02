@@ -199,7 +199,7 @@
   // 10) Real notifications and 11) the camera/microphone indicator: shared with PC Mode.
   const nsvc = window.uraxCommon.nsvc;
   window.uraxCommon.notifications();
-  window.uraxCommon.privacy(stage, 'left:56px;top:118px');
+  window.uraxCommon.privacy(stage, 'left:56px;top:118px;font-size:22px');  // console scale (1920x1080 stage)
 
   // 12) What's new after a system update: stays until OK; More shows the full list.
   setTimeout(() => nsvc('whatsnew').then(r => {
@@ -777,7 +777,7 @@
         btns: ['ubuntu', 'arch', 'debian', 'fedora'].map(d => ({ t: d[0].toUpperCase() + d.slice(1), f() { dgClose(); toast('Creating ' + d + '… this can take a few minutes'); dev2('box-create', { distro: d }).then(r => { toast(r.ok ? d + ' is ready' : 'Could not create it'); loadDev(); }); } }))
           .concat([{ t: 'Cancel', dn: 1, f() { dgClose(); } }]) })));
       rows.push(hd('Logs'));
-      rows.push(ac('System log (this start)', () => dev2('logs').then(r => dgOpen({ t: 'System log', html: () => '<pre style="text-align:left;max-height:50vh;overflow:auto;font-size:14px;white-space:pre-wrap">' + (r.result || '').replace(/[<>&]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c])) + '</pre>', btns: [{ t: 'Close', f() { dgClose(); } }] }))));
+      rows.push(ac('System log (this start)', () => dev2('logs').then(r => dgOpen({ t: 'System log', html: () => '<pre style="text-align:left;max-height:50vh;overflow:auto;font-size:.6em;line-height:1.4;white-space:pre-wrap">' + (r.result || '').replace(/[<>&]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c])) + '</pre>', btns: [{ t: 'Close', f() { dgClose(); } }] }))));
       return rows;
     }
   });
@@ -1037,7 +1037,7 @@
   cat('About').r = () => _about2().concat([ac('Device Manager (hardware list)', () => tl('hardware').then(r => {
     if (!r.ok) return;
     const html = Object.entries(r.result).map(([g, list]) => '<div style="text-align:left;margin:10px 0 4px;font-weight:700">' + window.uraxCommon.esc(g) + '</div>' +
-      list.map(x => '<div style="text-align:left;color:#9FB3C8;font-size:15px">• ' + window.uraxCommon.esc(x) + '</div>').join('')).join('');
+      list.map(x => '<div style="text-align:left;color:#9FB3C8;font-size:.8em">• ' + window.uraxCommon.esc(x) + '</div>').join('')).join('');
     dgOpen({ t: 'Device Manager', html: () => '<div style="max-height:55vh;overflow:auto">' + html + '</div>', btns: [{ t: 'Close', f() { dgClose(); } }] });
   }))]);
 

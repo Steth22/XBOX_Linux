@@ -10,7 +10,7 @@
   panel.style.display = 'none';
   $('#pc').appendChild(panel);
   let kind = null;
-  const show = (k, html, pos) => { kind = k; panel.innerHTML = html; panel.style.cssText = pos; panel.style.display = 'block'; };
+  const show = (k, html, pos) => { kind = k; panel.innerHTML = html; panel.style.cssText = pos; panel.className = 'uxp'; panel.style.display = 'block'; };
   const hide = () => { kind = null; panel.style.display = 'none'; };
   const prevOpen = window.uxFlyOpen;
   window.uxFlyOpen = () => (prevOpen && prevOpen()) || panel.style.display !== 'none';
@@ -26,7 +26,7 @@
         '<button class="uxbtn" data-pin="' + i + '">' + (c.pin ? 'Unpin' : 'Pin') + '</button><button class="uxbtn" data-del="' + i + '">Delete</button></div>').join('');
       show('clipboard', '<div class="uxh">Clipboard</div>' + (rows || '<div class="uxsub">Things you copy appear here</div>') +
         (items.length ? '<div class="uxbtns"><button class="uxbtn" data-clear="1">Clear all</button></div>' : ''),
-        'right:12px;bottom:76px;width:460px;max-height:70vh;overflow:auto');
+        'right:12px;bottom:76px;width:440px;max-height:calc(100% - 100px);overflow:auto');
       panel.querySelectorAll('[data-i]').forEach(el => el.onclick = e => {
         if (e.target.closest('button')) return;
         desk('clip-use', { i: +el.dataset.i }).then(() => { hide(); toast('Copied. Paste with Ctrl+V'); });
@@ -55,7 +55,7 @@
         (sys ? card('This PC', bar('CPU', sys.cpu) + bar('Memory (' + sys.memGB + ' GB)', sys.mem) + bar('Storage', sys.disk)) : '') +
         card('Focus', focus ? '<div>Notifications wait • ' + left + ' min left</div><div class="uxbtns"><button class="uxbtn" data-f="0">End focus</button></div>'
           : '<div class="uxsub">Notifications wait until the session ends</div><div class="uxbtns"><button class="uxbtn" data-f="25">25 min</button><button class="uxbtn" data-f="50">50 min</button><button class="uxbtn" data-f="90">90 min</button></div>'),
-        'left:12px;top:12px;bottom:76px;width:400px;overflow:auto');
+        'left:12px;top:12px;bottom:76px;width:440px;overflow:auto');
       panel.querySelectorAll('[data-m]').forEach(b => b.onclick = e => { e.stopPropagation(); U.svc('media', { op: b.dataset.m }).then(() => setTimeout(widgets, 400)); });
       panel.querySelectorAll('[data-f]').forEach(b => b.onclick = e => {
         e.stopPropagation();
@@ -92,7 +92,7 @@
   function run() {
     show('run', '<div class="uxh">Run</div><div class="uxsub" style="margin-bottom:10px">Type the name of a program or command</div>' +
       '<input class="uxin" id="uxrun" placeholder="for example: konsole"><div class="uxbtns"><button class="uxbtn pri" data-ok="1">OK</button><button class="uxbtn" data-no="1">Cancel</button></div>',
-      'left:12px;bottom:76px;width:420px');
+      'left:12px;bottom:76px;width:440px');
     const inp = document.getElementById('uxrun');
     const ok = () => { const v = inp.value.trim(); if (!v) return; desk('run', { cmd: v }).then(r => { if (!r.ok) toast('Could not run ' + v); }); hide(); };
     inp.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') ok(); if (e.key === 'Escape') hide(); };

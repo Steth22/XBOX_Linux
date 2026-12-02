@@ -201,7 +201,8 @@
 
     const fly = document.createElement('div');
     fly.id = 'uxfly';
-    fly.style.cssText = 'position:absolute;right:12px;bottom:76px;width:420px;z-index:10001;background:rgba(14,22,40,.96);backdrop-filter:blur(30px);border:1px solid #2A3A55;border-radius:10px;box-shadow:0 30px 90px rgba(0,0,0,.6);padding:18px 20px;display:none;color:#E8F1FB;font-size:16px';
+    fly.className = 'uxp uxw';
+    fly.style.cssText = 'right:12px;bottom:76px;max-height:calc(100% - 100px);overflow:auto;display:none';
     $('#pc').appendChild(fly);
     window.uxFlyOpen = () => fly.style.display !== 'none';
     let flyKind = null;
@@ -230,11 +231,12 @@
     setTimeout(poll, 1500);
 
     function dlFly() {
-      const rows = DL.length ? DL.map(d => '<div style="padding:10px 0;border-bottom:1px solid #2A3A55"><div style="display:flex;justify-content:space-between;gap:12px"><b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + d.n + '</b><span style="color:#9FB3C8">' + d.src + '</span></div>' +
-        '<div style="height:6px;border-radius:3px;background:#2A3A55;margin-top:8px;overflow:hidden"><i style="display:block;height:100%;width:' + (d.pct == null ? 100 : d.pct) + '%;background:#4FB3F6;' + (d.pct == null ? 'opacity:.4' : '') + '"></i></div>' +
-        '<small style="color:#9FB3C8">' + (d.total ? gb(d.done) + ' of ' + gb(d.total) + ' • ' + d.pct + '%' : (d.done ? gb(d.done) + ' so far' : 'In progress')) + '</small></div>').join('')
-        : '<div style="color:#9FB3C8;padding:8px 0">Nothing is downloading</div>';
-      flyShow('dl', '<div style="font-weight:700;font-size:18px;margin-bottom:6px">Downloads</div>' + rows);
+      const E = window.uraxCommon.esc;
+      const rows = DL.length ? DL.map(d => '<div class="uxrow" style="display:block"><div style="display:flex;justify-content:space-between;gap:12px"><b class="uxgrow" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + E(d.n) + '</b><span class="uxsub">' + E(d.src) + '</span></div>' +
+        '<div class="uxbar" style="margin:8px 0 4px"><i style="width:' + (d.pct == null ? 100 : d.pct) + '%;' + (d.pct == null ? 'opacity:.4' : '') + '"></i></div>' +
+        '<span class="uxsub">' + (d.total ? gb(d.done) + ' of ' + gb(d.total) + ' • ' + d.pct + '%' : (d.done ? gb(d.done) + ' so far' : 'In progress')) + '</span></div>').join('')
+        : '<div class="uxsub">Nothing is downloading</div>';
+      flyShow('dl', '<div class="uxh">Downloads</div>' + rows);
     }
 
     // Battery panel for one device: name, %, time left, link, last 12 h + next 12 h.
@@ -255,16 +257,16 @@
     }
     function batPanel(d) {
       const left = d.charging ? 'charging' : (d.hoursLeft ? 'about ' + Math.round(d.hoursLeft) + ' h left' : '');
-      flyShow('batone', '<div style="display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px">' + ico(d.ty, 22) + d.n + '</div>' +
-        '<div style="font-size:40px;font-weight:800;margin-top:10px">' + d.pct + '%</div><div style="color:#cfdced">' + left + '</div>' +
-        '<div style="height:8px;border-radius:4px;background:#3a4b63;margin:12px 0 8px;overflow:hidden"><i style="display:block;height:100%;width:' + d.pct + '%;background:' + (d.pct < 15 ? '#e8503a' : '#7cc86a') + '"></i></div>' +
-        '<div style="color:#9FB3C8">' + d.link + '</div><div style="color:#9FB3C8;margin-top:14px">Last 12 hours and the next 12 (forecast)</div>' + batGraph(d));
+      flyShow('batone', '<div class="uxh" style="display:flex;align-items:center;gap:10px">' + ico(d.ty, 22) + window.uraxCommon.esc(d.n) + '</div>' +
+        '<div style="font-size:40px;font-weight:800;line-height:1.1">' + d.pct + '%</div><div class="uxsub" style="color:#cfdced">' + left + '</div>' +
+        '<div class="uxbar" style="height:8px;margin:12px 0 8px"><i style="width:' + d.pct + '%;background:' + (d.pct < 15 ? '#e8503a' : '#7cc86a') + '"></i></div>' +
+        '<div class="uxsub">' + d.link + '</div><div class="uxsub" style="margin-top:14px">Last 12 hours and the next 12 (forecast)</div>' + batGraph(d));
     }
     function batList() {
-      const rows = BATS.map((d, k) => '<div style="display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid #2A3A55">' + ico(d.ty, 24) +
-        '<div style="flex:1;min-width:0"><b>' + d.n + '</b><br><small style="color:#9FB3C8">' + d.pct + '% • ' + d.link + '</small></div>' +
-        (d.mac ? '<button data-k="' + k + '" class="uxdc" style="border:1px solid #2A3A55;background:none;color:#E8F1FB;border-radius:6px;padding:6px 12px;cursor:pointer;font:inherit">Disconnect</button>' : '') + '</div>').join('');
-      flyShow('bat', '<div style="font-weight:700;font-size:18px;margin-bottom:6px">Devices</div>' + (rows || '<div style="color:#9FB3C8">No rechargeable devices</div>'));
+      const rows = BATS.map((d, k) => '<div class="uxrow">' + ico(d.ty, 24) +
+        '<div class="uxgrow"><b>' + window.uraxCommon.esc(d.n) + '</b><span class="uxsub">' + d.pct + '% • ' + d.link + '</span></div>' +
+        (d.mac ? '<button data-k="' + k + '" class="uxbtn uxdc">Disconnect</button>' : '') + '</div>').join('');
+      flyShow('bat', '<div class="uxh">Devices</div>' + (rows || '<div class="uxsub">No rechargeable devices</div>'));
       fly.querySelectorAll('.uxdc').forEach(b => b.onclick = e => {
         e.stopPropagation();
         const d = BATS[+b.dataset.k];
@@ -276,30 +278,29 @@
     // opened from the app's right-click menu on the taskbar.
     window.uxQuickSettings = function (app, title) {
       const as = (op, x) => U.svc('appsettings', Object.assign({ op, app }, x || {}));
-      const row = (label, sub, on, key) => '<div class="uxqs" data-k="' + key + '" style="display:flex;align-items:center;gap:14px;padding:10px 0;border-bottom:1px solid #2A3A55;cursor:pointer">' +
-        '<div style="flex:1"><b>' + label + '</b>' + (sub ? '<br><small style="color:#9FB3C8">' + sub + '</small>' : '') + '</div>' +
-        '<span style="width:44px;height:24px;border-radius:12px;position:relative;background:' + (on ? '#4FB3F6' : '#3a4b63') + '"><i style="position:absolute;top:3px;' + (on ? 'right:3px' : 'left:3px') + ';width:18px;height:18px;border-radius:50%;background:#fff"></i></span></div>';
-      const act = (label, key, danger) => '<button class="uxqa" data-k="' + key + '" style="margin:12px 8px 0 0;border:1px solid ' + (danger ? '#e8503a' : '#2A3A55') + ';background:none;color:' + (danger ? '#ff8a75' : '#E8F1FB') + ';border-radius:6px;padding:8px 14px;cursor:pointer;font:inherit">' + label + '</button>';
+      const row = (label, sub, on, key) => '<div class="uxrow click uxqs" data-k="' + key + '"><div class="uxgrow"><b>' + label + '</b>' + (sub ? '<span class="uxsub">' + sub + '</span>' : '') + '</div>' +
+        '<span class="uxtg' + (on ? ' on' : '') + '"><i></i></span></div>';
+      const act = (label, key, danger) => '<button class="uxbtn uxqa' + (danger ? ' danger' : '') + '" data-k="' + key + '">' + label + '</button>';
       function draw(s) {
-        let h = '<div style="font-weight:700;font-size:18px">' + (title || s.name) + '</div><div style="color:#9FB3C8;margin-bottom:8px">Quick Settings</div>';
+        let h = '<div class="uxh" style="margin-bottom:2px">' + window.uraxCommon.esc(title || s.name) + '</div><div class="uxsub" style="margin-bottom:8px">Quick Settings</div>';
         if (s.flatpak) {
           const p = s.perms;
-          h += '<div style="font-weight:700;margin-top:6px">Permissions</div>' +
+          h += '<div class="uxsec">Permissions</div>' +
             row('Network', 'Internet and local network', p.network, 'network') +
             row('All files', 'Your home folder', p.files, 'files') +
             row('Pictures', 'The Pictures folder', p.pictures, 'pictures') +
             row('Microphone', 'Also controls this app\'s sound', p.mic, 'mic') +
             row('Camera', '', p.cam, 'cam') +
             row('Location', 'Your approximate place, when the app asks', p.location, 'location') +
-            '<small style="color:#9FB3C8">Changes apply the next time the app starts.</small>';
+            '<div class="uxsub" style="margin-top:6px">Changes apply the next time the app starts.</div>';
         } else {
-          h += '<div style="color:#9FB3C8;padding:6px 0">Built-in system app: it is not sandboxed, so permissions do not apply.</div>';
+          h += '<div class="uxsub" style="padding:6px 0">Built-in system app: it is not sandboxed, so permissions do not apply.</div>';
         }
         if (s.flatpak && s.gpus > 1) h += row('Use the dedicated graphics card', 'Faster for games and 3D; uses more power', s.gpu, 'gpu');
-        h += '<div style="font-weight:700;margin-top:14px">Other settings</div>' +
+        h += '<div class="uxsec">Other settings</div>' +
           row('Notifications', 'Show this app\'s notifications', s.notify, 'notify') +
           (s.hasDesktop ? row('Start after sign-in', '', s.autostart, 'autostart') : '');
-        if (s.flatpak) h += act('Reset app data', 'reset', true) + act('Uninstall', 'uninstall', true);
+        if (s.flatpak) h += '<div class="uxbtns">' + act('Reset app data', 'reset', true) + act('Uninstall', 'uninstall', true) + '</div>';
         fly.innerHTML = h;
         flyKind = 'qs';
         fly.style.display = 'block';
