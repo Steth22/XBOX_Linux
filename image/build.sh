@@ -87,6 +87,8 @@ authselect enable-feature with-fingerprint 2>/dev/null || true
 mkdir -p /usr/share/fonts/cairo && curl -fsSL -o "/usr/share/fonts/cairo/Cairo[slnt,wght].ttf" "https://github.com/google/fonts/raw/main/ofl/cairo/Cairo%5Bslnt%2Cwght%5D.ttf" && fc-cache -f /usr/share/fonts/cairo || echo "::warning::Cairo font not installed"
 # SELinux: let the greeter reach urax-accountsd (see usr/share/uraxos/selinux/uraxos.cil).
 semodule -i /usr/share/uraxos/selinux/uraxos.cil || echo "::warning::uraxos SELinux module not installed"
+# UraxOS app icons (usr/share/icons/hicolor/*/apps/uraxos-*.png).
+gtk-update-icon-cache -f -t /usr/share/icons/hicolor 2>/dev/null || true
 chmod 755 /usr/bin/urax-shell-ctl /usr/libexec/urax/urax-clipd
 systemctl --global enable urax-clipd.service
 

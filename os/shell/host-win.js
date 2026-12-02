@@ -20,6 +20,9 @@
 
   const OPEN = {
     settings: () => pcSettings((U.sys() || {}).page || undefined),
+    files: () => pcExplorer((U.sys() || {}).page || undefined),
+    taskmgr: () => pcTaskMgr(),
+    store: () => pcStore(),
   };
   const open = OPEN[NAME] || OPEN.settings;
 

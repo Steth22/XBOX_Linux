@@ -1,0 +1,258 @@
+#!/usr/bin/python3
+"""svc/files: the real file system behind the UraxOS Files window (runs as the signed-in user,
+so it can only touch what that profile may touch).
+
+stdin: {"op": ..., ...}   stdout: {"ok": bool, "result"|"error": ...}
+
+Ops:
+  places                      -> home folders, drives (with space), USB drives, Trash
+  list {path, hidden?}        -> [{n, path, dir, size, mod, kind, ext, link}]   ("trash:///" lists the Trash)
+  mkdir {dir, name}           -> new folder path (a free name is picked: "New folder (2)")
+  touch {dir, name}           -> new empty file path
+  rename {path, name}         -> new path
+  paste {mode: copy|cut, paths, dir} -> pasted paths (names made unique like Windows "(2)")
+  trash {paths}               -> moves to the Trash (recoverable)
+  restore {names}             -> puts Trash items back where they came from
+  delete {names}              -> deletes Trash items for good
+  empty                       -> empties the Trash
+  info {path}                 -> size (folders: total), item count, owner, permissions
+  open {path}                 -> opens a file with its default app (folders: in the Files window)
+"""
+import json
+import os
+import pwd
+import shutil
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+HOME = Path.home()
+TRASH = HOME / '.local/share/Trash'
+
+KINDS = {
+    'img': ('png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'avif', 'heic'),
+    'vid': ('mp4', 'mkv', 'webm', 'mov', 'avi'),
+    'mus': ('mp3', 'flac', 'ogg', 'wav', 'm4a', 'opus'),
+    'txt': ('txt', 'md', 'log', 'ini', 'conf', 'json', 'csv', 'xml', 'yaml', 'yml', 'sh', 'py', 'js'),
+    'doc': ('pdf', 'odt', 'ods', 'odp', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'),
+    'zip': ('zip', 'tar', 'gz', 'xz', 'zst', '7z', 'rar', 'bz2'),
+    'app': ('flatpak', 'flatpakref', 'appimage', 'rpm', 'exe', 'msi'),
+}
+
+
+def kind(p: Path, is_dir: bool) -> str:
+    if is_dir:
+        return 'dir'
+    ext = p.suffix.lower().lstrip('.')
+    for k, exts in KINDS.items():
+        if ext in exts:
+            return k
+    return 'file'
+
+
+def entry(p: Path) -> dict:
+    try:
+        st = p.lstat()
+        link = stat.S_ISLNK(st.st_mode)
+        if link:
+            try:
+                st = p.stat()
+            except OSError:
+                pass
+        is_dir = stat.S_ISDIR(st.st_mode)
+    except OSError:
+        return None
+    return {'n': p.name, 'path': str(p), 'dir': is_dir, 'size': 0 if is_dir else st.st_size,
+            'mod': int(st.st_mtime * 1000), 'kind': kind(p, is_dir), 'ext': p.suffix.lower().lstrip('.'), 'link': link}
+
+
+def unique(dirpath: Path, name: str) -> Path:
+    """A free name in dirpath, the Windows way: "Photo.png" -> "Photo (2).png"."""
+    target = dirpath / name
+    if not target.exists():
+        return target
+    stem, suf = (name, '') if (dirpath / name).is_dir() else (Path(name).stem, Path(name).suffix)
+    i = 2
+    while (dirpath / f'{stem} ({i}){suf}').exists():
+        i += 1
+    return dirpath / f'{stem} ({i}){suf}'
+
+
+def clean_name(name: str) -> str:
+    name = (name or '').strip()
+    if not name or name in ('.', '..') or '/' in name or '\0' in name or len(name) > 255:
+        raise ValueError('That name cannot be used')
+    return name
+
+
+def drives() -> list:
+    out = []
+    seen = set()
+    for mnt, label in [('/', 'System'), (str(HOME), 'Home')]:
+        try:
+            u = shutil.disk_usage(mnt)
+        except OSError:
+            continue
+        out.append({'n': label, 'path': mnt, 'used': u.used, 'total': u.total, 'removable': False})
+        seen.add(os.stat(mnt).st_dev)
+    for base in ('/run/media/' + pwd.getpwuid(os.getuid()).pw_name, '/media', '/mnt'):
+        try:
+            for d in sorted(Path(base).iterdir()):
+                if not d.is_dir() or not os.path.ismount(d):
+                    continue
+                dev = os.stat(d).st_dev
+                if dev in seen:
+                    continue
+                seen.add(dev)
+                u = shutil.disk_usage(d)
+                out.append({'n': d.name, 'path': str(d), 'used': u.used, 'total': u.total, 'removable': base != '/mnt'})
+        except OSError:
+            continue
+    return out
+
+
+def trash_list() -> list:
+    items = []
+    info_dir, files_dir = TRASH / 'info', TRASH / 'files'
+    if not files_dir.is_dir():
+        return items
+    for f in sorted(files_dir.iterdir()):
+        e = entry(f)
+        if not e:
+            continue
+        orig = ''
+        try:
+            for line in (info_dir / (f.name + '.trashinfo')).read_text().splitlines():
+                if line.startswith('Path='):
+                    from urllib.parse import unquote
+                    orig = unquote(line[5:])
+        except OSError:
+            pass
+        e['trash'] = f.name
+        e['orig'] = orig
+        items.append(e)
+    return items
+
+
+def gio(*args) -> None:
+    r = subprocess.run(['gio', *args], capture_output=True, text=True, timeout=600)
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or 'failed').strip().splitlines()[-1])
+
+
+def main():
+    r = json.load(sys.stdin)
+    op = r.get('op')
+    if op == 'places':
+        folders = []
+        for n in ('Desktop', 'Documents', 'Downloads', 'Pictures', 'Music', 'Videos'):
+            folders.append({'n': n, 'path': str(HOME / n)})
+        return {'home': str(HOME), 'folders': folders, 'drives': drives(), 'trash': len(trash_list())}
+    if op == 'list':
+        path = r.get('path') or str(HOME)
+        if path == 'trash:///':
+            return trash_list()
+        p = Path(path)
+        hidden = bool(r.get('hidden'))
+        out = []
+        for c in p.iterdir():
+            if not hidden and c.name.startswith('.'):
+                continue
+            e = entry(c)
+            if e:
+                out.append(e)
+        return out
+    if op in ('mkdir', 'touch'):
+        d = Path(r['dir'])
+        t = unique(d, clean_name(r.get('name') or ('New folder' if op == 'mkdir' else 'New text document.txt')))
+        t.mkdir() if op == 'mkdir' else t.touch(exist_ok=False)
+        return str(t)
+    if op == 'rename':
+        p = Path(r['path'])
+        t = p.with_name(clean_name(r['name']))
+        if t.exists() and t != p:
+            raise ValueError('That name is already used here')
+        p.rename(t)
+        return str(t)
+    if op == 'paste':
+        d = Path(r['dir'])
+        done = []
+        for src in r.get('paths', []):
+            s = Path(src)
+            if d == s or d.is_relative_to(s) and s.is_dir():
+                raise ValueError('A folder cannot go inside itself')
+            t = unique(d, s.name) if not (r.get('mode') == 'cut' and s.parent == d) else s
+            if r.get('mode') == 'cut':
+                if s.parent != d:
+                    shutil.move(str(s), str(t))
+            elif s.is_dir():
+                shutil.copytree(s, t, symlinks=True)
+            else:
+                shutil.copy2(s, t)
+            done.append(str(t))
+        return done
+    if op == 'trash':
+        for p in r.get('paths', []):
+            gio('trash', p)
+        return {}
+    if op in ('restore', 'delete'):
+        names = set(r.get('names', []))
+        for it in trash_list():
+            if it['trash'] not in names:
+                continue
+            f = TRASH / 'files' / it['trash']
+            if op == 'restore':
+                dest = Path(it['orig']) if it['orig'] else HOME / it['n']
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(f), str(unique(dest.parent, dest.name)))
+            elif f.is_dir() and not f.is_symlink():
+                shutil.rmtree(f)
+            else:
+                f.unlink()
+            try:
+                (TRASH / 'info' / (it['trash'] + '.trashinfo')).unlink()
+            except OSError:
+                pass
+        return {}
+    if op == 'empty':
+        gio('trash', '--empty')
+        return {}
+    if op == 'info':
+        p = Path(r['path'])
+        st = p.stat()
+        size, count = st.st_size, 0
+        if p.is_dir():
+            size = 0
+            for root, dirs, files in os.walk(p):
+                count += len(dirs) + len(files)
+                for f in files:
+                    try:
+                        size += os.lstat(os.path.join(root, f)).st_size
+                    except OSError:
+                        pass
+                if count > 200000:
+                    break
+        try:
+            owner = pwd.getpwuid(st.st_uid).pw_name
+        except KeyError:
+            owner = str(st.st_uid)
+        return {'size': size, 'count': count, 'owner': owner, 'perm': stat.filemode(st.st_mode),
+                'writable': os.access(p, os.W_OK), 'mod': int(st.st_mtime * 1000)}
+    if op == 'open':
+        subprocess.Popen(['xdg-open', r['path']], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        return {}
+    raise ValueError('unknown op')
+
+
+if __name__ == '__main__':
+    try:
+        print(json.dumps({'ok': True, 'result': main()}))
+    except PermissionError:
+        print(json.dumps({'ok': False, 'error': 'You do not have permission to do that here'}))
+    except FileNotFoundError:
+        print(json.dumps({'ok': False, 'error': 'That item no longer exists'}))
+    except FileExistsError:
+        print(json.dumps({'ok': False, 'error': 'That name is already used here'}))
+    except (ValueError, RuntimeError, OSError) as e:
+        print(json.dumps({'ok': False, 'error': str(e)}))

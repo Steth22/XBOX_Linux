@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Urax Store
+Comment=Find and install apps and games from Flathub
+Exec=/usr/bin/urax-shell --window store
+Icon=uraxos-store
+Categories=System;PackageManager;
+Keywords=store;apps;install;flathub;
+StartupWMClass=uraxos-store

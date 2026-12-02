@@ -1,0 +1,124 @@
+#!/usr/bin/python3
+"""svc/store: Flathub behind the Urax Store window (runs as the signed-in user).
+
+Ops:
+  installed                -> [{id, n, size, scope}]      apps installed system-wide or for this profile
+  search {q}               -> [{id, n, d}]                Flathub catalog search (local appstream copy)
+  install {id}             -> starts the install in the background; poll with 'progress'
+  remove {id}              -> starts removing it in the background
+  progress                 -> {id: {action, pct, done, ok, error}} for running/finished jobs
+  icon {id}                -> path of the app's icon (or null)
+
+Installs go system-wide (shared by every profile) when this profile may (administrator,
+see the polkit rules); otherwise into this profile only (--user), like Windows "for me only".
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+RUN = Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp')) / 'urax-store'
+APPID = re.compile(r'^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+){2,}$')
+ICON_DIRS = ['/var/lib/flatpak/exports/share/icons/hicolor/128x128/apps', str(Path.home() / '.local/share/flatpak/exports/share/icons/hicolor/128x128/apps'),
+             '/var/lib/flatpak/appstream/flathub/x86_64/active/icons/128x128', str(Path.home() / '.local/share/flatpak/appstream/flathub/x86_64/active/icons/128x128')]
+
+
+def fp(*args, timeout=120):
+    r = subprocess.run(['flatpak', *args], capture_output=True, text=True, timeout=timeout)
+    return r.returncode, r.stdout, r.stderr
+
+
+def installed():
+    out = []
+    for scope in ('--system', '--user'):
+        code, so, _ = fp('list', scope, '--app', '--columns=application,name,size')
+        if code:
+            continue
+        for line in so.splitlines():
+            p = line.split('\t')
+            if len(p) >= 2 and p[0]:
+                out.append({'id': p[0], 'n': p[1], 'size': p[2] if len(p) > 2 else '', 'scope': scope[2:]})
+    return out
+
+
+def start_job(app_id, action):
+    if not APPID.match(app_id or ''):
+        raise ValueError('Unknown app')
+    RUN.mkdir(parents=True, exist_ok=True)
+    log = RUN / (app_id + '.log')
+    if action == 'install':
+        script = ('flatpak install -y --noninteractive --system flathub {id} || '
+                  '(flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo && '
+                  'flatpak install -y --noninteractive --user flathub {id})').format(id=app_id)
+    else:
+        script = ('flatpak uninstall -y --noninteractive --system {id} || flatpak uninstall -y --noninteractive --user {id}').format(id=app_id)
+    script += '; echo "URAX-EXIT $?"'
+    with open(log, 'w') as f:
+        f.write(f'URAX-ACTION {action}\n')
+    subprocess.Popen(['sh', '-c', f'({script}) >> "{log}" 2>&1'], start_new_session=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return {}
+
+
+def progress():
+    out = {}
+    if not RUN.is_dir():
+        return out
+    for log in RUN.glob('*.log'):
+        txt = log.read_text(errors='replace')
+        if time.time() - log.stat().st_mtime > 3600 and 'URAX-EXIT' in txt:
+            log.unlink()
+            continue
+        action = 'install' if 'URAX-ACTION install' in txt else 'remove'
+        pcts = re.findall(r'(\d{1,3})%', txt)
+        m = re.search(r'URAX-EXIT (\d+)', txt)
+        err = ''
+        if m and m.group(1) != '0':
+            lines = [l for l in txt.splitlines() if l.strip() and not l.startswith('URAX-')]
+            err = lines[-1][:200] if lines else 'Failed'
+        out[log.stem] = {'action': action, 'pct': int(pcts[-1]) if pcts else 0, 'done': bool(m),
+                         'ok': bool(m) and m.group(1) == '0', 'error': err}
+    return out
+
+
+def main():
+    r = json.load(sys.stdin)
+    op = r.get('op')
+    if op == 'installed':
+        return installed()
+    if op == 'search':
+        q = (r.get('q') or '').strip()
+        if len(q) < 2:
+            return []
+        code, so, _ = fp('search', '--columns=application,name,description', q, timeout=150)
+        res, seen = [], set()
+        for line in so.splitlines():
+            p = line.split('\t')
+            if len(p) >= 2 and p[0] not in seen and APPID.match(p[0]):
+                seen.add(p[0])
+                res.append({'id': p[0], 'n': p[1], 'd': p[2] if len(p) > 2 else ''})
+        return res[:60]
+    if op in ('install', 'remove'):
+        return start_job(r.get('id'), op)
+    if op == 'progress':
+        return progress()
+    if op == 'icon':
+        app_id = r.get('id') or ''
+        if not APPID.match(app_id):
+            return None
+        for d in ICON_DIRS:
+            p = Path(d) / (app_id + '.png')
+            if p.exists():
+                return str(p)
+        return None
+    raise ValueError('unknown op')
+
+
+if __name__ == '__main__':
+    try:
+        print(json.dumps({'ok': True, 'result': main()}))
+    except (ValueError, OSError, subprocess.TimeoutExpired) as e:
+        print(json.dumps({'ok': False, 'error': str(e)}))

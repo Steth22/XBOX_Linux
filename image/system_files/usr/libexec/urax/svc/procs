@@ -1,0 +1,250 @@
+#!/usr/bin/python3
+"""svc/procs: real numbers for the UraxOS Task Manager window (runs as the signed-in user).
+
+Ops:
+  snapshot  -> {procs: [{pid, n, user, cpu, mem, app, sys, threads}], cpu, mem: {used, total},
+                swap: {used, total}, disk: {read, write}, net: {rx, tx, name}, gpu, uptime, threads, model}
+               CPU and rates are measured between two calls (the previous sample is kept in
+               $XDG_RUNTIME_DIR), so the first call after start-up reports 0.
+  end {pid, force?}          -> ends one of this profile's processes (SIGTERM, or SIGKILL if force)
+  startup                    -> [{id, n, on, impact}] apps that start at sign-in
+  startup-set {id, on}       -> turn one on or off (a per-profile override in ~/.config/autostart)
+  services                   -> [{n, d, on}] main system services
+  service-set {n, on}        -> start/stop one (asks for the administrator through polkit)
+"""
+import json
+import os
+import pwd
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+CLK = os.sysconf('SC_CLK_TCK')
+PAGE = os.sysconf('SC_PAGE_SIZE')
+STATE = Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp')) / 'urax-procs.json'
+ME = os.getuid()
+SERVICES = [('NetworkManager', 'Network connections'), ('bluetooth', 'Bluetooth'), ('firewalld', 'Firewall'),
+            ('sshd', 'Remote login (SSH)'), ('cups', 'Printing'), ('urax-auto-update.timer', 'Automatic updates'),
+            ('fprintd', 'Fingerprint reader'), ('clamav-freshclam', 'Virus definitions'), ('flatpak-system-helper', 'App installs')]
+
+
+def read(p):
+    try:
+        return Path(p).read_text()
+    except OSError:
+        return ''
+
+
+def cpu_total():
+    f = read('/proc/stat').split('\n')[0].split()[1:]
+    v = list(map(int, f))
+    idle = v[3] + (v[4] if len(v) > 4 else 0)
+    return sum(v), idle
+
+
+def disk_bytes():
+    rd = wr = 0
+    for line in read('/proc/diskstats').splitlines():
+        p = line.split()
+        if len(p) < 10:
+            continue
+        name = p[2]
+        if name.startswith(('loop', 'ram', 'zram', 'dm-')) or (name[-1].isdigit() and not name.startswith('nvme') and not name.startswith('mmcblk')):
+            continue
+        if name.startswith(('nvme', 'mmcblk')) and 'p' in name[4:]:
+            continue
+        rd += int(p[5]) * 512
+        wr += int(p[9]) * 512
+    return rd, wr
+
+
+def net_bytes():
+    rx = tx = 0
+    for line in read('/proc/net/dev').splitlines()[2:]:
+        name, data = line.split(':', 1)
+        name = name.strip()
+        if name == 'lo' or name.startswith(('virbr', 'docker', 'veth')):
+            continue
+        d = data.split()
+        rx += int(d[0])
+        tx += int(d[8])
+    return rx, tx
+
+
+def gpu_busy():
+    for card in sorted(Path('/sys/class/drm').glob('card[0-9]')):
+        v = read(card / 'device/gpu_busy_percent').strip()
+        if v.isdigit():
+            return int(v)
+    return None
+
+
+def app_of(pid):
+    """Apps are what the desktop started as an app (systemd app-*.scope / .service);
+    everything else is a background process."""
+    cg = read(f'/proc/{pid}/cgroup')
+    return '/app.slice/' in cg and ('app-' in cg)
+
+
+def name_of(pid, comm):
+    cmd = read(f'/proc/{pid}/cmdline').split('\0')
+    # Chromium-based processes rewrite argv[0] to a whole command line: keep the program name.
+    exe = os.path.basename(cmd[0].split(' ')[0]) if cmd and cmd[0] else comm
+    if exe in ('python3', 'python', 'sh', 'bash', 'node') and len(cmd) > 1 and cmd[1]:
+        exe = os.path.basename(cmd[1])
+    if exe == 'bwrap' or comm == 'bwrap':
+        for a in cmd:
+            if a.startswith('--app=') or a.startswith('com.') or a.startswith('org.') or a.startswith('io.'):
+                return a.split('=', 1)[-1]
+    return FRIENDLY.get(exe, exe or comm)
+
+
+FRIENDLY = {'urax-shell': 'UraxOS', 'qtwebengine_dictionaries': 'UraxOS (web content)', 'QtWebEngineProcess': 'UraxOS (web content)',
+            'kwin_wayland': 'Window manager', 'plasmashell': 'Plasma', 'pipewire': 'Audio (PipeWire)', 'wireplumber': 'Audio session',
+            'steamwebhelper': 'Steam (web)', 'steam': 'Steam', 'dolphin': 'Dolphin', 'konsole': 'Terminal'}
+
+
+def snapshot():
+    now = time.monotonic()
+    total, idle = cpu_total()
+    procs, ticks = [], {}
+    users = {}
+    for d in os.listdir('/proc'):
+        if not d.isdigit():
+            continue
+        st = read(f'/proc/{d}/stat')
+        if not st:
+            continue
+        try:
+            rp = st.rindex(')')
+            comm = st[st.index('(') + 1:rp]
+            f = st[rp + 2:].split()
+            utime, stime, threads, rss = int(f[11]), int(f[12]), int(f[17]), int(f[21])
+            uid = os.stat(f'/proc/{d}').st_uid
+        except (ValueError, IndexError, OSError):
+            continue
+        if f[0] == 'Z' or rss == 0 and uid != ME:
+            continue  # zombies and kernel threads
+        ticks[d] = utime + stime
+        if uid not in users:
+            try:
+                users[uid] = pwd.getpwuid(uid).pw_name
+            except KeyError:
+                users[uid] = str(uid)
+        procs.append({'pid': int(d), 'n': name_of(d, comm), 'user': users[uid], 'mine': uid == ME,
+                      'mem': round(rss * PAGE / 1048576, 1), 'threads': threads, 'app': uid == ME and app_of(d),
+                      'sys': uid != ME, 't': ticks[d]})
+    rd, wr = disk_bytes()
+    rx, tx = net_bytes()
+    try:
+        prev = json.loads(STATE.read_text())
+    except (OSError, ValueError):
+        prev = None
+    STATE.write_text(json.dumps({'at': now, 'total': total, 'idle': idle, 'ticks': ticks, 'rd': rd, 'wr': wr, 'rx': rx, 'tx': tx}))
+    dt = (now - prev['at']) if prev else 0
+    dtot = (total - prev['total']) if prev else 0
+    ncpu = os.cpu_count() or 1
+    for p in procs:
+        old = prev['ticks'].get(str(p['pid'])) if prev else None
+        p['cpu'] = round(100 * (p['t'] - old) / dtot * ncpu / ncpu, 1) if prev and old is not None and dtot > 0 else 0.0
+        del p['t']
+    mem = {}
+    for line in read('/proc/meminfo').splitlines():
+        k, v = line.split(':', 1)
+        mem[k] = int(v.split()[0]) * 1024
+    used = mem.get('MemTotal', 0) - mem.get('MemAvailable', 0)
+    model = ''
+    for line in read('/proc/cpuinfo').splitlines():
+        if line.startswith('model name'):
+            model = line.split(':', 1)[1].strip()
+            break
+    route = read('/proc/net/route').splitlines()[1:]
+    iface = route[0].split()[0] if route else ''
+    return {
+        'procs': procs,
+        'cpu': round(100 * (1 - (idle - prev['idle']) / dtot), 1) if prev and dtot > 0 else 0.0,
+        'mem': {'used': used, 'total': mem.get('MemTotal', 0)},
+        'swap': {'used': mem.get('SwapTotal', 0) - mem.get('SwapFree', 0), 'total': mem.get('SwapTotal', 0)},
+        'disk': {'read': (rd - prev['rd']) / dt if dt else 0, 'write': (wr - prev['wr']) / dt if dt else 0},
+        'net': {'rx': (rx - prev['rx']) / dt if dt else 0, 'tx': (tx - prev['tx']) / dt if dt else 0, 'name': iface},
+        'gpu': gpu_busy(), 'uptime': float(read('/proc/uptime').split()[0] or 0),
+        'threads': sum(p['threads'] for p in procs), 'model': model, 'cores': ncpu,
+    }
+
+
+def autostart_entries():
+    dirs = [Path('/etc/xdg/autostart'), Path.home() / '.config/autostart']
+    out = {}
+    for d in dirs:
+        for f in sorted(d.glob('*.desktop')) if d.is_dir() else []:
+            kv = {}
+            for line in read(f).splitlines():
+                if '=' in line and not line.startswith('#'):
+                    k, v = line.split('=', 1)
+                    kv.setdefault(k.strip(), v.strip())
+            out[f.name] = (f, kv)
+    items = []
+    for name, (f, kv) in out.items():
+        if kv.get('NoDisplay') == 'true' and name not in ('steam.desktop',):
+            continue
+        if 'KDE' in kv.get('NotShowIn', '') or (kv.get('OnlyShowIn') and 'KDE' not in kv.get('OnlyShowIn')):
+            continue
+        on = kv.get('Hidden') != 'true' and kv.get('X-GNOME-Autostart-enabled', 'true') != 'false'
+        items.append({'id': name, 'n': kv.get('Name', name[:-8]), 'on': on, 'impact': 'Not measured'})
+    return items
+
+
+def main():
+    r = json.load(sys.stdin)
+    op = r.get('op')
+    if op == 'snapshot':
+        return snapshot()
+    if op == 'end':
+        pid = int(r['pid'])
+        if pid <= 1 or os.stat(f'/proc/{pid}').st_uid != ME:
+            raise ValueError('This is a system process and cannot be ended')
+        os.kill(pid, signal.SIGKILL if r.get('force') else signal.SIGTERM)
+        return {}
+    if op == 'startup':
+        return autostart_entries()
+    if op == 'startup-set':
+        name = Path(r['id']).name
+        if not name.endswith('.desktop'):
+            raise ValueError('Unknown app')
+        mine = Path.home() / '.config/autostart' / name
+        src = mine if mine.exists() else Path('/etc/xdg/autostart') / name
+        lines = [l for l in read(src).splitlines() if not l.startswith('Hidden=')]
+        lines.append('Hidden=' + ('false' if r.get('on') else 'true'))
+        mine.parent.mkdir(parents=True, exist_ok=True)
+        mine.write_text('\n'.join(lines) + '\n')
+        return {}
+    if op == 'services':
+        out = []
+        for n, d in SERVICES:
+            code = subprocess.run(['systemctl', 'is-active', '--quiet', n]).returncode
+            exists = subprocess.run(['systemctl', 'cat', n], capture_output=True).returncode == 0
+            if exists:
+                out.append({'n': n, 'd': d, 'on': code == 0})
+        return out
+    if op == 'service-set':
+        n = r['n']
+        if n not in [s[0] for s in SERVICES]:
+            raise ValueError('Unknown service')
+        code = subprocess.run(['systemctl', 'start' if r.get('on') else 'stop', n], capture_output=True, timeout=120).returncode
+        if code:
+            raise ValueError('Only the administrator profile can change this service')
+        return {}
+    raise ValueError('unknown op')
+
+
+if __name__ == '__main__':
+    try:
+        print(json.dumps({'ok': True, 'result': main()}))
+    except ProcessLookupError:
+        print(json.dumps({'ok': False, 'error': 'That process has already ended'}))
+    except PermissionError:
+        print(json.dumps({'ok': False, 'error': 'You do not have permission to end that process'}))
+    except (ValueError, OSError, KeyError) as e:
+        print(json.dumps({'ok': False, 'error': str(e)}))

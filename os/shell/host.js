@@ -82,7 +82,7 @@
   LIB.splice(0, LIB.length);
   GAL.splice(0, GAL.length);
   // Library > Add app: the real app store instead of the design's sample list.
-  libAddApp = () => U.launch('flatpak run io.github.kolunmi.Bazaar || plasma-discover');
+  libAddApp = () => U.launch('urax-shell --window store');
   let appsSig = '';
   function applyApps(list) {
     if (!Array.isArray(list)) return;
@@ -113,7 +113,7 @@
     if (brave) tiles.push(Object.assign({}, TPL.find(a => a.i === 'brave') || { n: 'Brave', s: 'Web browser', i: 'web', c: ['#fb542b', '#7a1f0f'] }, { exec: brave.exec }));
     else if (ff) tiles.push({ n: 'Firefox', s: 'Web browser', exec: ff.exec, i: 'web', c: ['#ff7a3d', '#7a2a8a'], bg: 'radial-gradient(70% 60% at 70% 30%,#ff7a3d55,transparent 70%),linear-gradient(160deg,#2a1430,#0b0d14 75%)' });
     const fm = by('dolphin');
-    if (fm) tiles.push({ n: 'Files', s: 'Your files', exec: fm.exec, i: 'files', c: ['#4FB3F6', '#1d5a8a'], bg: 'radial-gradient(70% 60% at 50% 30%,#4FB3F655,transparent 70%),linear-gradient(160deg,#10243a,#0b0d14 75%)' });
+    if (fm) tiles.push({ n: 'Files', s: 'Your files', exec: 'urax-shell --window files', i: 'files', c: ['#4FB3F6', '#1d5a8a'], bg: 'radial-gradient(70% 60% at 50% 30%,#4FB3F655,transparent 70%),linear-gradient(160deg,#10243a,#0b0d14 75%)' });
     tiles.push(TPL.find(a => a.i === 'lib'), TPL.find(a => a.i === 'pc'));
     apps.splice(0, apps.length, ...tiles.filter(Boolean));
     track.innerHTML = '';

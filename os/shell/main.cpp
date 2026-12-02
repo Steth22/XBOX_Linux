@@ -149,7 +149,12 @@ int main(int argc, char *argv[]) {
     addScript(page, "urax-i18n", readFile(uiDir + "/host-i18n.js"), QWebEngineScript::DocumentReady);
     addScript(page, "urax-host", readFile(uiDir + host), QWebEngineScript::DocumentReady);
     if (desktop) addScript(page, "urax-desk", readFile(uiDir + "/host-desk.js"), QWebEngineScript::DocumentReady);
-    if (appwin) addScript(page, "urax-win", readFile(uiDir + "/host-win.js"), QWebEngineScript::DocumentReady);
+    if (appwin) {
+      addScript(page, "urax-files", readFile(uiDir + "/host-files.js"), QWebEngineScript::DocumentReady);
+      addScript(page, "urax-taskmgr", readFile(uiDir + "/host-taskmgr.js"), QWebEngineScript::DocumentReady);
+      addScript(page, "urax-store", readFile(uiDir + "/host-store.js"), QWebEngineScript::DocumentReady);
+      addScript(page, "urax-win", readFile(uiDir + "/host-win.js"), QWebEngineScript::DocumentReady);
+    }
     page->load(QUrl::fromLocalFile(uiDir + "/index.html"));
     return view;
   };
@@ -205,7 +210,7 @@ int main(int argc, char *argv[]) {
     view->appWindow = true;
     // window.close() in the page (the design window's own Close) closes this window only.
     QObject::connect(view->page(), &QWebEnginePage::windowCloseRequested, view, &QWidget::close);
-    static const QHash<QString, QString> titles = {{"settings", "Settings"}};
+    static const QHash<QString, QString> titles = {{"settings", "Settings"}, {"files", "Files"}, {"taskmgr", "Task Manager"}, {"store", "Urax Store"}};
     view->setWindowTitle(titles.value(winName, "UraxOS"));
     view->resize(1280, 720);
     view->show();

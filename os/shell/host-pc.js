@@ -21,13 +21,13 @@
 
   // ---- real apps behind the design's app keys ----
   const REAL = {
-    files: { exec: 'dolphin', app: 'org.kde.dolphin' },
+    files: { exec: 'urax-shell --window files', app: 'uraxos-files' },  // our Files window (real files)
     brave: { exec: 'firefox', app: 'firefox', n: 'Firefox' },
     steam: { exec: 'steam', app: 'steam' },
     term: { exec: 'konsole', app: 'org.kde.konsole' },
     // Our own Settings (the design's window, wired to the real system like Console Mode).
     settings: { exec: 'urax-shell --window settings', app: 'uraxos-settings' },
-    taskmgr: { exec: 'plasma-systemmonitor', app: 'org.kde.plasma-systemmonitor' },
+    taskmgr: { exec: 'urax-shell --window taskmgr', app: 'uraxos-taskmgr' },  // our Task Manager (real numbers)
     notes: { exec: 'kwrite', app: 'org.kde.kwrite' },
     photos: { exec: 'gwenview', app: 'org.kde.gwenview' }
   };
@@ -42,8 +42,22 @@
   PSTART.splice(0, PSTART.length, ...PSTART.filter(k => !missing.includes(k)));
   PAPPS.console.open = () => U.consoleMode();
   DESK.forEach(d => { if (d.app === 'brave') d.n = 'Firefox'; });
-  DESK[0].f = () => U.spawn('dolphin /');
-  DESK[1].f = () => U.spawn('dolphin trash:/');
+  DESK[0].f = () => U.spawn('urax-shell --window files --page pc');
+  DESK[1].f = () => U.spawn('urax-shell --window files --page trash');
+
+  // UraxOS app icons (usr/share/icons/hicolor/*/apps/uraxos-*.png) on the desktop, taskbar
+  // and Start, instead of the design's flat glyph tiles.
+  const UXICON = { files: 'files', settings: 'settings', taskmgr: 'taskmgr', store: 'store', brave: 'browser',
+    steam: 'steam', console: 'console', thispc: 'thispc', trashbin: 'trash' };
+  const iconUrl = n => 'file:///usr/share/icons/hicolor/256x256/apps/uraxos-' + n + '.png';
+  document.head.insertAdjacentHTML('beforeend', '<style>.pai.uxi{background:none!important;box-shadow:none!important;border-radius:0;overflow:visible}.pai.uxi img{width:100%;height:100%;object-fit:contain}</style>');
+  const _appIco = appIco;
+  appIco = function (id, cls) { return UXICON[id] ? '<span class="pai uxi ' + (cls || '') + '"><img src="' + iconUrl(UXICON[id]) + '" alt=""></span>' : _appIco(id, cls); };
+  // This PC and Trash become app entries so they get their icons too.
+  PAPPS.thispc = { n: 'This PC', c: ['#4A6A8F', '#1E2E45'], i: 'pc', open: DESK[0].f };
+  PAPPS.trashbin = { n: 'Trash', c: ['#3A4458', '#161C28'], i: 'trash', open: DESK[1].f };
+  DESK[0].app = 'thispc';
+  DESK[1].app = 'trashbin';
 
   // Built-in design windows become the real apps.
   pcExplorer = () => openApp('files');
@@ -80,12 +94,16 @@
   // Urax Store: the Flathub catalog through the store app that is installed (Bazaar on
   // Bazzite, else KDE Discover). Our own store window is a later step.
   const FLAT = { brave: ['com.brave.Browser', 'Brave'], discord: ['com.discordapp.Discord', 'Discord'], calc: ['org.kde.kcalc', 'Calculator'],
-    store: ['io.github.kolunmi.Bazaar', 'Urax Store'] };
-  REAL.store = { exec: 'plasma-discover', app: 'org.kde.discover', n: 'Urax Store' };
+  };
+  REAL.store = { exec: 'urax-shell --window store', app: 'uraxos-store', n: 'Urax Store' };  // our store (real Flathub)
   PAPPS.store.open = () => openApp('store');
   const sm = missing.indexOf('store');
   if (sm >= 0) { missing.splice(sm, 1); if (!PSTART.includes('store')) PSTART.push('store'); }
-  U.apps(list => {
+  // The browser icon/tile only exists while a browser is installed (Brave from first boot,
+  // or Firefox as RPM/Flatpak); before that it would open nothing.
+  const deskBrowser = DESK.find(d => d.app === 'brave');
+  function applyFlat(list) {
+    list = list || [];
     Object.keys(FLAT).forEach(k => {
       const [id, n] = FLAT[k];
       if (!(list || []).some(x => (x.exec || '').includes(id))) return;
@@ -98,9 +116,30 @@
         if (!PSTART.includes(k)) PSTART.push(k);
       }
     });
-    if (REAL.brave.app === 'com.brave.Browser') DESK.forEach(d => { if (d.app === 'brave') d.n = 'Brave'; });
-    if (SURF === 'bar') pcTaskbar();
-  });
+    const has = id => list.some(x => (x.exec || '').includes(id));
+    const ffRpm = list.some(x => (x.exec || '').split(' ')[0] === 'firefox');
+    if (REAL.brave.app !== 'com.brave.Browser') {
+      if (has('org.mozilla.firefox')) REAL.brave = { exec: 'flatpak run org.mozilla.firefox', app: 'org.mozilla.firefox', n: 'Firefox' };
+      else if (ffRpm) REAL.brave = { exec: 'firefox', app: 'firefox', n: 'Firefox' };
+      else REAL.brave = { exec: '', app: '-none-', n: 'Browser', none: 1 };  // keeps keyOf()/Start lookups safe
+    }
+    const browser = !REAL.brave.none;
+    if (browser) {
+      PAPPS.brave.n = REAL.brave.n;
+      PAPPS.brave.open = () => openApp('brave');
+      if (deskBrowser) { deskBrowser.n = REAL.brave.n; if (!DESK.includes(deskBrowser)) DESK.splice(3, 0, deskBrowser); }
+      if (!PSTART.includes('brave')) PSTART.push('brave');
+    } else {
+      PAPPS.brave.open = () => toast('No web browser is installed yet');
+      const di = DESK.indexOf(deskBrowser);
+      if (di >= 0) DESK.splice(di, 1);
+      PIN = PIN.filter(k => k !== 'brave');
+      PSTART.splice(0, PSTART.length, ...PSTART.filter(k => k !== 'brave'));
+    }
+    if (SURF === 'bar') pcTaskbar(); else pcIcons();
+  }
+  U.apps(applyFlat);
+  setInterval(() => U.apps(applyFlat), 30000);  // apps installed later (first-boot Flathub apps)
 
   // Extra installed apps (flatpak, desktop files) appear in Start too.
   U.apps(list => {
@@ -376,7 +415,7 @@
   const fileUrl2 = p => 'file://' + p.split('/').map(encodeURIComponent).join('/');
   let lastWall = '';
   // The UraxOS wallpaper until the profile picks its own (Personalization or Gallery).
-  const DEFAULT_WALL = '/usr/share/uraxos/wallpapers/urax-default.webp';
+  const DEFAULT_WALL = '/usr/share/uraxos/wallpapers/urax-default.png';
   function applyLook() {
     U.svc('session', { op: 'prefs-get' }).then(r => {
       const p = (r.ok && r.result) || {};

@@ -1,0 +1,191 @@
+// UraxOS Files: the design's File Explorer window on the real file system (svc/files).
+// Loaded in app windows (urax-shell --window files); same look as the design's simulator,
+// but every folder, thumbnail, copy, move, rename and delete is real.
+(function () {
+  if (!window.urax || window.urax.mode() !== 'window') return;
+  const U = window.urax;
+  const fsv = (op, x) => U.svc('files', Object.assign({ op }, x || {}));
+  const fileUrl = p => 'file://' + p.split('/').map(encodeURIComponent).join('/');
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const ICO = k => PI[{ dir: 'folder', file: 'doc' }[k] || k] || PI.doc;
+  const KIND = { dir: 'Folder', txt: 'Text document', img: 'Image', vid: 'Video', mus: 'Audio', zip: 'Archive', app: 'App package', doc: 'Document', file: 'File' };
+  const size = b => b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).toFixed(0) + ' KB' : b < 1073741824 ? (b / 1048576).toFixed(1) + ' MB' : (b / 1073741824).toFixed(1) + ' GB';
+  const date = t => { const d = new Date(t); return d.toLocaleDateString('en-GB') + ' ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); };
+  const base = p => p.replace(/\/+$/, '').split('/').pop() || '/';
+  const parent = p => p === '/' ? null : (p.replace(/\/+$/, '').split('/').slice(0, -1).join('/') || '/');
+  let PLACES = null, clip = null;
+  document.head.insertAdjacentHTML('beforeend', '<style>.uxprops{display:grid;grid-template-columns:160px 1fr;gap:10px 18px;margin:6px 0 4px;font-size:22px}.uxprops dt{color:var(--muted)}.uxprops dd{margin:0;word-break:break-all}</style>');
+
+  pcExplorer = function (start) {
+    const st = { loc: null, items: [], back: [], fwd: [], sel: new Set(), view: 'grid', sort: 'name', q: '', ren: null, busy: false, hidden: false };
+    let w;
+    w = pcWin({ app: 'files', t: 'Files', w: 1180, h: 700, render: ww => { w = ww; init(); } });
+
+    function init() {
+      fsv('places').then(r => {
+        PLACES = r.ok ? r.result : { home: '/', folders: [], drives: [], trash: 0 };
+        go(start === 'pc' ? 'pc' : start === 'trash' ? 'trash:///' : PLACES.home, true);
+      });
+    }
+    function go(loc, noHistory) {
+      if (!noHistory && st.loc) { st.back.push(st.loc); st.fwd = []; }
+      st.loc = loc; st.sel.clear(); st.q = ''; st.ren = null;
+      load();
+    }
+    function load() {
+      if (st.loc === 'pc') { fsv('places').then(r => { if (r.ok) PLACES = r.result; st.items = []; draw(); }); return; }
+      st.busy = true; draw();
+      fsv('list', { path: st.loc, hidden: st.hidden }).then(r => {
+        st.busy = false;
+        if (!r.ok) { toast(r.error); st.items = []; } else st.items = r.result;
+        draw();
+      });
+    }
+    function items() {
+      let a = st.items.slice();
+      if (st.q) a = a.filter(x => x.n.toLowerCase().includes(st.q.toLowerCase()));
+      const k = st.sort;
+      a.sort((x, y) => (y.dir - x.dir) || (k === 'date' ? y.mod - x.mod : k === 'size' ? y.size - x.size : k === 'type' ? x.kind.localeCompare(y.kind) : x.n.localeCompare(y.n, undefined, { numeric: true, sensitivity: 'base' })));
+      return a;
+    }
+    const sel = () => items().filter(x => st.sel.has(x.path));
+    const inTrash = () => st.loc === 'trash:///';
+    const title = () => st.loc === 'pc' ? 'This PC' : inTrash() ? 'Trash' : st.loc === PLACES.home ? 'Home' : base(st.loc);
+
+    function crumbs() {
+      if (st.loc === 'pc' || inTrash()) return [['This PC', 'pc']].concat(inTrash() ? [['Trash', 'trash:///']] : []);
+      const out = [];
+      const home = PLACES.home;
+      let p = st.loc;
+      while (p) {
+        out.unshift([p === home ? 'Home' : p === '/' ? 'System' : base(p), p]);
+        if (p === home) break;
+        p = parent(p);
+      }
+      return out;
+    }
+
+    function draw() {
+      if (!w || !PLACES) return;
+      const B = w.body, it = items(), s = sel(), path = crumbs();
+      pcTitle(w, title() + ' — Files');
+      const side = [['Home', PLACES.home, 'home']].concat(PLACES.folders.map(f => [f.n, f.path, { Desktop: 'desk', Documents: 'doc', Downloads: 'dl', Pictures: 'img', Music: 'mus', Videos: 'vid' }[f.n] || 'folder']),
+        [null, ['This PC', 'pc', 'pc']], PLACES.drives.filter(d => d.removable).map(d => [d.n, d.path, 'usb']), [['Trash', 'trash:///', 'trash']]);
+      const canPaste = clip && st.loc !== 'pc' && !inTrash();
+      B.innerHTML = '<div class="fxb"><div class="fxn"><button data-x="back"' + (st.back.length ? '' : ' disabled') + '>' + PSV(PI.back) + '</button><button data-x="fwd"' + (st.fwd.length ? '' : ' disabled') + '>' + PSV(PI.fwd) + '</button><button data-x="up"' + (st.loc !== 'pc' && !inTrash() && parent(st.loc) ? '' : ' disabled') + '>' + PSV(PI.up) + '</button><button data-x="ref">' + PSV(PI.refresh) + '</button></div>'
+        + '<div class="fxa">' + path.map((p, k) => '<span data-p="' + k + '">' + esc(p[0]) + '</span>').join('<i>›</i>') + '</div>'
+        + '<div class="fxs">' + PSV(PI.search) + '<input placeholder="Search ' + esc(title()) + '" value="' + esc(st.q) + '"></div></div>'
+        + '<div class="fxt">' + (st.loc === 'pc' ? '' : inTrash()
+          ? '<button data-x="restore"' + (s.length ? '' : ' disabled') + '>' + PSV(PI.restore) + 'Restore</button><button data-x="del"' + (s.length ? '' : ' disabled') + '>' + PSV(PI.trash) + 'Delete permanently</button><button data-x="empty"' + (st.items.length ? '' : ' disabled') + '>Empty Trash</button>'
+          : '<button data-x="new">' + PSV(PI.plus) + 'New folder</button><button data-x="newt">' + PSV(PI.txt) + 'New file</button><i></i><button data-x="cut"' + (s.length ? '' : ' disabled') + '>' + PSV(PI.cut) + '</button><button data-x="copy"' + (s.length ? '' : ' disabled') + '>' + PSV(PI.copy) + '</button><button data-x="paste"' + (canPaste ? '' : ' disabled') + '>' + PSV(PI.paste) + '</button><button data-x="ren"' + (s.length === 1 ? '' : ' disabled') + '>' + PSV(PI.rename) + '</button><button data-x="del"' + (s.length ? '' : ' disabled') + '>' + PSV(PI.trash) + '</button>')
+        + (st.loc === 'pc' ? '' : '<i></i><button data-x="sort">Sort: ' + st.sort + '</button><button data-x="view">' + PSV(st.view === 'grid' ? PI.list : PI.grid) + (st.view === 'grid' ? 'List' : 'Grid') + '</button>') + '</div>'
+        + '<div class="fxm"><div class="fxside">' + side.map(x => x ? '<div class="fxsi' + (x[1] === st.loc ? ' on' : '') + '" data-s="' + esc(x[1]) + '">' + PSV(PI[x[2]] || PI.folder) + '<span>' + esc(x[0]) + '</span></div>' : '<div class="fxsep"></div>').join('') + '</div>'
+        + '<div class="fxc ' + st.view + '">' + (st.loc === 'pc'
+          ? '<div class="fxdrv">' + PLACES.drives.map(d => '<div class="fxd" data-d="' + esc(d.path) + '">' + PSV(PI[d.removable ? 'usb' : d.n === 'Home' ? 'home' : 'drive']) + '<span><b>' + esc(d.n) + '</b><small>' + esc(d.path) + '</small><i class="fxbar"><b style="width:' + Math.round(100 * d.used / Math.max(1, d.total)) + '%"></b></i><small>' + size(d.used) + ' used of ' + size(d.total) + '</small></span></div>').join('') + '</div>'
+          : st.busy ? '<div class="pse">Loading…</div>'
+          : (st.view === 'list' ? '<div class="fxh"><span>Name</span><span>Date modified</span><span>Type</span><span>Size</span></div>' : '')
+            + (it.length ? it.map((x, i) => '<div class="fxi' + (st.sel.has(x.path) ? ' on' : '') + '" data-i="' + i + '">'
+              + (x.kind === 'img' ? '<span class="fxth" style="background-image:url(\'' + fileUrl(x.path).replace(/'/g, '%27') + '\')"></span>' : '<span class="fxic t' + x.kind + '">' + PSV(ICO(x.kind)) + '</span>')
+              + (st.ren === x.path ? '<input class="fxr" value="' + esc(x.n) + '">' : '<span class="fxl">' + esc(x.n) + '</span>')
+              + (st.view === 'list' ? '<span>' + date(x.mod) + '</span><span>' + (KIND[x.kind] || 'File') + '</span><span>' + (x.dir ? '' : size(x.size)) + '</span>' : '') + '</div>').join('')
+              : '<div class="pse">' + (st.q ? 'No items match “' + esc(st.q) + '”' : inTrash() ? 'Trash is empty' : 'This folder is empty') + '</div>'))
+        + '</div>' + (s.length === 1 ? '<div class="fxp">' + (s[0].kind === 'img' ? '<div class="fxpi" style="background-image:url(\'' + fileUrl(s[0].path).replace(/'/g, '%27') + '\')"></div>' : '<div class="fxpc">' + PSV(ICO(s[0].kind)) + '</div>')
+          + '<b>' + esc(s[0].n) + '</b><small>' + (KIND[s[0].kind] || 'File') + '</small><dl>' + (s[0].dir ? '' : '<dt>Size</dt><dd>' + size(s[0].size) + '</dd>') + '<dt>Modified</dt><dd>' + date(s[0].mod) + '</dd>' + (s[0].orig ? '<dt>From</dt><dd>' + esc(s[0].orig) + '</dd>' : '') + '</dl></div>' : '') + '</div>'
+        + '<div class="fxst"><span>' + (st.loc === 'pc' ? PLACES.drives.length + ' drives' : it.length + ' items') + (s.length ? ' • ' + s.length + ' selected' : '') + '</span>' + (clip ? '<span>' + clip.paths.length + ' item(s) on clipboard (' + clip.mode + ')</span>' : '') + '</div>';
+
+      B.querySelectorAll('[data-x]').forEach(b => b.onclick = e => { e.stopPropagation(); act(b.dataset.x); });
+      B.querySelectorAll('[data-p]').forEach(x => x.onclick = () => { const p = path[+x.dataset.p][1]; if (p !== st.loc) go(p); });
+      B.querySelectorAll('[data-s]').forEach(x => x.onclick = () => { if (x.dataset.s !== st.loc) go(x.dataset.s); });
+      B.querySelectorAll('[data-d]').forEach(x => x.onclick = x.ondblclick = () => go(x.dataset.d));
+      const si = B.querySelector('.fxs input');
+      si.oninput = () => { st.q = si.value; const p = si.selectionStart; draw(); const n = w.body.querySelector('.fxs input'); n.focus(); n.setSelectionRange(p, p); };
+      si.onkeydown = e => e.stopPropagation();
+      const fc = B.querySelector('.fxc');
+      fc.onclick = e => { if (!e.target.closest('.fxi')) { st.sel.clear(); draw(); } };
+      fc.oncontextmenu = e => {
+        if (e.target.closest('.fxi') || st.loc === 'pc') return;
+        e.preventDefault(); e.stopPropagation(); st.sel.clear(); draw();
+        pcCtx(e, inTrash() ? [{ t: 'Empty Trash', ic: 'trash', f: () => act('empty') }]
+          : [{ t: 'New folder', ic: 'folder', f: () => act('new') }, { t: 'New text document', ic: 'txt', f: () => act('newt') }, { sep: 1 },
+            { t: 'Paste', ic: 'paste', k: 'Ctrl+V', dis: !clip, f: () => act('paste') }, { t: 'Sort by: ' + st.sort, f: () => act('sort') },
+            { t: st.view === 'grid' ? 'List view' : 'Grid view', f: () => act('view') }, { t: st.hidden ? 'Hide hidden files' : 'Show hidden files', f: () => { st.hidden = !st.hidden; load(); } },
+            { sep: 1 }, { t: 'Open in Terminal', ic: 'term', f: () => U.spawn("konsole --workdir '" + st.loc.replace(/'/g, "'\\''") + "'") },
+            { t: 'Properties', ic: 'info', f: () => props({ path: st.loc, n: title(), dir: true, kind: 'dir' }) }]);
+      };
+      B.querySelectorAll('.fxi').forEach(d => {
+        const x = it[+d.dataset.i];
+        d.onclick = e => { e.stopPropagation(); if (e.ctrlKey) { st.sel.has(x.path) ? st.sel.delete(x.path) : st.sel.add(x.path); } else if (e.shiftKey && st.sel.size) { const a = it.findIndex(q => st.sel.has(q.path)), b = it.indexOf(x); it.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(q => st.sel.add(q.path)); } else { st.sel.clear(); st.sel.add(x.path); } draw(); };
+        d.ondblclick = () => open(x);
+        d.oncontextmenu = e => {
+          e.preventDefault(); e.stopPropagation();
+          if (!st.sel.has(x.path)) { st.sel.clear(); st.sel.add(x.path); draw(); }
+          pcCtx(e, inTrash() ? [{ t: 'Restore', ic: 'restore', f: () => act('restore') }, { t: 'Delete permanently', ic: 'trash', f: () => act('del') }]
+            : [{ t: 'Open', f: () => open(x) }, { sep: 1 }, { t: 'Cut', ic: 'cut', k: 'Ctrl+X', f: () => act('cut') }, { t: 'Copy', ic: 'copy', k: 'Ctrl+C', f: () => act('copy') },
+              { t: 'Rename', ic: 'rename', k: 'F2', f: () => act('ren') }, { t: 'Delete', ic: 'trash', k: 'Del', f: () => act('del') }, { sep: 1 }, { t: 'Properties', ic: 'info', f: () => props(x) }]);
+        };
+      });
+      const r = B.querySelector('.fxr');
+      if (r) {
+        r.focus(); r.setSelectionRange(0, r.value.replace(/\.[^.]+$/, '').length || r.value.length);
+        const commit = () => {
+          if (st.ren == null) return;
+          const old = st.ren, v = r.value.trim(); st.ren = null;
+          if (!v || v === base(old)) { draw(); return; }
+          fsv('rename', { path: old, name: v }).then(x => { if (!x.ok) toast(x.error); else { st.sel.clear(); st.sel.add(x.result); } load(); });
+        };
+        r.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') commit(); else if (e.key === 'Escape') { st.ren = null; draw(); } };
+        r.onblur = commit;
+      }
+    }
+
+    function open(x) {
+      if (inTrash()) { props(x); return; }
+      if (x.dir) go(x.path); else fsv('open', { path: x.path });
+    }
+    function props(x) {
+      fsv('info', { path: x.path }).then(r => {
+        const i = r.ok ? r.result : {};
+        dgOpen({ t: x.n + ' properties', html: () => '<dl class="uxprops">' + [['Type', KIND[x.kind] || 'File'], ['Location', esc(parent(x.path) || '/')],
+          ['Size', i.size != null ? size(i.size) + (x.dir ? ' • ' + i.count + ' items' : '') : '—'], ['Modified', i.mod ? date(i.mod) : '—'],
+          ['Owner', esc(i.owner || '—')], ['Permissions', esc(i.perm || '—') + (i.writable === false ? ' (read only)' : '')]].map(p => '<dt>' + p[0] + '</dt><dd>' + p[1] + '</dd>').join('') + '</dl>',
+          btns: [{ t: 'OK', f() { dgClose(); } }] });
+      });
+    }
+    const done = r => { if (!r.ok) toast(r.error); load(); return r; };
+    function act(a) {
+      const s = sel(), paths = s.map(x => x.path);
+      if (a === 'back' && st.back.length) { st.fwd.push(st.loc); st.loc = st.back.pop(); st.sel.clear(); load(); }
+      else if (a === 'fwd' && st.fwd.length) { st.back.push(st.loc); st.loc = st.fwd.pop(); st.sel.clear(); load(); }
+      else if (a === 'up') { const p = parent(st.loc); if (p && st.loc !== 'pc' && !inTrash()) go(p); }
+      else if (a === 'ref') load();
+      else if (a === 'new' || a === 'newt') fsv(a === 'new' ? 'mkdir' : 'touch', { dir: st.loc }).then(r => { if (!r.ok) { toast(r.error); return; } st.sel.clear(); st.sel.add(r.result); st.ren = r.result; load(); });
+      else if (a === 'cut' || a === 'copy') { if (!paths.length) return; clip = { mode: a, paths }; toast(paths.length + ' item(s) ' + (a === 'cut' ? 'cut' : 'copied')); draw(); }
+      else if (a === 'paste') { if (!clip || st.loc === 'pc' || inTrash()) return; const c = clip; toast('Pasting…'); fsv('paste', { mode: c.mode, paths: c.paths, dir: st.loc }).then(r => { if (r.ok && c.mode === 'cut') clip = null; done(r); }); }
+      else if (a === 'ren') { if (s.length === 1 && !inTrash()) { st.ren = s[0].path; draw(); } }
+      else if (a === 'del') {
+        if (!s.length) return;
+        if (inTrash()) dgOpen({ t: 'Delete permanently?', x: s.length + ' item(s) will be deleted. This cannot be undone.', btns: [
+          { t: 'Delete', f() { dgClose(); fsv('delete', { names: s.map(x => x.trash) }).then(done); } }, { t: 'Cancel', dn: 1, f() { dgClose(); } }] });
+        else fsv('trash', { paths }).then(r => { if (r.ok) toast(paths.length + ' item(s) moved to Trash'); done(r); });
+      }
+      else if (a === 'restore') { if (s.length) fsv('restore', { names: s.map(x => x.trash) }).then(r => { if (r.ok) toast('Restored'); done(r); }); }
+      else if (a === 'empty') { if (st.items.length) dgOpen({ t: 'Empty Trash?', x: st.items.length + ' item(s) will be deleted permanently.', btns: [
+          { t: 'Empty Trash', f() { dgClose(); fsv('empty').then(done); } }, { t: 'Cancel', dn: 1, f() { dgClose(); } }] }); }
+      else if (a === 'sort') { st.sort = { name: 'date', date: 'size', size: 'type', type: 'name' }[st.sort]; draw(); }
+      else if (a === 'view') { st.view = st.view === 'grid' ? 'list' : 'grid'; draw(); }
+      else if (a === 'selall') { items().forEach(x => st.sel.add(x.path)); draw(); }
+      else if (a === 'open') { if (s[0]) open(s[0]); }
+    }
+    // Windows-style keys inside the window.
+    addEventListener('keydown', e => {
+      if (!w || dgOn || (e.target.closest && e.target.closest('input,textarea'))) return;
+      const k = e.key.toLowerCase(), c = e.ctrlKey || e.metaKey;
+      const m = c && k === 'c' ? 'copy' : c && k === 'x' ? 'cut' : c && k === 'v' ? 'paste' : c && k === 'a' ? 'selall'
+        : k === 'delete' ? 'del' : k === 'f2' ? 'ren' : k === 'f5' ? 'ref' : k === 'enter' ? 'open' : k === 'backspace' || (e.altKey && k === 'arrowup') ? 'up'
+        : e.altKey && k === 'arrowleft' ? 'back' : e.altKey && k === 'arrowright' ? 'fwd' : null;
+      if (!m) return;
+      e.preventDefault(); e.stopPropagation(); act(m);
+    }, true);
+    return w;
+  };
+})();

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+Comment=Browse and manage your files
+Exec=/usr/bin/urax-shell --window files
+Icon=uraxos-files
+Categories=System;FileTools;FileManager;
+Keywords=files;folders;explorer;
+StartupWMClass=uraxos-files

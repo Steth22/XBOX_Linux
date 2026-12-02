@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Task Manager
+Comment=See and end running apps, check performance
+Exec=/usr/bin/urax-shell --window taskmgr
+Icon=uraxos-taskmgr
+Categories=System;Monitor;
+Keywords=task manager;processes;performance;end task;
+StartupWMClass=uraxos-taskmgr

@@ -10,6 +10,9 @@ _launch=Meta+.\tMeta+Ctrl+Alt+Shift+Space,Meta+.\tMeta+Ctrl+Alt+Shift+Space,Emoj
 _launch=Meta+E
 
 [services][org.kde.plasma-systemmonitor.desktop]
+_launch=none
+
+[services][uraxos-taskmgr.desktop]
 _launch=Ctrl+Shift+Esc
 
 [services][urax-clipboard.desktop]
