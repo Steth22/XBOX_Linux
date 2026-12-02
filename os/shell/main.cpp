@@ -64,6 +64,11 @@ int main(int argc, char *argv[]) {
     qputenv("QT_QUICK_BACKEND", "software");
     if (!qEnvironmentVariableIsSet("QTWEBENGINE_CHROMIUM_FLAGS")) qputenv("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu");
   }
+  // The greeter runs under greetd's confined login context, where Chromium cannot set up
+  // its zygote/namespace sandbox and aborts. It only shows bundled local pages (no web
+  // content), so it runs without the Chromium sandbox; user sessions keep the sandbox.
+  for (int i = 1; i < argc; ++i)
+    if (qstrcmp(argv[i], "--greeter") == 0) qputenv("QTWEBENGINE_DISABLE_SANDBOX", "1");
   QApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
   qputenv("QTWEBENGINE_CHROMIUM_FLAGS", qgetenv("QTWEBENGINE_CHROMIUM_FLAGS") + " --autoplay-policy=no-user-gesture-required");
   QApplication app(argc, argv);
