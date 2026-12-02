@@ -57,7 +57,11 @@ jobs:
 
       - name: Free disk space (the base image is large)
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          # The NVIDIA base image is several GB larger; clear everything the build does not use.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/share/boost \
+            /usr/share/swift /usr/local/.ghcup /usr/local/share/powershell /usr/local/share/chromium /usr/local/lib/node_modules
+          sudo docker system prune -af >/dev/null 2>&1 || true
+          sudo apt-get clean
           df -h /
 
       - name: Decide channel and version
@@ -84,7 +88,9 @@ jobs:
             -t ${{ steps.meta.outputs.ref }}:${{ steps.meta.outputs.channel }} \
             -t ${{ steps.meta.outputs.ref }}:${{ steps.meta.outputs.version }} . 2>&1 | tee /tmp/build.log; then
             # Put the end of the log in an annotation: readable even when log downloads are blocked.
-            msg=$(tail -n 60 /tmp/build.log | sed -e 's/%/%25/g' -e 's/\r//g' | awk '{printf "%s%%0A", $0}')
+            # Error lines first: a long image pull fills the tail with "Copying blob" lines.
+            msg=$( { grep -iE 'error|no space|denied|killed|failed' /tmp/build.log | grep -v 'Copying blob' | tail -n 25; echo '--- end of log ---'; grep -v 'Copying blob' /tmp/build.log | tail -n 30; df -h /; } \
+              | sed -e 's/%/%25/g' -e 's/\r//g' | awk '{printf "%s%%0A", $0}')
             echo "::error title=Image build failed::${msg}"
             exit 1
           fi
