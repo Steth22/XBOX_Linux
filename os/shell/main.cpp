@@ -181,13 +181,21 @@ int main(int argc, char *argv[]) {
     bar->windowHandle()->setMask(QRegion(0, scr.height() - 48, scr.width(), 48));
     desk->show();
     bar->show();
+    // The resolution can change at any time (display settings, a VM window being resized):
+    // both surfaces follow it, or the taskbar stays at the old size in the middle of the screen.
+    auto fitToScreen = [desk, bar](const QSize &size) {
+      desk->resize(size);
+      bar->resize(size);
+      bar->windowHandle()->setMask(QRegion(0, size.height() - 48, size.width(), 48));
+    };
+    QObject::connect(app.primaryScreen(), &QScreen::geometryChanged, bar, [fitToScreen](const QRect &g) { fitToScreen(g.size()); });
     // Console Mode is a fullscreen window; the taskbar (top layer) must not float over it.
-    QObject::connect(tracker, &WindowTracker::changed, bar, [tracker, bar, scr] {
+    QObject::connect(tracker, &WindowTracker::changed, bar, [tracker, bar, fitToScreen] {
       const bool console = tracker->hasVisible("uraxos-shell");
       if (console == bar->isHidden()) return;
       if (console) bar->hide();
       else {
-        bar->resize(scr);
+        fitToScreen(qApp->primaryScreen()->size());
         bar->show();
       }
     });
