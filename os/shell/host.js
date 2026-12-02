@@ -70,6 +70,8 @@
   const PAL = [['#4FB3F6', '#1d3a6a'], ['#e8503a', '#3a0f14'], ['#7cc86a', '#2b6a3a'], ['#e86aa8', '#5a2a7a'], ['#ffb04f', '#3a2a1a']];
   // Drop the design's sample games, apps and pictures right away, so nothing fake shows while
   // the real lists load (or if one of them fails): Home keeps only the built-in tiles.
+  // The design's Steam/Brave tiles stay as templates (look only) for the real apps below.
+  const TPL = apps.slice();
   apps.splice(0, apps.length, ...apps.filter(a => ['gallery', 'lib', 'pc'].includes(a.i)));
   track.innerHTML = '';
   apps.forEach(mkTile);
@@ -88,21 +90,21 @@
     LIB.splice(0, LIB.length, ...items);
 
     const by = n => list.find(x => x.exec && x.exec.split(' ')[0] === n);
-    const tiles = [apps.find(a => a.i === 'gallery')];
+    const tiles = [TPL.find(a => a.i === 'gallery')];
     list.filter(x => x.src === 'steam').slice(0, 2).forEach((g, k) => {
       const key = 'st' + g.sid;
       ART[key] = { t: steamArt(g.sid, 'header.jpg'), b: steamArt(g.sid, 'library_hero.jpg') };
       tiles.push({ n: g.n, s: 'From Steam', exec: g.exec, i: key, c: PAL[k], bg: 'linear-gradient(160deg,#162536,#0B1220 75%)' });
     });
-    const steam = apps.find(a => a.i === 'steam'), st = by('steam');
+    const steam = TPL.find(a => a.i === 'steam'), st = by('steam');
     if (st) tiles.push(Object.assign({}, steam, { exec: st.exec }));
     const brave = list.find(x => (x.exec || '').includes('com.brave.Browser'));
     const ff = by('firefox');
-    if (brave) tiles.push(Object.assign({}, apps.find(a => a.i === 'brave') || { n: 'Brave', s: 'Web browser', i: 'web', c: ['#fb542b', '#7a1f0f'] }, { exec: brave.exec }));
+    if (brave) tiles.push(Object.assign({}, TPL.find(a => a.i === 'brave') || { n: 'Brave', s: 'Web browser', i: 'web', c: ['#fb542b', '#7a1f0f'] }, { exec: brave.exec }));
     else if (ff) tiles.push({ n: 'Firefox', s: 'Web browser', exec: ff.exec, i: 'web', c: ['#ff7a3d', '#7a2a8a'], bg: 'radial-gradient(70% 60% at 70% 30%,#ff7a3d55,transparent 70%),linear-gradient(160deg,#2a1430,#0b0d14 75%)' });
     const fm = by('dolphin');
     if (fm) tiles.push({ n: 'Files', s: 'Your files', exec: fm.exec, i: 'files', c: ['#4FB3F6', '#1d5a8a'], bg: 'radial-gradient(70% 60% at 50% 30%,#4FB3F655,transparent 70%),linear-gradient(160deg,#10243a,#0b0d14 75%)' });
-    tiles.push(apps.find(a => a.i === 'lib'), apps.find(a => a.i === 'pc'));
+    tiles.push(TPL.find(a => a.i === 'lib'), TPL.find(a => a.i === 'pc'));
     apps.splice(0, apps.length, ...tiles.filter(Boolean));
     track.innerHTML = '';
     apps.forEach(mkTile);
