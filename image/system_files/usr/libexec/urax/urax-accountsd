@@ -37,6 +37,42 @@ FIRST_UID, LAST_UID = 1000, 59999
 _hasher = PasswordHasher()  # argon2id with the library's current recommended cost
 
 
+def ensure_groups(groups) -> None:
+    """Make sure each group is listed in /etc/group so useradd/usermod -G can use it.
+
+    On Fedora Atomic (bootc) the stock groups (video, audio, input, wheel) live in the
+    read-only /usr/lib/group (nss-altfiles), and shadow-utils only edits /etc/group, so
+    `useradd -G video` fails with "group 'video' does not exist". Copy the line across,
+    keeping its GID, with an empty member list.
+    """
+    etc = Path('/etc/group')
+    have = {l.split(':', 1)[0] for l in etc.read_text().splitlines() if l}
+    missing = [g for g in groups if g not in have]
+    if not missing:
+        return
+    lib = {}
+    try:
+        for l in Path('/usr/lib/group').read_text().splitlines():
+            parts = l.split(':')
+            if len(parts) >= 3:
+                lib[parts[0]] = parts
+    except FileNotFoundError:
+        pass
+    for g in missing:
+        if g in lib:
+            p = lib[g]
+            line = f'{p[0]}:{p[1]}:{p[2]}:\n'
+            with etc.open('a') as f:
+                f.write(line)
+            gshadow = Path('/etc/gshadow')  # often already lists the group; never duplicate it
+            if gshadow.exists() and not any(
+                    l.split(':', 1)[0] == g for l in gshadow.read_text().splitlines()):
+                with gshadow.open('a') as f:
+                    f.write(f'{g}:!::\n')
+        else:
+            run('groupadd', '-r', g)
+
+
 class RequestError(Exception):
     """A problem with the request itself; the message goes back to the caller."""
 
@@ -206,6 +242,7 @@ def op_create(uid, req):
     groups = list(PROFILE_GROUPS)
     if not has_admin_profile():
         groups.append(ADMIN_GROUP)  # the first profile on a fresh system administers it
+    ensure_groups(groups)
     run('useradd', '-m', '-c', name, '-G', ','.join(groups), '-s', '/bin/bash', user)
     run('passwd', '-d', user)  # profile picker + PIN is the lock; no Linux password
     meta = {'name': name, 'color': color, 'created': int(time.time())}
@@ -272,6 +309,7 @@ def op_guest_start(uid, req):
     require_admin_or_greeter(uid)
     if any(p['user'] == GUEST_USER for p in profiles()):
         return {'user': GUEST_USER}
+    ensure_groups(PROFILE_GROUPS)
     run('useradd', '-m', '-c', 'Guest', '-G', ','.join(PROFILE_GROUPS), '-s', '/bin/bash', GUEST_USER)
     run('passwd', '-d', GUEST_USER)
     return {'user': GUEST_USER}
@@ -294,6 +332,7 @@ def op_set_admin(uid, req):
     admins = set(grp.getgrnam(ADMIN_GROUP).gr_mem)
     if not on and admins - {user} == set():
         raise RequestError('There must be at least one administrator')
+    ensure_groups([ADMIN_GROUP])
     run('gpasswd', '-a' if on else '-d', user, ADMIN_GROUP)
     return {}
 
