@@ -154,3 +154,26 @@
 - Testing: VirtualBox disk of batches 1-12 is in the owner's Downloads; a new disk is needed for
   13-25. PS4 comes last, after the owner's final approval.
 - Known gap: the Urax color scheme is installed but applied through kdeglobals only partly (the alpha merged the full color file); fix with the PC Mode batch.
+## 2026-12-02: first real run in VirtualBox (batches 1-25 disk) and the fixes it found
+- Greeter: GPU-less fallback (pixman), Chromium sandbox off for the greeter only (greetd's
+  confined login context), SELinux module (xdm_t -> accounts socket, game controllers),
+  dialog above the boot layer, keyboard/controller go to open dialogs, back-out shows the list.
+- Accounts: copy video/audio/input/wheel into /etc/group before useradd (Fedora Atomic keeps
+  them in /usr/lib/group, so every new profile and the guest failed).
+- Real data only: the design's simulator state (localStorage), sample games/apps/pictures,
+  sample notifications ("Dead Cells is ready"), fake IP/storage/version/PIN/connected
+  services and simulated gallery actions are gone; empty states instead.
+- host-pc.js had a syntax error (literal newline in a string): PC Mode showed the raw design.
+  Scripts are now checked with Chromium itself (`new Function(src)`) before pushing.
+- PC Mode windows are ours and real (`urax-shell --window <name>`): Settings, Files
+  (svc/files), Task Manager (svc/procs, Ctrl+Shift+Esc), Urax Store (svc/store, Flathub),
+  Text Editor, Photos, Calculator; real pixel size; our apps are the defaults for text,
+  pictures and folders.
+- Look: Urax color scheme file (was missing), Cairo font for all apps, Breeze frame tuned,
+  new app icon set, 1920x1080 default wallpaper, no KDE splash, no Bazzite portal/Steam popups.
+- Taskbar and desk follow resolution changes; Home tiles refresh when apps get installed.
+- CI also publishes the urax-shell binary as release `shell-latest` for quick test-VM updates.
+- PS4 boot files (FW 13.52, GoldHEN 2.4b18.12, Belize2) are downloaded and checked in the
+  owner's Downloads\UraxOS-PS4 (ps4-multiboot v1.5.0-beta.9, Strawberry 7.3.3). PS4 work
+  itself still waits for the owner's final approval.
+- Host note: the VM is slow while Windows Memory Integrity keeps Hyper-V on.
