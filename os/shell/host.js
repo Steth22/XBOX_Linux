@@ -901,6 +901,44 @@
   watch('metered', v => nx('metered', { on: v }).then(r => { if (!r.ok) toast('Not connected'); }));
   watch('airplane', v => nx('airplane', { on: v }).then(() => { wifi = !v; bt = !v; stat(); toast('Airplane mode ' + (v ? 'on' : 'off')); }));
 
+  // 28) Batch 22: app mode light/dark, theme presets, fonts, RGB lighting.
+  const lk = (op, x) => U.svc('look', Object.assign({ op }, x || {}));
+  Object.assign(S, { appmode: 'Dark', preset: 'Custom', rgbsync: false });
+  KEEP.push('appmode', 'rgbsync');
+  // A preset sets several things at once, like a Windows theme.
+  const PRESETS = { 'Urax Night': { theme: 'Urax Blue', appmode: 'Dark' }, 'Desert': { theme: 'Gold', appmode: 'Light' },
+    'Forest': { theme: 'Green', appmode: 'Dark' }, 'Sakura': { theme: 'Pink', appmode: 'Light' }, 'Ember': { theme: 'Orange', appmode: 'Dark' } };
+  let FONTS = [];
+  const loadFonts = () => lk('fonts').then(r => { FONTS = r.ok ? r.result : []; redraw(); });
+  setTimeout(loadFonts, 5000);
+  const _pers2 = cat('Personalization').r;
+  cat('Personalization').r = () => {
+    const rows = _pers2();
+    const at = Math.max(0, rows.findIndex(x => x.t === 'Theme'));
+    rows.splice(at, 0, se('Theme preset', 'preset', ['Custom', ...Object.keys(PRESETS)]));
+    rows.splice(at + 2, 0, se('App mode', 'appmode', ['Dark', 'Light']));
+    rows.push(hd('Lighting'), tg('Match RGB lights to the theme color', 'rgbsync'));
+    rows.push(hd('Fonts'));
+    FONTS.forEach(f => rows.push(ac(f, () => dgOpen({ t: f, x: 'Remove this font?', btns: [
+      { t: 'Remove', dn: 1, f() { dgClose(); lk('font-remove', { file: f }).then(loadFonts); } }, { t: 'Cancel', f() { dgClose(); } }] }))));
+    rows.push(ac('Add fonts', () => { toast('Choose font files in the window that opens'); lk('font-add').then(r => { if (r.ok) { toast(r.result + ' font(s) added'); loadFonts(); } else if (r.error !== 'cancelled') toast('Could not add fonts'); }); }));
+    return rows;
+  };
+  watch('preset', v => { const p = PRESETS[v]; if (p) { put({ theme: p.theme }); pref('theme', p.theme); applyS(); S.appmode = p.appmode; } });
+  watch('appmode', v => lk('appmode', { mode: v.toLowerCase() }).then(() => toast('Apps: ' + v.toLowerCase() + ' mode')));
+  const rgb = () => {
+    if (!S.rgbsync) return;
+    lk('rgb', { color: THEMES[S.theme] || '#4FB3F6' }).then(r => {
+      if (r.ok || r.error !== 'need-openrgb') { if (!r.ok) toast(r.error); return; }
+      put({ rgbsync: false });
+      dgOpen({ t: 'RGB lighting', x: 'This uses OpenRGB (from the store). Install it now?', btns: [
+        { t: 'Install', f() { dgClose(); toast('Installing OpenRGB…'); U.launch('flatpak install --system -y --noninteractive flathub org.openrgb.OpenRGB'); } },
+        { t: 'Cancel', dn: 1, f() { dgClose(); } }] });
+    });
+  };
+  watch('rgbsync', rgb);
+  watch('theme', rgb);
+
   wifiConnect = n => connect(n, '');
   wifiJoin = function (n) {
     if (!n.lock || n.saved) { connect(n, ''); return; }

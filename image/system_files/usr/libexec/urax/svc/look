@@ -1,0 +1,89 @@
+#!/usr/bin/python3
+"""svc/look: Personalization pieces from Windows (batch 22).
+
+  appmode {mode: light|dark}     app windows light or dark (like Windows "Choose your app mode");
+                                 the UraxOS shell itself stays dark (TV friendly)
+  fonts                          fonts this profile added
+  font-add                       add .ttf/.otf files (file dialog)
+  font-remove {file}
+  rgb {color}                    set RGB lighting (keyboard, mouse, RAM, fans) with OpenRGB
+"""
+import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+HOME = Path.home()
+FONTS = HOME / '.local' / 'share' / 'fonts'
+
+
+def sh(*cmd, timeout=30):
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    return r.returncode, r.stdout.strip()
+
+
+def appmode(mode):
+    light = mode == 'light'
+    sh('plasma-apply-colorscheme', 'BreezeLight' if light else 'Urax')
+    sh('gsettings', 'set', 'org.gnome.desktop.interface', 'color-scheme', 'prefer-light' if light else 'prefer-dark')
+    sh('kwriteconfig6', '--file', 'kdeglobals', '--group', 'General', '--key', 'AccentColor', '79,179,246')
+    return {'ok': True}
+
+
+def openrgb():
+    if shutil.which('openrgb'):
+        return ['openrgb']
+    if sh('flatpak', 'info', 'org.openrgb.OpenRGB')[0] == 0:
+        return ['flatpak', 'run', 'org.openrgb.OpenRGB']
+    return None
+
+
+def main():
+    r = json.load(sys.stdin)
+    op = r.get('op')
+    if op == 'appmode':
+        out = appmode(r.get('mode'))
+    elif op == 'fonts':
+        out = {'ok': True, 'result': sorted(f.name for f in FONTS.glob('*') if f.suffix.lower() in ('.ttf', '.otf', '.ttc'))}
+    elif op == 'font-add':
+        res = subprocess.run(['kdialog', '--title', 'Add fonts', '--multiple', '--separate-output', '--getopenfilename',
+                              str(HOME / 'Downloads'), 'Fonts (*.ttf *.otf *.ttc)'], capture_output=True, text=True)
+        files = [Path(p) for p in res.stdout.splitlines() if p.strip()]
+        if not files:
+            out = {'ok': False, 'error': 'cancelled'}
+        else:
+            FONTS.mkdir(parents=True, exist_ok=True)
+            for f in files:
+                shutil.copy2(f, FONTS / f.name)
+            sh('fc-cache', '-f', str(FONTS), timeout=120)
+            out = {'ok': True, 'result': len(files)}
+    elif op == 'font-remove':
+        name = str(r.get('file', ''))
+        if '/' in name or not (FONTS / name).exists():
+            out = {'ok': False}
+        else:
+            (FONTS / name).unlink()
+            sh('fc-cache', '-f', str(FONTS), timeout=120)
+            out = {'ok': True}
+    elif op == 'rgb':
+        color = str(r.get('color', '')).lstrip('#')
+        cmd = openrgb()
+        if not re.fullmatch(r'[0-9a-fA-F]{6}', color):
+            out = {'ok': False, 'error': 'bad color'}
+        elif not cmd:
+            out = {'ok': False, 'error': 'need-openrgb'}
+        else:
+            code, _ = sh(*cmd, '--noautoconnect', '--mode', 'static', '--color', color.upper(), timeout=60)
+            out = {'ok': code == 0, 'error': None if code == 0 else 'No RGB devices found'}
+    else:
+        out = {'ok': False, 'error': 'unknown op'}
+    print(json.dumps(out))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as e:
+        print(json.dumps({'ok': False, 'error': f'{type(e).__name__}: {e}'}))
