@@ -20,6 +20,9 @@ systemctl enable urax-auto-update.timer
 # Login goes through greetd + our profile picker instead of SDDM.
 for dm in plasmalogin.service sddm.service gdm.service; do systemctl disable "$dm" 2>/dev/null || true; done
 rm -f /etc/systemd/system/display-manager.service
+# Bazzite pops its welcome portal, announcements and a first-run Steam download over the
+# console at every login. UraxOS has its own first-run and starts Steam only when a game needs it.
+rm -f /etc/skel/.config/autostart/bazzite-portal.desktop /etc/skel/.config/autostart/steam.desktop /etc/xdg/autostart/bazzite-announcement.desktop
 systemctl enable greetd.service
 chmod 755 /usr/libexec/urax/svc/* /usr/libexec/urax/urax-notifyd
 # Our notification server replaces Plasma's (plasmashell is masked below).
