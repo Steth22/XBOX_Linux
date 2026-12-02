@@ -1,0 +1,5 @@
+[Daemon]
+# UraxOS has its own lock (the profile picker and PIN). KDE's lock screen asks for a Linux
+# password that UraxOS profiles do not have, and shows another distro's wallpaper.
+Autolock=false
+LockOnResume=false
