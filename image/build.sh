@@ -75,6 +75,10 @@ dnf5 -y install v4l-utils 2>/dev/null || true   # camera list in Settings > Devi
 # Fingerprint readers (Settings > Accounts > Fingerprint) and the avatar folder.
 dnf5 -y install fprintd fprintd-pam 2>/dev/null || true
 dnf5 -y install orca 2>/dev/null || true   # screen reader (Settings > Accessibility)
+# Virus scan (signatures refreshed by clamav-freshclam from ClamAV's mirrors) and OCR (Win+Shift+T).
+dnf5 -y install clamav clamav-update 2>/dev/null || true
+systemctl enable clamav-freshclam.service 2>/dev/null || true
+dnf5 -y install tesseract tesseract-langpack-ara tesseract-langpack-eng 2>/dev/null || dnf5 -y install tesseract 2>/dev/null || true
 authselect enable-feature with-fingerprint 2>/dev/null || true
 chmod 755 /usr/bin/urax-shell-ctl /usr/libexec/urax/urax-clipd
 systemctl --global enable urax-clipd.service

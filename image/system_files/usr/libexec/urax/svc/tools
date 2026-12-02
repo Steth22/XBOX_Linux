@@ -1,0 +1,91 @@
+#!/usr/bin/python3
+"""svc/tools: the last Windows pieces (batch 25).
+
+  scan {where: downloads|home}    virus scan with ClamAV (signatures from ClamAV's own mirrors)
+  scan-status                     last scan result
+  ocr                             Win+Shift+T: pick a screen region, copy its text (Tesseract)
+  hardware                        device list for "Device Manager" (PCI, USB, disks)
+"""
+import json
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HOME = Path.home()
+STATE = HOME / '.local' / 'state' / 'uraxos' / 'scan.json'
+
+
+def sh(*cmd, timeout=60):
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    return r.returncode, r.stdout.strip()
+
+
+def scan(where):
+    target = HOME / 'Downloads' if where == 'downloads' else HOME
+    if not shutil.which('clamscan'):
+        return {'ok': False, 'error': 'The virus scanner is not installed'}
+    sh('freshclam', '--quiet', timeout=600)  # newest signatures; works only as root, else uses what the image has
+    code, out = sh('clamscan', '-r', '-i', '--no-summary', '--exclude-dir=^' + str(HOME / '.var'), str(target), timeout=7200)
+    found = [line.rsplit(':', 1)[0] for line in out.splitlines() if line.endswith('FOUND')]
+    res = {'when': int(time.time()), 'where': where, 'infected': found}
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    STATE.write_text(json.dumps(res))
+    return {'ok': code in (0, 1), 'result': res}
+
+
+def ocr():
+    tmp = Path('/tmp') / f'urax-ocr-{int(time.time())}.png'
+    sh('spectacle', '--background', '--nonotify', '--region', '--output', str(tmp), timeout=120)
+    if not tmp.exists():
+        return {'ok': False, 'error': 'cancelled'}
+    try:
+        code, text = sh('tesseract', str(tmp), '-', '-l', 'eng+ara', timeout=60)
+        if code != 0 or not text.strip():
+            return {'ok': False, 'error': 'No text found'}
+        subprocess.run(['wl-copy'], input=text.encode(), timeout=5)
+        return {'ok': True, 'result': text[:200]}
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def hardware():
+    groups = {}
+    _, pci = sh('lspci', '-mm')
+    for line in pci.splitlines():
+        parts = [p.strip('"') for p in line.split('" "')]
+        if len(parts) >= 4:
+            cls = parts[0].split('"')[-1] if '"' in parts[0] else parts[0]
+            groups.setdefault(cls.split(' ', 1)[-1] if ' ' in cls else cls, []).append(f'{parts[2]} {parts[3]}'.strip())
+    _, usb = sh('lsusb')
+    for line in usb.splitlines():
+        name = line.split(' ', 6)[-1]
+        if 'root hub' not in name.lower():
+            groups.setdefault('USB devices', []).append(name)
+    _, disks = sh('lsblk', '-d', '-n', '-o', 'MODEL,SIZE,TRAN')
+    groups['Disks'] = [d.strip() for d in disks.splitlines() if d.strip()]
+    return groups
+
+
+def main():
+    r = json.load(sys.stdin)
+    op = r.get('op')
+    if op == 'scan':
+        out = scan(r.get('where', 'downloads'))
+    elif op == 'scan-status':
+        out = {'ok': True, 'result': json.loads(STATE.read_text()) if STATE.exists() else None}
+    elif op == 'ocr':
+        out = ocr()
+    elif op == 'hardware':
+        out = {'ok': True, 'result': hardware()}
+    else:
+        out = {'ok': False, 'error': 'unknown op'}
+    print(json.dumps(out))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as e:
+        print(json.dumps({'ok': False, 'error': f'{type(e).__name__}: {e}'}))

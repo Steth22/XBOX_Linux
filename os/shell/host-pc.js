@@ -290,6 +290,7 @@
             row('Pictures', 'The Pictures folder', p.pictures, 'pictures') +
             row('Microphone', 'Also controls this app\'s sound', p.mic, 'mic') +
             row('Camera', '', p.cam, 'cam') +
+            row('Location', 'Your approximate place, when the app asks', p.location, 'location') +
             '<small style="color:#9FB3C8">Changes apply the next time the app starts.</small>';
         } else {
           h += '<div style="color:#9FB3C8;padding:6px 0">Built-in system app: it is not sandboxed, so permissions do not apply.</div>';

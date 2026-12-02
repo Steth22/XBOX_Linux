@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Claude
+Comment=AI assistant (claude.ai in its own window)
+Exec=sh -c 'flatpak run com.brave.Browser --app=https://claude.ai 2>/dev/null || firefox --new-window https://claude.ai'
+Icon=applications-science
+Categories=Office;Utility;

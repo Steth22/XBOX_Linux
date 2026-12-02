@@ -1018,6 +1018,29 @@
   watch('amono', v => ay('set', { key: 'mono', value: v }).then(() => toast('Mono audio ' + (v ? 'on' : 'off'))));
   watch('sr', v => ay('set', { key: 'reader', value: v }).then(() => toast('Screen reader ' + (v ? 'on' : 'off'))));
 
+  // 31) Batch 25: virus scan, Device Manager, OCR, Claude.
+  const tl = (op, x) => U.svc('tools', Object.assign({ op }, x || {}));
+  let SCAN = null;
+  tl('scan-status').then(r => { SCAN = r.ok ? r.result : null; });
+  const scanNow = where => { toast('Scanning for viruses… this can take a while'); tl('scan', { where }).then(r => {
+    SCAN = r.ok ? r.result : SCAN;
+    if (!r.ok) { toast(r.error || 'Scan failed'); return; }
+    const n = r.result.infected.length;
+    nNotify({ app: 'System', ty: 'sys', t: n ? n + ' threat(s) found' : 'No threats found', x: n ? r.result.infected.slice(0, 3).join(', ') : 'Your ' + where + ' folder is clean', sticky: n ? 1 : 0 });
+    redraw();
+  }); };
+  const _sec2 = cat('Security').r;
+  cat('Security').r = () => _sec2().concat([hd('Virus scan'),
+    inf('Last scan', SCAN ? new Date(SCAN.when * 1000).toLocaleString() + ' • ' + (SCAN.infected.length ? SCAN.infected.length + ' threat(s)' : 'clean') : 'Never'),
+    ac('Scan Downloads', () => scanNow('downloads')), ac('Full scan (home folder)', () => scanNow('home'))]);
+  const _about2 = cat('About').r;
+  cat('About').r = () => _about2().concat([ac('Device Manager (hardware list)', () => tl('hardware').then(r => {
+    if (!r.ok) return;
+    const html = Object.entries(r.result).map(([g, list]) => '<div style="text-align:left;margin:10px 0 4px;font-weight:700">' + window.uraxCommon.esc(g) + '</div>' +
+      list.map(x => '<div style="text-align:left;color:#9FB3C8;font-size:15px">• ' + window.uraxCommon.esc(x) + '</div>').join('')).join('');
+    dgOpen({ t: 'Device Manager', html: () => '<div style="max-height:55vh;overflow:auto">' + html + '</div>', btns: [{ t: 'Close', f() { dgClose(); } }] });
+  }))]);
+
   wifiConnect = n => connect(n, '');
   wifiJoin = function (n) {
     if (!n.lock || n.saved) { connect(n, ''); return; }

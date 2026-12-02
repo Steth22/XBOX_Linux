@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Copy text from screen
+Exec=sh -c 'echo "{\"op\": \"ocr\"}" | /usr/libexec/urax/svc/tools >/dev/null'
+NoDisplay=true
