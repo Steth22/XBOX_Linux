@@ -859,6 +859,48 @@
   };
   watch('ntp', v => hw('ntp', { on: v }).then(r => { if (!r.ok) { toast('Only the administrator profile can change this'); put({ ntp: !v }); } }));
 
+  // 27) Batch 21: hotspot, DNS, metered, proxy, VPN files, data usage, airplane mode.
+  const nx = (op, x) => U.svc('netx', Object.assign({ op }, x || {}));
+  let NX = null, USE = {};
+  const DNSN = { 'Automatic': 'auto', 'Cloudflare': 'cloudflare', 'Google': 'google', 'Quad9': 'quad9', 'Family safe (blocks adult sites)': 'family' };
+  Object.assign(S, { hotspot: false, dnsm: 'Automatic', metered: false, airplane: false });
+  const loadNx = () => Promise.all([nx('status'), nx('usage')]).then(([s, u]) => {
+    if (s.ok) {
+      NX = s.result;
+      const d = Object.keys(DNSN).find(k => NX.dns && DNSN[k] !== 'auto' && NX.dns.includes(({ cloudflare: '1.1.1.1', google: '8.8.8.8', quad9: '9.9.9.9', family: '1.1.1.3' })[DNSN[k]]));
+      put({ hotspot: NX.hotspot, metered: !!NX.metered, airplane: NX.airplane, dnsm: d || 'Automatic' });
+    }
+    if (u.ok) USE = u.result;
+    redraw();
+  });
+  setTimeout(loadNx, 4000);
+  setInterval(() => nx('usage'), 300000);  // keep counting in the background
+  const fmtB = b => b > 1e9 ? (b / 1e9).toFixed(2) + ' GB' : (b / 1e6).toFixed(0) + ' MB';
+  const _net = cat('Network').r;
+  cat('Network').r = () => {
+    const rows = _net();
+    rows.push(hd('Internet sharing'), tg('Mobile hotspot', 'hotspot'));
+    rows.push(hd('Advanced'), se('DNS', 'dnsm', Object.keys(DNSN)), tg('Metered connection', 'metered'), tg('Airplane mode', 'airplane'),
+      ac('Proxy' + (NX && NX.proxy === 'manual' ? ': on' : ': off'), () => dgOpen({ t: 'Proxy', x: 'Type host:port, or leave empty to turn the proxy off', input: { ph: 'proxy.example.com:8080' }, btns: [
+        { t: 'Save', f() { const v = $('#dgin').value.trim(); dgClose(); const [h, p] = v.split(':'); nx('proxy', v ? { mode: 'manual', host: h, port: p } : { mode: 'none' }).then(r => { toast(r.ok ? (v ? 'Proxy on' : 'Proxy off') : r.error); loadNx(); }); } },
+        { t: 'Cancel', dn: 1, f() { dgClose(); } }] })));
+    rows.push(hd('VPN'));
+    (NX ? NX.vpns : []).forEach(v => rows.push(tg(v.n, 'vpn_' + v.n, () => v.on, on => { v.on = on; nx('vpn', { name: v.n, on }).then(r => toast(r.ok ? v.n + (on ? ' connected' : ' disconnected') : 'Could not reach ' + v.n)); })));
+    rows.push(ac('Add a VPN (WireGuard or OpenVPN file)', () => { toast('Choose the VPN file in the window that opens'); nx('vpn-import').then(r => { if (r.ok) { toast('VPN added'); loadNx(); } else if (r.error !== 'cancelled') toast(r.error); }); }));
+    rows.push(hd('Data usage'));
+    Object.entries(USE).forEach(([i, u]) => rows.push(inf(i, '↓ ' + fmtB(u.rx) + '  ↑ ' + fmtB(u.tx))));
+    return rows;
+  };
+  watch('hotspot', v => {
+    if (!v) { nx('hotspot', { on: false }).then(() => toast('Hotspot off')); return; }
+    dgOpen({ t: 'Mobile hotspot', x: 'Other devices connect to "UraxOS" with this password (8+ characters)', input: { ph: 'Password', pw: 1 }, btns: [
+      { t: 'Turn on', f() { const pw = $('#dgin').value; dgClose(); nx('hotspot', { on: true, ssid: 'UraxOS', password: pw }).then(r => { toast(r.ok ? 'Hotspot "UraxOS" is on' : r.error); if (!r.ok) put({ hotspot: false }); }); } },
+      { t: 'Cancel', dn: 1, f() { dgClose(); put({ hotspot: false }); } }] });
+  });
+  watch('dnsm', v => nx('dns', { mode: DNSN[v] }).then(r => toast(r.ok ? 'DNS: ' + v : (r.error || 'Could not change DNS'))));
+  watch('metered', v => nx('metered', { on: v }).then(r => { if (!r.ok) toast('Not connected'); }));
+  watch('airplane', v => nx('airplane', { on: v }).then(() => { wifi = !v; bt = !v; stat(); toast('Airplane mode ' + (v ? 'on' : 'off')); }));
+
   wifiConnect = n => connect(n, '');
   wifiJoin = function (n) {
     if (!n.lock || n.saved) { connect(n, ''); return; }

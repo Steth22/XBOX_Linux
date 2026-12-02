@@ -1,0 +1,166 @@
+#!/usr/bin/python3
+"""svc/netx: the rest of Windows' Network & internet page (batch 21), on NetworkManager.
+
+  status                     active connection, DNS, metered, hotspot, proxy, VPNs, airplane
+  hotspot {on, ssid?, password?}   share this PC's internet over Wi-Fi
+  dns {mode: auto|cloudflare|google|quad9|family}   for the active connection
+  metered {on}               mark the active connection as metered (big downloads wait)
+  proxy {mode: none|manual, host?, port?}   system proxy for KDE apps and the shell
+  vpn-import                 add a VPN from a WireGuard/OpenVPN file (file dialog)
+  vpn {name, on}             connect / disconnect a VPN
+  usage                      data received/sent per network since UraxOS started counting
+  airplane {on}              all radios off / on
+"""
+import json
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HOME = Path.home()
+USAGE = HOME / '.local' / 'state' / 'uraxos' / 'netusage.json'
+DNS = {'cloudflare': '1.1.1.1 1.0.0.1', 'google': '8.8.8.8 8.8.4.4', 'quad9': '9.9.9.9 149.112.112.112',
+       'family': '1.1.1.3 1.0.0.3'}
+
+
+def nm(*args, timeout=30):
+    r = subprocess.run(['nmcli', *args], capture_output=True, text=True, timeout=timeout)
+    return r.returncode, r.stdout.strip()
+
+
+def active():
+    code, out = nm('-t', '-f', 'NAME,TYPE,DEVICE', 'connection', 'show', '--active')
+    for line in out.splitlines():
+        name, typ, dev = (line.split(':') + ['', '', ''])[:3]
+        if typ in ('802-11-wireless', '802-3-ethernet') and 'Hotspot' not in name:
+            return name, dev
+    return None, None
+
+
+def status():
+    name, dev = active()
+    info = {'connection': name, 'device': dev}
+    if name:
+        _, out = nm('-t', '-g', 'ipv4.dns,connection.metered,ipv4.ignore-auto-dns', 'connection', 'show', name)
+        parts = out.splitlines() + ['', '', '']
+        info['dns'] = parts[0] or 'auto'
+        info['metered'] = parts[1] == 'yes'
+    _, out = nm('-t', '-f', 'NAME,TYPE,ACTIVE', 'connection', 'show')
+    info['vpns'] = [{'n': l.split(':')[0], 'on': l.endswith(':yes')} for l in out.splitlines() if ':vpn:' in l or ':wireguard:' in l]
+    info['hotspot'] = any(l.startswith('Hotspot') and l.endswith(':yes') for l in out.splitlines())
+    _, radio = nm('radio', 'all')
+    info['airplane'] = 'enabled' not in radio
+    try:
+        txt = (HOME / '.config' / 'kioslaverc').read_text()
+        m = re.search(r'ProxyType=(\d)', txt)
+        info['proxy'] = 'manual' if m and m.group(1) == '1' else 'none'
+    except FileNotFoundError:
+        info['proxy'] = 'none'
+    return info
+
+
+def usage():
+    """Counts bytes per interface from /sys, adding to totals kept across restarts."""
+    try:
+        db = json.loads(USAGE.read_text())
+    except (FileNotFoundError, ValueError):
+        db = {}
+    now = {}
+    for iface in Path('/sys/class/net').iterdir():
+        if iface.name == 'lo':
+            continue
+        try:
+            rx = int((iface / 'statistics' / 'rx_bytes').read_text())
+            tx = int((iface / 'statistics' / 'tx_bytes').read_text())
+        except OSError:
+            continue
+        e = db.setdefault(iface.name, {'rx': 0, 'tx': 0, 'last_rx': 0, 'last_tx': 0, 'since': int(time.time())})
+        # a smaller counter means the PC restarted: count from zero again
+        e['rx'] += rx - e['last_rx'] if rx >= e['last_rx'] else rx
+        e['tx'] += tx - e['last_tx'] if tx >= e['last_tx'] else tx
+        e['last_rx'], e['last_tx'] = rx, tx
+        now[iface.name] = {'rx': e['rx'], 'tx': e['tx'], 'since': e['since']}
+    USAGE.parent.mkdir(parents=True, exist_ok=True)
+    USAGE.write_text(json.dumps(db))
+    return now
+
+
+def main():
+    r = json.load(sys.stdin)
+    op = r.get('op')
+    if op == 'status':
+        out = {'ok': True, 'result': status()}
+    elif op == 'hotspot':
+        if r.get('on'):
+            ssid = re.sub(r'[^\w -]', '', str(r.get('ssid') or 'UraxOS'))[:30] or 'UraxOS'
+            pw = str(r.get('password') or '')
+            if len(pw) < 8:
+                out = {'ok': False, 'error': 'The password needs at least 8 characters'}
+            else:
+                code, txt = nm('device', 'wifi', 'hotspot', 'ssid', ssid, 'password', pw)
+                out = {'ok': code == 0, 'error': None if code == 0 else 'This Wi-Fi card cannot share the connection'}
+        else:
+            code, _ = nm('connection', 'down', 'Hotspot')
+            out = {'ok': True}
+    elif op == 'dns':
+        name, _ = active()
+        mode = r.get('mode')
+        if not name:
+            out = {'ok': False, 'error': 'Not connected'}
+        elif mode == 'auto':
+            nm('connection', 'modify', name, 'ipv4.dns', '', 'ipv4.ignore-auto-dns', 'no')
+            nm('connection', 'up', name)
+            out = {'ok': True}
+        elif mode in DNS:
+            nm('connection', 'modify', name, 'ipv4.dns', DNS[mode], 'ipv4.ignore-auto-dns', 'yes')
+            nm('connection', 'up', name)
+            out = {'ok': True}
+        else:
+            out = {'ok': False}
+    elif op == 'metered':
+        name, _ = active()
+        code, _ = nm('connection', 'modify', name or '', 'connection.metered', 'yes' if r.get('on') else 'no')
+        out = {'ok': bool(name) and code == 0}
+    elif op == 'proxy':
+        cfg = ['kwriteconfig6', '--file', 'kioslaverc', '--group', 'Proxy Settings']
+        if r.get('mode') == 'manual':
+            host, port = str(r.get('host', '')), str(r.get('port', ''))
+            if not re.fullmatch(r'[\w.-]+', host) or not port.isdigit():
+                out = {'ok': False, 'error': 'Type a host and a port'}
+            else:
+                for k, v in (('ProxyType', '1'), ('httpProxy', f'http://{host} {port}'), ('httpsProxy', f'http://{host} {port}')):
+                    subprocess.run(cfg + ['--key', k, v])
+                out = {'ok': True}
+        else:
+            subprocess.run(cfg + ['--key', 'ProxyType', '0'])
+            out = {'ok': True}
+    elif op == 'vpn-import':
+        res = subprocess.run(['kdialog', '--title', 'Add a VPN', '--getopenfilename', str(HOME), 'VPN files (*.conf *.ovpn)'],
+                             capture_output=True, text=True)
+        path = res.stdout.strip()
+        if not path:
+            out = {'ok': False, 'error': 'cancelled'}
+        else:
+            typ = 'openvpn' if path.endswith('.ovpn') else 'wireguard'
+            code, txt = nm('connection', 'import', 'type', typ, 'file', path)
+            out = {'ok': code == 0, 'error': None if code == 0 else 'Could not read that VPN file'}
+    elif op == 'vpn':
+        name = str(r.get('name', ''))
+        code, _ = nm('connection', 'up' if r.get('on') else 'down', name, timeout=60)
+        out = {'ok': code == 0}
+    elif op == 'usage':
+        out = {'ok': True, 'result': usage()}
+    elif op == 'airplane':
+        code, _ = nm('radio', 'all', 'off' if r.get('on') else 'on')
+        out = {'ok': code == 0}
+    else:
+        out = {'ok': False, 'error': 'unknown op'}
+    print(json.dumps(out))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as e:
+        print(json.dumps({'ok': False, 'error': f'{type(e).__name__}: {e}'}))
