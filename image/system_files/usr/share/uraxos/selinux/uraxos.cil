@@ -5,3 +5,7 @@
 (allow xdm_t var_run_t (sock_file (write getattr open)))
 (allow xdm_t init_t (unix_stream_socket (connectto)))
 (allow xdm_t unconfined_service_t (unix_stream_socket (connectto)))
+; The greeter reads game controllers (Chromium Gamepad API opens /dev/input/js*, mouse_device_t)
+; so the profile picker and first-run setup work with a controller.
+(allow xdm_t mouse_device_t (chr_file (read open ioctl getattr)))
+(allow xdm_t event_device_t (chr_file (read open ioctl getattr)))
