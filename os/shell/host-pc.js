@@ -375,22 +375,27 @@
   Object.assign(THEMES, { Orange: '#FF9F4A', Pink: '#FF6FB5', Red: '#FF5A5F', Gold: '#F2C14E', Teal: '#2EC4B6' });
   const fileUrl2 = p => 'file://' + p.split('/').map(encodeURIComponent).join('/');
   let lastWall = '';
+  // The UraxOS wallpaper until the profile picks its own (Personalization or Gallery).
+  const DEFAULT_WALL = '/usr/share/uraxos/wallpapers/urax-default.webp';
   function applyLook() {
     U.svc('session', { op: 'prefs-get' }).then(r => {
       const p = (r.ok && r.result) || {};
       if (p.theme && p.theme !== S.theme) { S.theme = p.theme; applyS(); }
-      if (SURF !== 'desk' || !p.wallpaper || p.wallpaper === lastWall) return;
-      lastWall = p.wallpaper;
+      const wp = p.wallpaper || DEFAULT_WALL;
+      if (SURF !== 'desk' || wp === lastWall) return;
+      lastWall = wp;
       const wall = $('#pcwall');
+      const logo = wall.querySelector('.pclogo');  // the picture has its own mark
+      if (logo) logo.style.display = 'none';
       const old = document.getElementById('uxvwall');
       if (old) old.remove();
-      if (/\.(mp4|webm|mkv)$/i.test(p.wallpaper)) {
+      if (/\.(mp4|webm|mkv)$/i.test(wp)) {
         const v = document.createElement('video');
-        v.id = 'uxvwall'; v.src = fileUrl2(p.wallpaper); v.autoplay = true; v.loop = true; v.muted = true; v.playsInline = true;
+        v.id = 'uxvwall'; v.src = fileUrl2(wp); v.autoplay = true; v.loop = true; v.muted = true; v.playsInline = true;
         v.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;pointer-events:none';
         wall.appendChild(v);
       } else {
-        wall.style.background = "center/cover no-repeat url('" + fileUrl2(p.wallpaper) + "')";
+        wall.style.background = "center/cover no-repeat url('" + fileUrl2(wp) + "')";
       }
     });
   }
