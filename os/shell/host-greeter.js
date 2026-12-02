@@ -8,6 +8,33 @@
   // The greeter's dialogs (first-run setup, Wi-Fi password) open while the boot layer
   // (#boot, z-index 30) still covers the stage, so lift the dialog above it.
   document.head.insertAdjacentHTML('beforeend', '<style>#dg{z-index:40}</style>');
+  // While #boot is up the design sends keys and the pad to the profile list (bootKey, uMove,
+  // uOk), so an open dialog never got input. Route them to the dialog instead.
+  addEventListener('keydown', e => {
+    if (!dgOn || $('#boot').classList.contains('gone') || e.repeat) return;
+    const k = e.key, nav = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[k];
+    if (nav) dgNav(nav[0], nav[1]);
+    else if (k === 'Enter' || (k === ' ' && document.activeElement.tagName !== 'INPUT')) dgOk();
+    else if (k === 'Escape') dgBack();
+    else return;  // typing into the dialog's text box
+    e.preventDefault(); e.stopImmediatePropagation();
+  }, true);
+  const listMove = uMove, listOk = uOk;
+  uMove = d => dgOn ? dgNav(d, 0) : listMove(d);
+  uOk = () => dgOn ? dgOk() : listOk();
+  let pad = {};
+  (function dgPad() {  // up/down/back on the pad are not handled by the boot screen
+    const p = dgOn && getPad();
+    if (p) {
+      const b = i => p.buttons[i] && p.buttons[i].pressed, ay = p.axes[1] || 0;
+      const n = { u: b(12) || ay < -.6, d: b(13) || ay > .6, b: b(1) };
+      if (n.u && !pad.u) dgNav(0, -1);
+      if (n.d && !pad.d) dgNav(0, 1);
+      if (n.b && !pad.b) dgBack();
+      pad = n;
+    }
+    requestAnimationFrame(dgPad);
+  })();
 
   function loadProfiles() {
     return U.svc('accounts', { op: 'list' }).then(r => {
