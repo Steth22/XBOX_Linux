@@ -51,6 +51,13 @@ def muted(app: str, hints: dict) -> bool:
     return bool(m) and (app in m or str(hints.get('desktop-entry', '')) in m)
 
 
+def focus_on() -> bool:
+    try:
+        return json.loads(PREFS.read_text()).get('focusUntil', 0) > time.time()
+    except (FileNotFoundError, ValueError):
+        return False
+
+
 def kind_of(app: str, hints: dict) -> str:
     cat = str(hints.get('category', '')).lower()
     a = app.lower()
@@ -78,6 +85,7 @@ def on_call(conn, sender, path, iface, method, params, invocation):
                 'ty': kind_of(app, hints), 'actions': dict(zip(actions[::2], actions[1::2])),
                 'src': 'phone' if 'kde connect' in (app or '').lower() else 'app',
                 'urgent': hints.get('urgency') == 2, 'at': int(time.time() * 1000),
+                'quiet': focus_on(),  # Focus session: kept in history, no pop-up
             })
             del items[:-KEEP]
             cond.notify_all()

@@ -11,3 +11,21 @@ _launch=Meta+E
 
 [services][org.kde.plasma-systemmonitor.desktop]
 _launch=Ctrl+Shift+Esc
+
+[services][urax-clipboard.desktop]
+_launch=Meta+V
+
+[services][urax-widgets.desktop]
+_launch=Meta+W
+
+[services][urax-tools.desktop]
+_launch=Meta+X
+
+[services][urax-run.desktop]
+_launch=Meta+R
+
+[services][urax-voice.desktop]
+_launch=Meta+H
+
+[kwin]
+Overview=Meta+Tab,Meta+W,Toggle Overview

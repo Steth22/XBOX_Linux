@@ -15,6 +15,7 @@
 #include <QJsonDocument>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QRegularExpression>
 #include <QWebChannel>
 #include <QWebEnginePage>
 #include <QWebEngineProfile>
@@ -124,6 +125,7 @@ int main(int argc, char *argv[]) {
     if (!greeter) addScript(page, "urax-common", readFile(uiDir + "/host-common.js"), QWebEngineScript::DocumentReady);
     addScript(page, "urax-i18n", readFile(uiDir + "/host-i18n.js"), QWebEngineScript::DocumentReady);
     addScript(page, "urax-host", readFile(uiDir + host), QWebEngineScript::DocumentReady);
+    if (desktop) addScript(page, "urax-desk", readFile(uiDir + "/host-desk.js"), QWebEngineScript::DocumentReady);
     page->load(QUrl::fromLocalFile(uiDir + "/index.html"));
     return view;
   };
@@ -184,7 +186,18 @@ int main(int argc, char *argv[]) {
   QObject::connect(&server, &QLocalServer::newConnection, [&]() {
     while (auto *c = server.nextPendingConnection()) {
       c->waitForReadyRead(200);
+      const QString line = QString::fromUtf8(c->readLine()).trimmed();
       c->deleteLater();
+      // "cmd <name>" (from urax-shell-ctl, bound to keyboard shortcuts like Win+V): hand it to
+      // the page. On the desktop it goes to the taskbar surface ("bar").
+      if (line.startsWith("cmd ")) {
+        static const QRegularExpression safe("^[a-z][a-z0-9-]{0,31}$");
+        const QString name = line.mid(4);
+        if (!safe.match(name).hasMatch()) continue;
+        ShellView *target = desktop ? views.value(1) : views.first();
+        if (target) target->page()->runJavaScript("window.uxCommand && window.uxCommand('" + name + "')");
+        continue;
+      }
       if (desktop) continue;
       auto *v = views.first();
       v->showFullScreen();

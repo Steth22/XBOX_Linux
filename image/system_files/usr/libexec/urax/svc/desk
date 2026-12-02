@@ -1,0 +1,136 @@
+#!/usr/bin/python3
+"""svc/desk: PC Mode helpers behind Windows-style shortcuts and the widgets panel.
+
+  clip-list | clip-use {i} | clip-pin {i} | clip-delete {i} | clip-clear     Win+V history
+  run {cmd}                                         Win+R (runs as the signed-in profile)
+  sysinfo                                           CPU, memory, disk use for the widgets
+  weather {city}                                    current weather (wttr.in, no account)
+  focus-start {minutes} | focus-stop | focus-get   Focus session: notifications wait
+"""
+import json
+import os
+import shlex
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+HOME = Path.home()
+CLIP = HOME / '.local' / 'state' / 'uraxos' / 'clipboard.json'
+PREFS = HOME / '.config' / 'uraxos' / 'prefs.json'
+
+
+def clips():
+    try:
+        return json.loads(CLIP.read_text())
+    except (FileNotFoundError, ValueError):
+        return []
+
+
+def save_clips(items):
+    CLIP.parent.mkdir(parents=True, exist_ok=True)
+    CLIP.write_text(json.dumps(items))
+    os.chmod(CLIP, 0o600)
+
+
+def prefs():
+    try:
+        return json.loads(PREFS.read_text())
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def save_prefs(p):
+    PREFS.parent.mkdir(parents=True, exist_ok=True)
+    PREFS.write_text(json.dumps(p))
+
+
+def cpu_percent():
+    def snap():
+        v = [int(x) for x in Path('/proc/stat').read_text().split('\n', 1)[0].split()[1:]]
+        return sum(v), v[3] + v[4]
+    t1, i1 = snap()
+    time.sleep(0.25)
+    t2, i2 = snap()
+    return round(100 * (1 - (i2 - i1) / max(1, t2 - t1)))
+
+
+def mem():
+    m = {}
+    for line in Path('/proc/meminfo').read_text().splitlines():
+        k, v = line.split(':', 1)
+        m[k] = int(v.split()[0])
+    total, avail = m['MemTotal'], m['MemAvailable']
+    return round(100 * (total - avail) / total), round(total / 1048576)
+
+
+def main():
+    r = json.load(sys.stdin)
+    op = r.get('op', '')
+    if op == 'clip-list':
+        out = {'ok': True, 'result': clips()}
+    elif op in ('clip-use', 'clip-pin', 'clip-delete'):
+        items = clips()
+        i = int(r.get('i', -1))
+        if not 0 <= i < len(items):
+            out = {'ok': False}
+        elif op == 'clip-use':
+            subprocess.run(['wl-copy'], input=items[i]['t'].encode(), timeout=5)
+            out = {'ok': True}
+        elif op == 'clip-pin':
+            items[i]['pin'] = not items[i].get('pin')
+            save_clips(items)
+            out = {'ok': True}
+        else:
+            items.pop(i)
+            save_clips(items)
+            out = {'ok': True}
+    elif op == 'clip-clear':
+        save_clips([i for i in clips() if i.get('pin')])
+        out = {'ok': True}
+    elif op == 'run':
+        cmd = str(r.get('cmd', '')).strip()
+        if not cmd:
+            out = {'ok': False}
+        else:
+            subprocess.Popen(shlex.split(cmd), start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            out = {'ok': True}
+    elif op == 'sysinfo':
+        used, total = mem()
+        d = os.statvfs('/var')
+        out = {'ok': True, 'result': {'cpu': cpu_percent(), 'mem': used, 'memGB': total,
+                                      'disk': round(100 * (1 - d.f_bavail / d.f_blocks))}}
+    elif op == 'weather':
+        city = str(r.get('city') or 'Riyadh')
+        url = 'https://wttr.in/' + urllib.parse.quote(city) + '?format=j1'
+        with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'curl/8'}), timeout=8) as f:
+            j = json.load(f)
+        cur = j['current_condition'][0]
+        out = {'ok': True, 'result': {'temp': cur['temp_C'], 'feels': cur['FeelsLikeC'], 'desc': cur['weatherDesc'][0]['value'],
+                                      'humidity': cur['humidity'], 'city': city,
+                                      'max': j['weather'][0]['maxtempC'], 'min': j['weather'][0]['mintempC']}}
+    elif op == 'focus-start':
+        p = prefs()
+        p['focusUntil'] = int(time.time() + 60 * max(5, min(240, int(r.get('minutes', 25)))))
+        save_prefs(p)
+        out = {'ok': True, 'result': p['focusUntil']}
+    elif op == 'focus-stop':
+        p = prefs()
+        p.pop('focusUntil', None)
+        save_prefs(p)
+        out = {'ok': True}
+    elif op == 'focus-get':
+        until = prefs().get('focusUntil', 0)
+        out = {'ok': True, 'result': until if until > time.time() else 0}
+    else:
+        out = {'ok': False, 'error': 'unknown op'}
+    print(json.dumps(out))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as e:
+        print(json.dumps({'ok': False, 'error': f'{type(e).__name__}: {e}'}))

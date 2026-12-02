@@ -17,7 +17,7 @@
           after = Math.max(after, it.id);
           const n = { app: it.app, ty: it.ty, t: it.t, x: it.x, src: it.src, sticky: it.urgent ? 1 : 0, at: it.at,
             open: () => nsvc('action', { id: it.id, key: 'default' }) };
-          if (backlog || document.hidden) { n.seen = false; nHist.unshift(n); if (nHist.length > 10) nHist.pop(); }
+          if (backlog || document.hidden || it.quiet) { n.seen = false; nHist.unshift(n); if (nHist.length > 10) nHist.pop(); }
           else nNotify(n);
         });
         if (backlog && !list.length) after = 0;
@@ -47,5 +47,29 @@
     return el;
   }
 
-  window.uraxCommon = { notifications, privacy, nsvc };
+  // One look for every panel UraxOS adds (taskbar flyouts, widgets, clipboard, Quick Settings):
+  // same radius, spacing, row height, button and switch sizes as the design's own flyouts.
+  const css = document.createElement('style');
+  css.textContent = [
+    '.uxp{position:absolute;z-index:10001;background:rgba(14,22,40,.96);backdrop-filter:blur(30px);border:1px solid #2A3A55;border-radius:10px;box-shadow:0 30px 90px rgba(0,0,0,.6);padding:18px 20px;color:#E8F1FB;font-size:16px;line-height:1.35;box-sizing:border-box}',
+    '.uxh{font-weight:700;font-size:18px;margin:0 0 10px}',
+    '.uxsec{font-weight:700;font-size:15px;color:#E8F1FB;margin:14px 0 4px}',
+    '.uxrow{display:flex;align-items:center;gap:12px;min-height:48px;padding:6px 0;border-bottom:1px solid #2A3A55;box-sizing:border-box}',
+    '.uxrow:last-child{border-bottom:0}.uxrow.click{cursor:pointer}.uxrow.click:hover{background:rgba(79,179,246,.08)}',
+    '.uxgrow{flex:1;min-width:0}.uxgrow b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    '.uxsub{color:#9FB3C8;font-size:14px}',
+    '.uxbtn{height:36px;padding:0 16px;border-radius:6px;border:1px solid #2A3A55;background:none;color:#E8F1FB;font:inherit;font-size:15px;cursor:pointer}',
+    '.uxbtn:hover{border-color:var(--blue,#4FB3F6)}.uxbtn.pri{background:var(--blue,#4FB3F6);border-color:var(--blue,#4FB3F6);color:#0B1220;font-weight:700}',
+    '.uxbtn.danger{border-color:#e8503a;color:#ff8a75}.uxbtns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}',
+    '.uxtg{flex:none;width:44px;height:24px;border-radius:12px;position:relative;background:#3a4b63}.uxtg.on{background:var(--blue,#4FB3F6)}',
+    '.uxtg i{position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:left .15s}.uxtg.on i{left:23px}',
+    '.uxbar{height:6px;border-radius:3px;background:#2A3A55;overflow:hidden}.uxbar i{display:block;height:100%;background:var(--blue,#4FB3F6)}',
+    '.uxpill{display:flex;gap:10px;align-items:center;padding:8px 16px;border-radius:999px;background:rgba(14,22,40,.62);backdrop-filter:blur(24px);border:1px solid #2A3A55;color:#E8F1FB;font-weight:600}',
+    '.uxin{width:100%;height:40px;box-sizing:border-box;border-radius:6px;border:1px solid #2A3A55;background:#0B1220;color:#E8F1FB;font:inherit;padding:0 12px}',
+    '.uxcard{background:rgba(232,241,251,.05);border:1px solid #2A3A55;border-radius:10px;padding:14px 16px;margin-bottom:12px}',
+  ].join('');
+  document.head.appendChild(css);
+  const esc = s => String(s == null ? '' : s).replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
+
+  window.uraxCommon = { notifications, privacy, nsvc, esc };
 })();

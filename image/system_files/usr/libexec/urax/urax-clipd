@@ -1,0 +1,44 @@
+#!/usr/bin/python3
+"""urax-clipd: clipboard history for Win+V (text). Run as `wl-paste --watch urax-clipd`:
+each copy arrives on stdin and is added to ~/.local/state/uraxos/clipboard.json.
+Keeps the newest 25 entries plus pinned ones; skips very large copies and passwords
+(apps mark them with the x-kde-passwordManagerHint type, which wl-paste does not pass on,
+so password managers that use it are not recorded)."""
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+STORE = Path.home() / '.local' / 'state' / 'uraxos' / 'clipboard.json'
+MAX_ITEMS, MAX_BYTES = 25, 100_000
+
+
+def main():
+    if os.environ.get('CLIPBOARD_STATE') == 'sensitive':
+        return
+    data = sys.stdin.buffer.read(MAX_BYTES + 1)
+    if not data or len(data) > MAX_BYTES:
+        return
+    try:
+        text = data.decode('utf-8')
+    except UnicodeDecodeError:
+        return
+    if not text.strip():
+        return
+    try:
+        items = json.loads(STORE.read_text())
+    except (FileNotFoundError, ValueError):
+        items = []
+    pinned = [i for i in items if i.get('pin') and i['t'] != text]
+    rest = [i for i in items if not i.get('pin') and i['t'] != text]
+    items = [{'t': text, 'at': int(time.time())}] + pinned + rest[: MAX_ITEMS - 1]
+    STORE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = STORE.with_suffix('.tmp')
+    tmp.write_text(json.dumps(items))
+    os.chmod(tmp, 0o600)
+    tmp.replace(STORE)
+
+
+if __name__ == '__main__':
+    main()

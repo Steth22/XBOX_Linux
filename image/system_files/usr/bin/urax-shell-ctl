@@ -1,0 +1,28 @@
+#!/usr/bin/python3
+"""urax-shell-ctl: send a command to the running UraxOS shell.
+
+  urax-shell-ctl clipboard     Win+V  clipboard history
+  urax-shell-ctl widgets       Win+W  widgets panel
+  urax-shell-ctl tools         Win+X  tools menu
+  urax-shell-ctl run           Win+R  run a command
+
+Commands go to the PC Mode taskbar surface (or to Console Mode with --console).
+"""
+import socket
+import sys
+import tempfile
+from pathlib import Path
+
+args = [a for a in sys.argv[1:] if not a.startswith('--')]
+name = 'uraxos-shell' if '--console' in sys.argv else 'uraxos-desktop'
+if not args:
+    print(__doc__)
+    sys.exit(2)
+path = Path(tempfile.gettempdir()) / name
+try:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.connect(str(path))
+        s.sendall(f'cmd {args[0]}\n'.encode())
+except OSError as e:
+    print(f'UraxOS shell not reachable: {e}', file=sys.stderr)
+    sys.exit(1)

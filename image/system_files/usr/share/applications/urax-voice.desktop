@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Voice typing
+Exec=urax-shell-ctl voice
+NoDisplay=true
+X-KDE-GlobalAccel-CommandShortcut=true

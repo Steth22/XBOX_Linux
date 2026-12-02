@@ -69,6 +69,11 @@ PY
     > /etc/containers/registries.d/uraxos.yaml
 fi
 
+# Windows-style shortcuts (Win+V/W/X/R/H) and clipboard history.
+dnf5 -y install wl-clipboard partitionmanager 2>/dev/null || dnf5 -y install wl-clipboard 2>/dev/null || true
+chmod 755 /usr/bin/urax-shell-ctl /usr/libexec/urax/urax-clipd
+systemctl --global enable urax-clipd.service
+
 # Built-in apps come from Flathub on first boot (see /usr/share/uraxos/apps.list).
 chmod 755 /usr/libexec/urax/urax-first-apps
 systemctl enable urax-first-apps.service

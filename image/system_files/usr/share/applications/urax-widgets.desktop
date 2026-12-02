@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Widgets
+Exec=urax-shell-ctl widgets
+NoDisplay=true
+X-KDE-GlobalAccel-CommandShortcut=true
