@@ -21,8 +21,11 @@ Ops:
   write {path, text, new?}    -> saves text (new: picks a free name in that folder) -> path
   images {path}               -> the pictures in the same folder as path, sorted by name (Photos)
 """
+import errno
 import json
 import os
+import re
+import tempfile
 import pwd
 import shutil
 import stat
@@ -73,18 +76,28 @@ def entry(p: Path) -> dict:
 def unique(dirpath: Path, name: str) -> Path:
     """A free name in dirpath, the Windows way: "Photo.png" -> "Photo (2).png"."""
     target = dirpath / name
-    if not target.exists():
+    if not os.path.lexists(target):  # lexists: a broken symlink is taken too (never write through it)
         return target
-    stem, suf = (name, '') if (dirpath / name).is_dir() else (Path(name).stem, Path(name).suffix)
+    if target.is_dir():
+        stem, suf = name, ''
+    else:
+        m = re.match(r'^(.+?)(\.tar\.[A-Za-z0-9]+|\.[^.]+)?$', name)
+        stem, suf = m.group(1), m.group(2) or ''
     i = 2
-    while (dirpath / f'{stem} ({i}){suf}').exists():
+    while os.path.lexists(dirpath / f'{stem} ({i}){suf}'):
         i += 1
     return dirpath / f'{stem} ({i}){suf}'
 
 
+def current_umask() -> int:
+    m = os.umask(0)
+    os.umask(m)
+    return m
+
+
 def clean_name(name: str) -> str:
     name = (name or '').strip()
-    if not name or name in ('.', '..') or '/' in name or '\0' in name or len(name) > 255:
+    if not name or name in ('.', '..') or '/' in name or '\0' in name or len(name.encode()) > 255:
         raise ValueError('That name cannot be used')
     return name
 
@@ -92,14 +105,15 @@ def clean_name(name: str) -> str:
 def drives() -> list:
     out = []
     seen = set()
-    for mnt, label in [('/', 'System'), (str(HOME), 'Home')]:
+    # "/" is a small composefs overlay on bootc; /sysroot is the real system disk.
+    for mnt, label in [('/sysroot' if os.path.ismount('/sysroot') else '/', 'System'), (str(HOME), 'Home')]:
         try:
             u = shutil.disk_usage(mnt)
         except OSError:
             continue
         out.append({'n': label, 'path': mnt, 'used': u.used, 'total': u.total, 'removable': False})
         seen.add(os.stat(mnt).st_dev)
-    for base in ('/run/media/' + pwd.getpwuid(os.getuid()).pw_name, '/media', '/mnt'):
+    for base in ('/run/media/' + pwd.getpwuid(os.getuid()).pw_name, '/run/media/system', '/media', '/mnt'):
         try:
             for d in sorted(Path(base).iterdir()):
                 if not d.is_dir() or not os.path.ismount(d):
@@ -115,11 +129,24 @@ def drives() -> list:
     return out
 
 
+def trash_dirs() -> list:
+    dirs = [TRASH]
+    for d in drives():
+        if d['path'] not in ('/', '/sysroot', str(HOME)):
+            dirs.append(Path(d['path']) / f'.Trash-{os.getuid()}')
+    return [d for d in dirs if (d / 'files').is_dir()]
+
+
 def trash_list() -> list:
     items = []
-    info_dir, files_dir = TRASH / 'info', TRASH / 'files'
-    if not files_dir.is_dir():
-        return items
+    for t in trash_dirs():
+        items += trash_list_in(t)
+    return items
+
+
+def trash_list_in(root: Path) -> list:
+    items = []
+    info_dir, files_dir = root / 'info', root / 'files'
     for f in sorted(files_dir.iterdir()):
         e = entry(f)
         if not e:
@@ -132,8 +159,9 @@ def trash_list() -> list:
                     orig = unquote(line[5:])
         except OSError:
             pass
-        e['trash'] = f.name
-        e['orig'] = orig
+        e['trash'] = f.name if root == TRASH else str(f)  # other drives: full path as the id
+        e['orig'] = orig if not orig or orig.startswith('/') else str(root.parent / orig)
+        e['troot'] = str(root)
         items.append(e)
     return items
 
@@ -174,7 +202,7 @@ def main():
     if op == 'rename':
         p = Path(r['path'])
         t = p.with_name(clean_name(r['name']))
-        if t.exists() and t != p:
+        if os.path.lexists(t) and t != p:
             raise ValueError('That name is already used here')
         p.rename(t)
         return str(t)
@@ -183,16 +211,22 @@ def main():
         done = []
         for src in r.get('paths', []):
             s = Path(src)
-            if d == s or d.is_relative_to(s) and s.is_dir():
+            if s.is_dir() and not s.is_symlink() and (d.resolve() == s.resolve() or d.resolve().is_relative_to(s.resolve())):
                 raise ValueError('A folder cannot go inside itself')
             t = unique(d, s.name) if not (r.get('mode') == 'cut' and s.parent == d) else s
             if r.get('mode') == 'cut':
                 if s.parent != d:
                     shutil.move(str(s), str(t))
+            elif s.is_symlink():
+                os.symlink(os.readlink(s), t)  # copy the link itself, like Windows shortcuts
             elif s.is_dir():
-                shutil.copytree(s, t, symlinks=True)
+                try:
+                    shutil.copytree(s, t, symlinks=True)
+                except BaseException:
+                    shutil.rmtree(t, ignore_errors=True)  # no half-copied folder left behind
+                    raise
             else:
-                shutil.copy2(s, t)
+                shutil.copy2(s, t, follow_symlinks=False)
             done.append(str(t))
         return done
     if op == 'trash':
@@ -204,7 +238,8 @@ def main():
         for it in trash_list():
             if it['trash'] not in names:
                 continue
-            f = TRASH / 'files' / it['trash']
+            root = Path(it['troot'])
+            f = root / 'files' / Path(it['trash']).name
             if op == 'restore':
                 dest = Path(it['orig']) if it['orig'] else HOME / it['n']
                 dest.parent.mkdir(parents=True, exist_ok=True)
@@ -214,7 +249,7 @@ def main():
             else:
                 f.unlink()
             try:
-                (TRASH / 'info' / (it['trash'] + '.trashinfo')).unlink()
+                (root / 'info' / (Path(it['trash']).name + '.trashinfo')).unlink()
             except OSError:
                 pass
         return {}
@@ -223,11 +258,12 @@ def main():
         return {}
     if op == 'info':
         p = Path(r['path'])
-        st = p.stat()
-        size, count = st.st_size, 0
+        st = p.stat() if p.exists() else p.lstat()
+        size, count, denied = st.st_size, 0, []
         if p.is_dir():
             size = 0
-            for root, dirs, files in os.walk(p):
+            denied = []
+            for root, dirs, files in os.walk(p, onerror=lambda e: denied.append(e.filename)):
                 count += len(dirs) + len(files)
                 for f in files:
                     try:
@@ -240,20 +276,44 @@ def main():
             owner = pwd.getpwuid(st.st_uid).pw_name
         except KeyError:
             owner = str(st.st_uid)
-        return {'size': size, 'count': count, 'owner': owner, 'perm': stat.filemode(st.st_mode),
+        partial = p.is_dir() and (count > 200000 or bool(denied))
+        return {'size': size, 'count': count, 'partial': partial, 'owner': owner, 'perm': stat.filemode(st.st_mode),
                 'writable': os.access(p, os.W_OK), 'mod': int(st.st_mtime * 1000)}
     if op == 'read':
         p = Path(r['path'])
         if p.stat().st_size > 4 * 1048576:
             raise ValueError('This file is too big for the Text Editor')
-        return p.read_text(errors='replace')
+        data = p.read_bytes()
+        if b'\0' in data[:65536]:
+            raise ValueError('This is not a text file')
+        try:
+            return data.decode('utf-8')
+        except UnicodeDecodeError:
+            raise ValueError('This file is not UTF-8 text; opening it here could damage it')
     if op == 'write':
         p = Path(r['path'])
         if r.get('new'):
             p = unique(p.parent, clean_name(p.name))
-        tmp = p.with_name('.' + p.name + '.urax-save')
-        tmp.write_text(r.get('text', ''))
-        os.replace(tmp, p)
+        else:
+            p = p.resolve()  # save through a link to the real file
+        mode = stat.S_IMODE(p.stat().st_mode) if p.exists() else None
+        fd, tmp = tempfile.mkstemp(prefix='.' + p.name + '.', dir=p.parent)
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                f.write(r.get('text', ''))
+                f.flush()
+                os.fsync(f.fileno())
+            if mode is not None:
+                os.chmod(tmp, mode)
+            else:
+                os.chmod(tmp, 0o666 & ~current_umask())
+            os.replace(tmp, p)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
         return str(p)
     if op == 'images':
         p = Path(r['path'])
@@ -274,5 +334,10 @@ if __name__ == '__main__':
         print(json.dumps({'ok': False, 'error': 'That item no longer exists'}))
     except FileExistsError:
         print(json.dumps({'ok': False, 'error': 'That name is already used here'}))
-    except (ValueError, RuntimeError, OSError) as e:
+    except OSError as e:
+        msg = {errno.ENAMETOOLONG: 'That name is too long', errno.ENOTDIR: 'That is not a folder', errno.EISDIR: 'That is a folder, not a file',
+               errno.ENOSPC: 'The drive is full', errno.EROFS: 'This drive is read-only', errno.EXDEV: 'Could not move across drives',
+               errno.ENOTEMPTY: 'That folder is not empty', errno.ELOOP: 'Too many links in this path'}.get(e.errno, e.strerror or str(e))
+        print(json.dumps({'ok': False, 'error': msg}))
+    except (ValueError, RuntimeError, RecursionError) as e:
         print(json.dumps({'ok': False, 'error': str(e)}))

@@ -146,7 +146,7 @@
       fsv('info', { path: x.path }).then(r => {
         const i = r.ok ? r.result : {};
         dgOpen({ t: x.n + ' properties', html: () => '<dl class="uxprops">' + [['Type', KIND[x.kind] || 'File'], ['Location', esc(parent(x.path) || '/')],
-          ['Size', i.size != null ? size(i.size) + (x.dir ? ' • ' + i.count + ' items' : '') : '—'], ['Modified', i.mod ? date(i.mod) : '—'],
+          ['Size', i.size != null ? size(i.size) + (x.dir ? ' • ' + i.count + ' items' : '') + (i.partial ? ' (some items could not be read)' : '') : '—'], ['Modified', i.mod ? date(i.mod) : '—'],
           ['Owner', esc(i.owner || '—')], ['Permissions', esc(i.perm || '—') + (i.writable === false ? ' (read only)' : '')]].map(p => '<dt>' + p[0] + '</dt><dd>' + p[1] + '</dd>').join('') + '</dl>',
           btns: [{ t: 'OK', f() { dgClose(); } }] });
       });
@@ -159,7 +159,7 @@
       else if (a === 'up') { const p = parent(st.loc); if (p && st.loc !== 'pc' && !inTrash()) go(p); }
       else if (a === 'ref') load();
       else if (a === 'new' || a === 'newt') fsv(a === 'new' ? 'mkdir' : 'touch', { dir: st.loc }).then(r => { if (!r.ok) { toast(r.error); return; } st.sel.clear(); st.sel.add(r.result); st.ren = r.result; load(); });
-      else if (a === 'cut' || a === 'copy') { if (!paths.length) return; clip = { mode: a, paths }; toast(paths.length + ' item(s) ' + (a === 'cut' ? 'cut' : 'copied')); draw(); }
+      else if (a === 'cut' || a === 'copy') { if (!paths.length || inTrash()) return; clip = { mode: a, paths }; toast(paths.length + ' item(s) ' + (a === 'cut' ? 'cut' : 'copied')); draw(); }
       else if (a === 'paste') { if (!clip || st.loc === 'pc' || inTrash()) return; const c = clip; toast('Pasting…'); fsv('paste', { mode: c.mode, paths: c.paths, dir: st.loc }).then(r => { if (r.ok && c.mode === 'cut') clip = null; done(r); }); }
       else if (a === 'ren') { if (s.length === 1 && !inTrash()) { st.ren = s[0].path; draw(); } }
       else if (a === 'del') {
@@ -181,7 +181,7 @@
       if (!w || dgOn || (e.target.closest && e.target.closest('input,textarea'))) return;
       const k = e.key.toLowerCase(), c = e.ctrlKey || e.metaKey;
       const m = c && k === 'c' ? 'copy' : c && k === 'x' ? 'cut' : c && k === 'v' ? 'paste' : c && k === 'a' ? 'selall'
-        : k === 'delete' ? 'del' : k === 'f2' ? 'ren' : k === 'f5' ? 'ref' : k === 'enter' ? 'open' : k === 'backspace' || (e.altKey && k === 'arrowup') ? 'up'
+        : k === 'delete' ? 'del' : k === 'f2' ? 'ren' : k === 'f5' ? 'ref' : k === 'enter' ? 'open' : k === 'backspace' ? 'back' : e.altKey && k === 'arrowup' ? 'up'
         : e.altKey && k === 'arrowleft' ? 'back' : e.altKey && k === 'arrowright' ? 'fwd' : null;
       if (!m) return;
       e.preventDefault(); e.stopPropagation(); act(m);
