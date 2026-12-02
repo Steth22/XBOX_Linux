@@ -4,6 +4,7 @@ Spotify, video players, YouTube in a tab...) through MPRIS / playerctl.
 
 Ops: now -> {player, title, artist, status} | play-pause | next | previous
      pick-wallpaper -> a picture or video file chosen in a file dialog (animated wallpapers)
+     trash {path} -> move one of the profile's own pictures/clips to the Trash
 """
 import json
 import subprocess
@@ -37,6 +38,15 @@ def main():
                              capture_output=True, text=True)
         path = res.stdout.strip()
         out = {'ok': bool(path), 'result': path, 'error': None if path else 'cancelled'}
+    elif op == 'trash':
+        # Gallery > Delete: move a picture or clip of this profile to the Trash (recoverable).
+        p = Path(r.get('path', '')).resolve()
+        home = Path.home().resolve()
+        if not p.is_file() or home not in p.parents:
+            out = {'ok': False, 'error': 'Only your own pictures and clips can be deleted'}
+        else:
+            code = subprocess.run(['gio', 'trash', str(p)], capture_output=True).returncode
+            out = {'ok': code == 0, 'error': None if code == 0 else 'Could not move it to the Trash'}
     else:
         out = {'ok': False, 'error': 'unknown op'}
     print(json.dumps(out))

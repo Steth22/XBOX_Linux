@@ -68,6 +68,16 @@
 
   // 4) Home tiles and Library from the installed apps and Steam games.
   const PAL = [['#4FB3F6', '#1d3a6a'], ['#e8503a', '#3a0f14'], ['#7cc86a', '#2b6a3a'], ['#e86aa8', '#5a2a7a'], ['#ffb04f', '#3a2a1a']];
+  // Drop the design's sample games, apps and pictures right away, so nothing fake shows while
+  // the real lists load (or if one of them fails): Home keeps only the built-in tiles.
+  apps.splice(0, apps.length, ...apps.filter(a => ['gallery', 'lib', 'pc'].includes(a.i)));
+  track.innerHTML = '';
+  apps.forEach(mkTile);
+  go(Math.min(1, apps.length - 1), true);
+  LIB.splice(0, LIB.length);
+  GAL.splice(0, GAL.length);
+  // Library > Add app: the real app store instead of the design's sample list.
+  libAddApp = () => U.launch('flatpak run io.github.kolunmi.Bazaar || plasma-discover');
   U.apps(list => {
     if (!Array.isArray(list)) return;
     const items = list.map((x, k) => ({
@@ -102,13 +112,28 @@
   // 5) Gallery from ~/Pictures/Screenshots; screenshots are real files.
   function addPic(p, front) {
     GSRC.push(fileUrl(p.path));
-    const it = { id: ++gseq, t: 'img', g: 'Screenshots', m: Math.max(0, Math.round((Date.now() - p.mtime) / 60000)), s: GSRC.length - 1 };
+    const it = { id: ++gseq, t: 'img', g: 'Screenshots', m: Math.max(0, Math.round((Date.now() - p.mtime) / 60000)), s: GSRC.length - 1, file: p.path };
     front ? GAL.unshift(it) : GAL.push(it);
   }
   U.pictures(list => {
     GAL.splice(0, GAL.length);
     (list || []).forEach(p => addPic(p));
   });
+  // Item options on a picture/clip: real actions on the real file (the design only simulated
+  // wallpaper, sharing, USB copy, trimming and deleting).
+  const shq = f => "'" + String(f).replace(/'/g, "'\\''") + "'";  // shell-quote a path
+  gMenuItems = function () {
+    const it = gvList[gv];
+    if (!it || !it.file) return [{ t: 'Back', dn: 1, f() { gMenuClose(); } }];
+    return [
+      ...(it.t === 'img' ? [{ t: 'Set as wallpaper', f() { pref('wallpaper', it.file).then(() => toast('Wallpaper changed')); gMenuClose(); } }] : []),
+      { t: 'Show in Files', f() { gMenuClose(); U.launch('dolphin --select ' + shq(it.file)); } },
+      { t: gdel ? 'Press again to delete' : 'Delete', dn: 1, f() {
+        if (!gdel) { gdel = true; gMenuDraw(); return; }
+        U.svc('media', { op: 'trash', path: it.file }).then(r => { if (r.ok) gDelete(); else { toast(r.error); gMenuClose(); } });
+      } },
+      { t: 'Back', dn: 1, f() { gMenuClose(); } }];
+  };
   galAddShot = function () {
     U.screenshot(path => { if (path) addPic({ path, mtime: Date.now() }, true); else toast('Screenshot failed'); });
   };
@@ -324,6 +349,8 @@
   const _sto = cat('Storage and games').r;
   cat('Storage and games').r = () => {
     const rows = _sto();
+    rows[0] = inf('Storage', '…');  // never the design's sample "412 / 1000 GB"
+    rows[1] = inf('Game library', 'Shared by all profiles');
     if (STO) {
       const g = b => Math.round(b / 1e9), p = Math.round(100 * STO.used / STO.total);
       rows[0] = inf('Storage', g(STO.used) + ' / ' + g(STO.total) + ' GB <span class="sb" style="display:inline-block;width:220px;vertical-align:middle;margin-inline-start:14px"><i style="width:' + p + '%"></i></span>');
@@ -845,7 +872,8 @@
   const _about = cat('About').r;
   cat('About').r = () => [ac('Device name: ' + ((DEV && DEV.host) || 'UraxOS'), () => dgOpen({ t: 'Rename this PC', x: 'Letters, numbers and dashes', input: { ph: 'New name' }, btns: [
     { t: 'Rename', f() { const v = $('#dgin').value.trim(); dgClose(); hw('rename', { name: v }).then(r => { toast(r.ok ? 'This PC is now ' + v : r.error); if (r.ok) loadDev(); }); } },
-    { t: 'Cancel', dn: 1, f() { dgClose(); } }] }))].concat(_about());
+    { t: 'Cancel', dn: 1, f() { dgClose(); } }] }))].concat(_about().map(r =>
+      r.t === 'System' ? inf('System', 'UraxOS ' + (UPD ? UPD.version : '…')) : r));  // not "0.5 (simulator)"
   const _time = cat('Time and language').r;
   cat('Time and language').r = () => {
     const rows = _time();
@@ -878,7 +906,12 @@
   const fmtB = b => b > 1e9 ? (b / 1e9).toFixed(2) + ' GB' : (b / 1e6).toFixed(0) + ' MB';
   const _net = cat('Network').r;
   cat('Network').r = () => {
-    const rows = _net();
+    // The design's fixed sample rows (IP 192.168.1.24, "UraxOS-PC", a fake speed test and a
+    // fake VPN switch) give way to the real connection; device name lives in About.
+    const fake = ['Ethernet', 'IP address', 'Device name', 'VPN', 'Connection test'];
+    const rows = _net().filter(r => !fake.includes(typeof r.t === 'function' ? '' : r.t));
+    rows.push(inf('Connection', NX ? (NX.connection ? NX.connection + (NX.type === 'ethernet' ? ' (cable)' : '') : 'Not connected') : '…'),
+      inf('IP address', NX ? (NX.ip || '—') : '…'));
     rows.push(hd('Internet sharing'), tg('Mobile hotspot', 'hotspot'));
     rows.push(hd('Advanced'), se('DNS', 'dnsm', Object.keys(DNSN)), tg('Metered connection', 'metered'), tg('Airplane mode', 'airplane'),
       ac('Proxy' + (NX && NX.proxy === 'manual' ? ': on' : ': off'), () => dgOpen({ t: 'Proxy', x: 'Type host:port, or leave empty to turn the proxy off', input: { ph: 'proxy.example.com:8080' }, btns: [
@@ -955,7 +988,12 @@
   watch('autocorrect', v => meS('typing-set', { key: 'autocorrect', on: v }));
   const _accs = cat('Accounts and services').r;
   cat('Accounts and services').r = () => {
-    const rows = _accs();
+    // Real PIN change; drop the design's simulated "connected services" (no real link yet).
+    const rows = _accs().filter(r => r.ty !== 'sv' && r.t !== 'Connected services' && r.t !== 'Add another service')
+      .map(r => r.t !== 'PIN' ? r : ac('PIN', () => dgOpen({ t: 'PIN', x: 'Type a new 4-digit PIN, or leave it empty to remove the PIN', input: { ph: '4 digits' }, btns: [
+        { t: 'Save', f() { const v = $('#dgin').value.trim(); if (v && !/^\d{4}$/.test(v)) { dgC.err = 'The PIN has 4 digits.'; dgDraw(); return; }
+          dgClose(); acc('set_pin', { user: me, pin: v || null }).then(r => toast(r.ok ? (v ? 'PIN changed' : 'PIN removed') : r.error)); } },
+        { t: 'Cancel', dn: 1, f() { dgClose(); } }] })));
     rows.splice(1, 0,
       ac('Profile picture' + (MYACC && MYACC.photo ? ': set' : ''), () => { toast('Choose a picture in the window that opens'); meS('photo-pick').then(r => { if (r.ok) { toast('Profile picture changed'); loadMe(); } else if (r.error !== 'cancelled') toast(r.error); }); }),
       ac('Fingerprint' + (MYACC && MYACC.fingerprint ? ': added' : ''), () => dgOpen({ t: 'Fingerprint', x: 'Sign in with your finger instead of the PIN (needs a fingerprint reader).', btns: [

@@ -34,13 +34,17 @@ def active():
     for line in out.splitlines():
         name, typ, dev = (line.split(':') + ['', '', ''])[:3]
         if typ in ('802-11-wireless', '802-3-ethernet') and 'Hotspot' not in name:
-            return name, dev
-    return None, None
+            return name, dev, typ
+    return None, None, None
 
 
 def status():
-    name, dev = active()
-    info = {'connection': name, 'device': dev}
+    name, dev, typ = active()
+    info = {'connection': name, 'device': dev,
+            'type': {'802-11-wireless': 'wifi', '802-3-ethernet': 'ethernet'}.get(typ), 'ip': None}
+    if dev:
+        _, out = nm('-t', '-g', 'IP4.ADDRESS', 'device', 'show', dev)
+        info['ip'] = (out.splitlines() or [''])[0].split('/')[0] or None
     if name:
         _, out = nm('-t', '-g', 'ipv4.dns,connection.metered,ipv4.ignore-auto-dns', 'connection', 'show', name)
         parts = out.splitlines() + ['', '', '']
@@ -104,7 +108,7 @@ def main():
             code, _ = nm('connection', 'down', 'Hotspot')
             out = {'ok': True}
     elif op == 'dns':
-        name, _ = active()
+        name, _, _ = active()
         mode = r.get('mode')
         if not name:
             out = {'ok': False, 'error': 'Not connected'}
@@ -119,7 +123,7 @@ def main():
         else:
             out = {'ok': False}
     elif op == 'metered':
-        name, _ = active()
+        name, _, _ = active()
         code, _ = nm('connection', 'modify', name or '', 'connection.metered', 'yes' if r.get('on') else 'no')
         out = {'ok': bool(name) and code == 0}
     elif op == 'proxy':

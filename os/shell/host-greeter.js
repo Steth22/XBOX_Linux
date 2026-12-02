@@ -5,6 +5,13 @@
   if (!window.urax || window.urax.host !== 'uraxos') return;
   const U = window.urax;
   let accounts = [];
+  // Real profiles only: no simulator state from localStorage, no sample "User1", and no
+  // sample game art behind the welcome screen.
+  saveOff = true;
+  try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* storage unavailable */ }
+  users.splice(0, users.length);
+  apps.splice(0, apps.length, ...apps.filter(a => ['gallery', 'lib', 'pc'].includes(a.i)));
+  idx = Math.min(idx, apps.length - 1);
   // The greeter's dialogs (first-run setup, Wi-Fi password) open while the boot layer
   // (#boot, z-index 30) still covers the stage, so lift the dialog above it.
   document.head.insertAdjacentHTML('beforeend', '<style>#dg{z-index:40}</style>');
@@ -57,6 +64,15 @@
       if (!accounts.length && !setupDone) { setupDone = true; firstRun(); return; }
       _showUsers();
     });
+  };
+
+  // Backing out of a dialog on the profile screen (e.g. leaving first-time setup) must show the
+  // profile list again (Guest, New user), not an empty screen.
+  const _dgBack = dgBack;
+  dgBack = function () {
+    _dgBack();
+    if ($('#boot').classList.contains('gone')) return;
+    setTimeout(() => { if (!dgOn && $('#boot').dataset.s === 'users') _showUsers(); }, 300);
   };
 
   // ---- first-time setup: welcome, internet, first profile (the administrator) ----

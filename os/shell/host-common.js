@@ -6,6 +6,11 @@
   const U = window.urax;
   const nsvc = (op, x) => U.svc('notify', Object.assign({ op }, x || {}));
 
+  // Real system only: the design page keeps a simulator state (sample users, games, files,
+  // notifications) in localStorage and restores it on every load. Never save or restore it.
+  saveOff = true;
+  try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* storage unavailable */ }
+
   // Notifications from every app (urax-notifyd). A hidden surface only records history.
   function notifications() {
     let after = -1;
