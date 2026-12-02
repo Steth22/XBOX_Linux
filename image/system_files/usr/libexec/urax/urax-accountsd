@@ -103,6 +103,8 @@ def profiles() -> list:
             'color': meta.get('color', 0),
             'has_pin': bool(meta.get('pin')),
             'password': pw.pw_name in pw_users,
+            'photo': next((str(p) for p in Path('/var/lib/urax/avatars').glob(f'{pw.pw_name}.*')), None),
+            'fingerprint': any(Path('/var/lib/fprint', pw.pw_name).glob('*')) if Path('/var/lib/fprint', pw.pw_name).exists() else False,
             'guest': pw.pw_name == GUEST_USER,
         })
     return out
@@ -296,6 +298,30 @@ def op_set_admin(uid, req):
     return {}
 
 
+AVATARS = Path('/var/lib/urax/avatars')
+
+
+def op_set_photo(uid, req):
+    """Profile picture (shown in the profile picker). From a picture the caller can read."""
+    user = req.get('user') or pwd.getpwuid(uid).pw_name
+    require_profile(user)
+    require_self_or_admin(uid, user)
+    src = Path(str(req.get('path', '')))
+    if src.suffix.lower() not in ('.png', '.jpg', '.jpeg', '.webp') or not src.is_file() or src.stat().st_size > 8_000_000:
+        raise RequestError('Pick a picture (PNG or JPG, up to 8 MB)')
+    # read it as the caller would: the file must belong to them or be world-readable
+    st = src.stat()
+    if st.st_uid != uid and not st.st_mode & 0o004:
+        raise RequestError('That picture is not yours')
+    AVATARS.mkdir(mode=0o755, parents=True, exist_ok=True)
+    dest = AVATARS / f'{user}{src.suffix.lower()}'
+    for old in AVATARS.glob(f'{user}.*'):
+        old.unlink()
+    dest.write_bytes(src.read_bytes())
+    os.chmod(dest, 0o644)
+    return {'photo': str(dest)}
+
+
 LIMIT_KEYS = ('daily_minutes', 'bedtime_from', 'bedtime_to', 'age')
 
 
@@ -325,6 +351,7 @@ def op_limits_set(uid, req):
 
 
 OPS = {
+    'set_photo': op_set_photo,
     'set_admin': op_set_admin,
     'limits_get': op_limits_get,
     'limits_set': op_limits_set,

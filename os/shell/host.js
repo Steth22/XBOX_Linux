@@ -939,6 +939,55 @@
   watch('rgbsync', rgb);
   watch('theme', rgb);
 
+  // 29) Batch 23: profile picture, fingerprint, delete profiles, default apps, typing, email.
+  const meS = (op, x) => U.svc('me', Object.assign({ op }, x || {}));
+  let DEFS = null, MYACC = null;
+  Object.assign(S, { spell: true, autocorrect: false });
+  const loadMe = () => Promise.all([meS('defaults'), meS('typing-get'), acc('list')]).then(([d, t, l]) => {
+    DEFS = d.ok ? d.result : null;
+    if (t.ok) put({ spell: t.result.spell, autocorrect: t.result.autocorrect });
+    MYACC = l.ok ? l.result.find(a => a.user === me) : null;
+    Object.entries(DEFS || {}).forEach(([k, v]) => { const o = v.options.find(x => x.desktop === v.current); if (o) put({ ['def_' + k]: o.n }); });
+    redraw();
+  });
+  setTimeout(loadMe, 6000);
+  watch('spell', v => meS('typing-set', { key: 'spell', on: v }));
+  watch('autocorrect', v => meS('typing-set', { key: 'autocorrect', on: v }));
+  const _accs = cat('Accounts and services').r;
+  cat('Accounts and services').r = () => {
+    const rows = _accs();
+    rows.splice(1, 0,
+      ac('Profile picture' + (MYACC && MYACC.photo ? ': set' : ''), () => { toast('Choose a picture in the window that opens'); meS('photo-pick').then(r => { if (r.ok) { toast('Profile picture changed'); loadMe(); } else if (r.error !== 'cancelled') toast(r.error); }); }),
+      ac('Fingerprint' + (MYACC && MYACC.fingerprint ? ': added' : ''), () => dgOpen({ t: 'Fingerprint', x: 'Sign in with your finger instead of the PIN (needs a fingerprint reader).', btns: [
+        { t: 'Add a finger', f() { dgClose(); meS('fp-enroll'); toast('Follow the steps in the window that opens'); } }, { t: 'Close', dn: 1, f() { dgClose(); } }] })),
+      ac('Email and calendar', () => U.launch('flatpak run org.mozilla.Thunderbird')));
+    if (ME.admin) {
+      rows.push(hd('Other profiles'));
+      PROFILES.filter(p => p.user !== me).forEach(p => rows.push(ac(p.name, () => dgOpen({ t: p.name, x: 'Delete this profile and all of its files? This cannot be undone.', btns: [
+        { t: 'Delete profile', dn: 1, f() { dgClose(); acc('delete', { user: p.user }).then(r => { toast(r.ok ? p.name + ' deleted' : r.error); loadSec(); }); } },
+        { t: 'Cancel', f() { dgClose(); } }] }))));
+    }
+    return rows;
+  };
+  const _apps2 = cat('Apps').r;
+  cat('Apps').r = () => {
+    const rows = _apps2();
+    if (DEFS) {
+      const at = rows.findIndex(x => x.t === 'Default browser');
+      if (at >= 0) rows.splice(at, 1);
+      const defs = [hd('Default apps')];
+      Object.entries(DEFS).forEach(([k, v]) => { if (v.options.length) defs.push(se(k, 'def_' + k, v.options.map(o => o.n))); });
+      rows.unshift(...defs);
+    }
+    return rows;
+  };
+  ['Web browser', 'Email', 'Music', 'Video', 'Photos', 'PDF', 'Text'].forEach(k => watch('def_' + k, v => {
+    const o = DEFS && DEFS[k] && DEFS[k].options.find(x => x.n === v);
+    if (o) meS('default-set', { kind: k, desktop: o.desktop }).then(r => toast(r.ok ? k + ': ' + v : 'Could not change the default app'));
+  }));
+  const _time2 = cat('Time and language').r;
+  cat('Time and language').r = () => _time2().concat([hd('Typing'), tg('Spell check in apps', 'spell'), tg('Autocorrect', 'autocorrect')]);
+
   wifiConnect = n => connect(n, '');
   wifiJoin = function (n) {
     if (!n.lock || n.saved) { connect(n, ''); return; }

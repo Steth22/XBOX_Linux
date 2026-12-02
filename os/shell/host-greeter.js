@@ -10,7 +10,7 @@
     return U.svc('accounts', { op: 'list' }).then(r => {
       if (!r.ok) { toast('Profiles unavailable'); return; }
       accounts = r.result.filter(a => !a.guest);
-      users.splice(0, users.length, ...accounts.map(a => ({ n: a.name, c: AVC[a.color % AVC.length], pin: a.has_pin ? '****' : '', user: a.user, password: a.password })));
+      users.splice(0, users.length, ...accounts.map(a => ({ n: a.name, c: AVC[a.color % AVC.length], pin: a.has_pin ? '****' : '', user: a.user, password: a.password, photo: a.photo, fingerprint: a.fingerprint })));
     });
   }
 
@@ -62,6 +62,30 @@
   }
   const pw = document.getElementById('pw');
   if (pw) setTimeout(() => pw.click(), 300);
+
+  // Profile pictures on the picker and the PIN screen.
+  const photoUrl = p => "center/cover no-repeat url('file://" + p.split('/').map(encodeURIComponent).join('/') + "')";
+  const _uDraw = uDraw;
+  uDraw = function () {
+    _uDraw();
+    document.querySelectorAll('#ul .ui .ua').forEach((el, i) => {
+      const u = users[i];
+      if (u && u.photo) { el.style.background = photoUrl(u.photo); el.textContent = ''; }
+    });
+  };
+  // Fingerprint: on the PIN screen, a finger on the reader signs in too.
+  const _uOk = uOk;
+  uOk = function () {
+    _uOk();
+    const it = items()[us];
+    if (!it || it.k !== 'u') return;
+    const u = it.u;
+    if (u.photo) { const pav = document.getElementById('pav'); if (pav) { pav.style.background = photoUrl(u.photo); pav.textContent = ''; } }
+    if (u.pin && u.fingerprint) {
+      $('#pm').textContent = 'Enter your PIN or touch the fingerprint reader';
+      U.svc('me', { op: 'fp-verify', user: u.user }).then(r => { if (r.ok && $('#boot').dataset.s === 'pin') login(u); });
+    }
+  };
 
   // PIN: checked by the service (argon2id + lockout), never in the page.
   pDigit = function (d) {

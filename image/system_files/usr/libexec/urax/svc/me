@@ -1,0 +1,111 @@
+#!/usr/bin/python3
+"""svc/me: profile and app defaults from Windows' Accounts / Apps / Typing pages (batch 23).
+
+  photo-pick                      choose a profile picture (file dialog) -> urax-accountsd
+  fp-enroll                       add a fingerprint (opens the enrolment in a terminal window)
+  fp-verify {user}                (profile picker) sign in with a finger instead of the PIN
+  defaults                        default app per kind (web, mail, music, video, photos, PDF, text)
+  default-set {kind, desktop}
+  typing-get | typing-set {key: spell|autocorrect, on}
+"""
+import json
+import re
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+HOME = Path.home()
+KINDS = {'Web browser': 'x-scheme-handler/https', 'Email': 'x-scheme-handler/mailto', 'Music': 'audio/mpeg',
+         'Video': 'video/mp4', 'Photos': 'image/jpeg', 'PDF': 'application/pdf', 'Text': 'text/plain'}
+APPDIRS = [Path('/var/lib/flatpak/exports/share/applications'), HOME / '.local/share/flatpak/exports/share/applications',
+           Path('/usr/share/applications'), HOME / '.local/share/applications']
+
+
+def sh(*cmd, timeout=30):
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    return r.returncode, r.stdout.strip()
+
+
+def accounts(req):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(20)
+        s.connect('/run/urax/accounts.sock')
+        s.sendall(json.dumps(req).encode() + b'\n')
+        return json.loads(s.makefile('rb').readline())
+
+
+def handlers(mime):
+    found = []
+    for d in APPDIRS:
+        for f in d.glob('*.desktop') if d.exists() else []:
+            t = f.read_text(errors='ignore')
+            if 'NoDisplay=true' in t:
+                continue
+            mt = re.search(r'^MimeType=(.*)$', t, re.M)
+            if mt and mime in mt.group(1).split(';'):
+                name = (re.search(r'^Name=(.*)$', t, re.M) or [None, f.stem])[1]
+                if not any(x['desktop'] == f.name for x in found):
+                    found.append({'n': name, 'desktop': f.name})
+    return found
+
+
+SONNET = ['kwriteconfig6', '--file', 'sonnetrc', '--group', 'General', '--key']
+
+
+def main():
+    r = json.load(sys.stdin)
+    op = r.get('op')
+    if op == 'photo-pick':
+        res = subprocess.run(['kdialog', '--title', 'Profile picture', '--getopenfilename', str(HOME / 'Pictures'),
+                              'Pictures (*.png *.jpg *.jpeg *.webp)'], capture_output=True, text=True)
+        path = res.stdout.strip()
+        out = accounts({'op': 'set_photo', 'path': path}) if path else {'ok': False, 'error': 'cancelled'}
+    elif op == 'fp-enroll':
+        subprocess.Popen(['konsole', '--hold', '-e', 'fprintd-enroll'], start_new_session=True)
+        out = {'ok': True}
+    elif op == 'fp-verify':
+        user = str(r.get('user', ''))
+        if not re.fullmatch(r'[a-z_][a-z0-9_-]{0,31}', user):
+            out = {'ok': False}
+        else:
+            code, txt = sh('fprintd-verify', user, timeout=40)
+            out = {'ok': code == 0 and 'verify-match' in txt}
+    elif op == 'defaults':
+        res = {}
+        for kind, mime in KINDS.items():
+            _, cur = sh('xdg-mime', 'query', 'default', mime)
+            res[kind] = {'current': cur, 'options': handlers(mime)}
+        out = {'ok': True, 'result': res}
+    elif op == 'default-set':
+        kind, desk = r.get('kind'), str(r.get('desktop', ''))
+        if kind not in KINDS or not re.fullmatch(r'[\w.-]+\.desktop', desk):
+            out = {'ok': False}
+        else:
+            mimes = [KINDS[kind]]
+            if kind == 'Web browser':
+                mimes += ['x-scheme-handler/http', 'text/html']
+            for m in mimes:
+                sh('xdg-mime', 'default', desk, m)
+            out = {'ok': True}
+    elif op == 'typing-get':
+        txt = (HOME / '.config' / 'sonnetrc').read_text() if (HOME / '.config' / 'sonnetrc').exists() else ''
+        out = {'ok': True, 'result': {'spell': 'checkerEnabledByDefault=false' not in txt,
+                                      'autocorrect': 'autocorrect=true' in txt.lower()}}
+    elif op == 'typing-set':
+        key = {'spell': 'checkerEnabledByDefault', 'autocorrect': 'autocorrect'}.get(r.get('key'))
+        if not key:
+            out = {'ok': False}
+        else:
+            sh(*SONNET, key, 'true' if r.get('on') else 'false')
+            out = {'ok': True}
+    else:
+        out = {'ok': False, 'error': 'unknown op'}
+    print(json.dumps(out))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as e:
+        print(json.dumps({'ok': False, 'error': f'{type(e).__name__}: {e}'}))
