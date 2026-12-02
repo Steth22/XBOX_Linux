@@ -1,0 +1,11 @@
+[Unit]
+Description=UraxOS: refresh the Urax Store app catalog daily
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1d
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

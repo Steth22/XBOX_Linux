@@ -1,14 +1,46 @@
 #!/bin/bash
-# Installs UraxOS's built-in apps from Flathub once, on the first boot with internet.
+# Installs UraxOS's built-in apps from Flathub once, as soon as there is internet.
 # (Flatpaks live in /var, which belongs to the machine, so they cannot ship inside the image.)
+# Exits 1 when anything is still missing; the service then tries again a few minutes later,
+# so Wi-Fi set up after the first boot is enough (no restart needed).
 set -u
 STAMP=/var/lib/urax/apps-installed
-flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+mkdir -p /var/lib/urax
+flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || exit 1
+# No internet yet: stop now and let the service retry.
+flatpak remote-ls --system --columns=application flathub com.brave.Browser >/dev/null 2>&1 || { echo "No internet yet"; exit 1; }
+# The app catalog first, so the Urax Store can search right away.
+flatpak update --appstream --system --noninteractive || true
+
+# The browser first and on its own: everything else (links, help pages) depends on it.
+set_browser() {
+  # Default web browser for every profile (profiles can still change it).
+  local f=/etc/xdg/mimeapps.list
+  mkdir -p /etc/xdg
+  python3 - "$f" <<'EOF'
+import configparser, sys
+p = sys.argv[1]
+c = configparser.ConfigParser(interpolation=None, delimiters=('=',))
+c.optionxform = str
+c.read(p)
+if not c.has_section('Default Applications'):
+    c.add_section('Default Applications')
+for m in ('x-scheme-handler/http', 'x-scheme-handler/https', 'text/html', 'application/xhtml+xml'):
+    c.set('Default Applications', m, 'com.brave.Browser.desktop')
+with open(p, 'w') as f:
+    c.write(f, space_around_delimiters=False)
+EOF
+}
+if flatpak install --system --noninteractive --or-update flathub com.brave.Browser; then set_browser; fi
+
 mapfile -t APPS < <(grep -v '^\s*#' /usr/share/uraxos/apps.list | grep -v '^\s*$')
 failed=0
 for app in "${APPS[@]}"; do
   flatpak install --system --noninteractive --or-update flathub "$app" || failed=$((failed + 1))
 done
-# Retry on the next boot if something failed (for example no internet yet).
-[ "$failed" -eq 0 ] && touch "$STAMP"
-exit 0
+if [ "$failed" -eq 0 ]; then
+  touch "$STAMP"
+  exit 0
+fi
+echo "$failed app(s) could not be installed; trying again later"
+exit 1

@@ -101,12 +101,20 @@
 
     const by = n => list.find(x => x.exec && x.exec.split(' ')[0] === n);
     const tiles = [TPL.find(a => a.i === 'gallery')];
-    list.filter(x => x.src === 'steam').slice(0, 2).forEach((g, k) => {
+    // The two most recently played Steam games, like a PS5 Home row.
+    const played = sid => { const x = LIBX.steam.find(g => g.sid === sid); return x ? x.lastPlayed || 0 : 0; };
+    list.filter(x => x.src === 'steam').sort((a, b) => played(b.sid) - played(a.sid)).slice(0, 2).forEach((g, k) => {
       const key = 'st' + g.sid;
       ART[key] = { t: steamArt(g.sid, 'header.jpg'), b: steamArt(g.sid, 'library_hero.jpg') };
       tiles.push({ n: g.n, s: 'From Steam', exec: g.exec, i: key, c: PAL[k], bg: 'linear-gradient(160deg,#162536,#0B1220 75%)' });
     });
     const steam = TPL.find(a => a.i === 'steam'), st = by('steam');
+    // No games yet: a clear next step instead of an empty Home.
+    if (!list.some(x => x.k === 'game')) {
+      tiles.push(Object.assign({}, st ? steam : TPL.find(a => a.i === 'lib'), {
+        n: 'Add games', s: st ? 'Sign in to Steam to get your games' : 'Get games in the Urax Store',
+        exec: st ? st.exec : 'urax-shell --window store' }));
+    }
     if (st) tiles.push(Object.assign({}, steam, { exec: st.exec }));
     const brave = list.find(x => (x.exec || '').includes('com.brave.Browser'));
     const ff = by('firefox') || list.find(x => (x.exec || '').includes('org.mozilla.firefox'));  // RPM or Flatpak
@@ -136,6 +144,7 @@
   });
   // Item options on a picture/clip: real actions on the real file (the design only simulated
   // wallpaper, sharing, USB copy, trimming and deleting).
+  const safe = window.uraxCommon.safe, safeN = d => Object.assign({}, d, { n: safe(d.n) });
   const shq = f => "'" + String(f).replace(/'/g, "'\\''") + "'";  // shell-quote a path
   gMenuItems = function () {
     const it = gvList[gv];
@@ -148,6 +157,24 @@
         U.svc('media', { op: 'trash', path: it.file }).then(r => { if (r.ok) gDelete(); else { toast(r.error); gMenuClose(); } });
       } },
       { t: 'Back', dn: 1, f() { gMenuClose(); } }];
+  };
+  // Alt+F4 or a window-close request in Console Mode asks first (the design powered off at once).
+  if (!WIN) U.onAltF4(() => {
+    if (typeof pcOn !== 'undefined' && pcOn && pcAct) { pcCloseWin(pcAct); return; }
+    dgOpen({ t: 'Power', x: 'What do you want to do?', list: true, btns: [
+      { t: 'Rest mode', f() { dgClose(); restEnter(); } },
+      { t: 'Restart', f() { dgClose(); shut(1); setTimeout(() => $('#pw').click(), 1000); } },
+      { t: 'Shut down', f() { dgClose(); shut(); } },
+      { t: 'Cancel', dn: 1, f() { dgClose(); } }] });
+  });
+  // An app or game that could not start says so (the Console used to come back silently).
+  if (U.onLaunchFailed) U.onLaunchFailed(what => toast('Could not start ' + (what || 'the app') + '. It may not be installed'));
+  // The first connected controller drives the UI (the design used slot 0 only, so a second
+  // pad stopped working when the first one was switched off).
+  const _getPad = getPad;
+  getPad = function () {
+    const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(p => p && p.connected) : [];
+    return pads[0] || _getPad();
   };
   galAddShot = function () {
     U.screenshot(path => { if (path) addPic({ path, mtime: Date.now() }, true); else toast('Screenshot failed'); });
@@ -164,26 +191,26 @@
   U.volume(v => { if (typeof v === 'number' && v >= 0) { vol = v; last.vol = v; } });
 
   // 7) Real Wi-Fi networks (NetworkManager).
-  function loadNets(done) {
+  function loadNets(done, rescan) {
     U.net(o => {
       if (!o || !Array.isArray(o.nets)) return done && done();
-      WIFI.nets = o.nets;
-      WIFI.cur = o.current || null;
+      WIFI.nets = o.nets.map(n => Object.assign({}, n, { raw: n.s, s: safe(n.s) }));
+      WIFI.cur = o.current ? safe(o.current) : null;
       if (o.wired === 'connected' || o.current) { wifi = true; last.wifi = true; }
       stat();
       done && done();
-    });
+    }, rescan);
   }
   loadNets();
   wifiScan = function () {
     WIFI.scan = true; sDraw();
-    loadNets(() => { WIFI.scan = false; if (setOpen) sDraw(); });
+    loadNets(() => { WIFI.scan = false; if (setOpen) sDraw(); }, true);
   };
   function connect(n, pw) {
     toast('Connecting to ' + n.s + '…');
-    U.wifiConnect(n.s, pw, r => {
+    U.wifiConnect(n.raw || n.s, pw, r => {
       if (r === 'ok') { WIFI.cur = n.s; n.saved = 1; wifi = true; stat(); toast('Connected to ' + n.s); }
-      else toast('Could not connect to ' + n.s);
+      else { n.saved = 0; toast(r && r !== 'fail' ? r + ' • ' + n.s : 'Could not connect to ' + n.s); }
       if (setOpen) sDraw();
     });
   }
@@ -192,7 +219,7 @@
   function loadBt() {
     return dev('bt-list').then(r => {
       if (!r.ok) return;
-      BTD.paired = r.result;
+      BTD.paired = r.result.map(safeN);
       if (setOpen) sDraw();
     });
   }
@@ -202,7 +229,7 @@
     BTD.scan = true; sDraw();
     dev('bt-scan').then(r => {
       BTD.scan = false; sAnim = 1;
-      BTD.found = r.ok ? r.result : [];
+      BTD.found = r.ok ? r.result.map(safeN) : [];
       if (setOpen) sDraw();
     });
   };
@@ -379,7 +406,7 @@
   st('update-status').then(r => { if (r.ok) { UPD = r.result; put({ chan: UPD.channel === 'beta' ? 'Beta' : 'Release', autoupd: UPD.auto }); redraw(); } });
   const upd = (action, value, msg) => { toast(msg); return st('update', { action, value }); };
   cat('Updates').r = () => [inf('Version', 'UraxOS ' + (UPD ? UPD.version : '…')),
-    ac('Check for updates', () => upd('check', null, 'Checking…').then(r => toast(!r.ok ? 'Could not check for updates' : /No changes|no update/i.test(r.result) ? 'UraxOS is up to date' : 'An update is available'))),
+    ac('Check for updates', () => upd('check', null, 'Checking…').then(r => toast(!r.ok ? (r.error || 'Could not check for updates') : r.result && r.result.available ? 'An update is available' : 'UraxOS is up to date'))),
     ac('Download update now', () => upd('apply', null, 'Downloading the update…').then(r => toast(r.ok ? 'Update ready. It is used after a restart' : 'Only the administrator profile can update'))),
     tg('Auto update', 'autoupd'), se('Update channel', 'chan', ['Release', 'Beta']),
     ac('Roll back to previous version', () => dgOpen({ t: 'Roll back?', x: 'After a restart UraxOS goes back to the previous version.', btns: [
@@ -463,7 +490,16 @@
     });
     if (libOpen) libRedraw();
   }
-  function loadLib() { lib('list').then(r => { if (r.ok) { LIBX = r.result; mergeLib(); } }); }
+  let homeOrder = '';
+  function loadLib() {
+    lib('list').then(r => {
+      if (!r.ok) return;
+      LIBX = r.result; mergeLib();
+      // Re-pick the Home games when what was played last changes.
+      const o = LIBX.steam.slice().sort((a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0)).slice(0, 2).map(g => g.sid).join();
+      if (o !== homeOrder) { const first = !homeOrder; homeOrder = o; if (!first && !appOpen) U.apps(applyApps); }
+    });
+  }
   setTimeout(loadLib, 2000);
   setInterval(loadLib, 120000);
   const _libCov2 = libCov;
@@ -506,7 +542,7 @@
   const FICO = '<circle cx="9" cy="8" r="3.2"/><path d="M3 19c.6-3.4 3-5 6-5s5.4 1.6 6 5M16 5.5a3 3 0 0 1 0 5.6M18 14.2c1.6.6 2.7 2.2 3 4.8"/>';
   function loadFriends(key) {
     return lib('friends', key ? { key } : {}).then(r => {
-      if (r.ok) FRIENDS = r.result;
+      if (r.ok) FRIENDS = Array.isArray(r.result) ? r.result.map(safeN) : r.result;
       else FRIENDS = { error: r.error };
       return FRIENDS;
     });
@@ -638,9 +674,9 @@
   let PHONES = [];
   const asked = new Set();
   function loadPhones() {
-    ph('list').then(r => { if (r.ok) { PHONES = r.result; redraw(); } });
+    ph('list').then(r => { if (r.ok) { PHONES = r.result.map(safeN); redraw(); } });
     ph('requests').then(r => {
-      ((r.ok && r.result) || []).forEach(d => {
+      ((r.ok && r.result) || []).map(safeN).forEach(d => {
         if (asked.has(d.id)) return;
         asked.add(d.id);
         dgOpen({ t: d.n + ' wants to link', x: 'Make sure the phone shows the same code: ' + (d.code || '—'), btns: [
@@ -869,7 +905,7 @@
   const seenDrives = new Set();
   let firstDrives = true;
   setInterval(() => hw('drives').then(r => {
-    const list = (r.ok && r.result) || [];
+    const list = ((r.ok && r.result) || []).map(d => Object.assign({}, d, { label: safe(d.label) }));
     list.forEach(d => {
       if (seenDrives.has(d.dev)) return;
       seenDrives.add(d.dev);
@@ -877,7 +913,7 @@
       nNotify({ app: 'System', ty: 'sys', t: d.label + ' connected', x: d.photos ? 'Photos found. Import them?' : 'Open it in Files?', sticky: 1,
         open: () => dgOpen({ t: d.label + ' (' + d.size + ')', x: 'What should happen with this drive?', list: true, btns: [
           ...(d.photos ? [{ t: 'Import photos and videos', f() { dgClose(); toast('Importing…'); hw('import-photos', { path: d.path }).then(x => toast(x.ok ? 'Imported ' + x.result.copied + ' files to Pictures' : 'Import failed')); } }] : []),
-          { t: 'Open in Files', f() { dgClose(); U.launch('urax-shell --window files "' + d.path.replace(/"/g, '') + '"'); } },
+          { t: 'Open in Files', f() { dgClose(); U.launch('urax-shell --window files ' + shq(d.path)); } },
           { t: 'Do nothing', dn: 1, f() { dgClose(); } }] }) });
     });
     [...seenDrives].forEach(dev => { if (!list.some(d => d.dev === dev)) seenDrives.delete(dev); });
@@ -931,7 +967,7 @@
     rows.push(hd('Internet sharing'), tg('Mobile hotspot', 'hotspot'));
     rows.push(hd('Advanced'), se('DNS', 'dnsm', Object.keys(DNSN)), tg('Metered connection', 'metered'), tg('Airplane mode', 'airplane'),
       ac('Proxy' + (NX && NX.proxy === 'manual' ? ': on' : ': off'), () => dgOpen({ t: 'Proxy', x: 'Type host:port, or leave empty to turn the proxy off', input: { ph: 'proxy.example.com:8080' }, btns: [
-        { t: 'Save', f() { const v = $('#dgin').value.trim(); dgClose(); const [h, p] = v.split(':'); nx('proxy', v ? { mode: 'manual', host: h, port: p } : { mode: 'none' }).then(r => { toast(r.ok ? (v ? 'Proxy on' : 'Proxy off') : r.error); loadNx(); }); } },
+        { t: 'Save', f() { const v = $('#dgin').value.trim(); dgClose(); const [h, p] = v.split(':'); nx('proxy', v ? { mode: 'manual', host: h, port: p } : { mode: 'none' }).then(r => { toast(r.ok ? (v ? 'Proxy on' : 'Proxy off') + '. Apps outside KDE use it after you sign in again' : r.error); loadNx(); }); } },
         { t: 'Cancel', dn: 1, f() { dgClose(); } }] })));
     rows.push(hd('VPN'));
     (NX ? NX.vpns : []).forEach(v => rows.push(tg(v.n, 'vpn_' + v.n, () => v.on, on => { v.on = on; nx('vpn', { name: v.n, on }).then(r => toast(r.ok ? v.n + (on ? ' connected' : ' disconnected') : 'Could not reach ' + v.n)); })));
@@ -947,8 +983,11 @@
       { t: 'Cancel', dn: 1, f() { dgClose(); put({ hotspot: false }); } }] });
   });
   watch('dnsm', v => nx('dns', { mode: DNSN[v] }).then(r => toast(r.ok ? 'DNS: ' + v : (r.error || 'Could not change DNS'))));
-  watch('metered', v => nx('metered', { on: v }).then(r => { if (!r.ok) toast('Not connected'); }));
-  watch('airplane', v => nx('airplane', { on: v }).then(() => { wifi = !v; bt = !v; stat(); toast('Airplane mode ' + (v ? 'on' : 'off')); }));
+  watch('metered', v => nx('metered', { on: v }).then(r => { if (!r.ok) { toast(r.error || 'Could not change this'); put({ metered: !v }); } }));
+  watch('airplane', v => nx('airplane', { on: v }).then(r => {
+    if (!r.ok) { toast(r.error || 'Could not change airplane mode'); put({ airplane: !v }); return; }
+    wifi = !v; bt = !v; last.wifi = wifi; last.bt = bt; stat(); toast('Airplane mode ' + (v ? 'on' : 'off'));
+  }));
 
   // 28) Batch 22: app mode light/dark, theme presets, fonts, RGB lighting.
   const lk = (op, x) => U.svc('look', Object.assign({ op }, x || {}));

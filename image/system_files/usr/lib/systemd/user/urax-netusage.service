@@ -1,0 +1,6 @@
+[Unit]
+Description=UraxOS: count data usage per network
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'echo "{\"op\":\"usage\"}" | /usr/libexec/urax/svc/netx >/dev/null'

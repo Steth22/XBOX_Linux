@@ -12,6 +12,15 @@
       call('svc', [id, name, JSON.stringify(req || {})]);
     });
   }
+  // Non-blocking system calls (Wi-Fi, screenshot, volume): answered by reply(id, text).
+  const waiting = new Map();
+  let rseq = 0;
+  function ask(op, a, b, cb) {
+    const id = ++rseq;
+    waiting.set(id, cb || (() => {}));
+    call('call', [id, op, a || '', b || '']);
+  }
+  let launchFail = null;
   const J = cb => r => { if (!cb) return; try { cb(typeof r === 'string' && r ? JSON.parse(r) : r); } catch (e) { cb(r); } };
   function call(m, args, cb) { if (api) api[m](...args, cb || (() => {})); else q.push([m, args, cb]); }
   window.urax = {
@@ -22,13 +31,14 @@
     pcMode: () => call('pcMode', []),
     launch: c => call('launch', [c]),
     setVolume: v => call('setVolume', [v]),
-    volume: cb => call('volume', [], cb),
+    volume: cb => ask('vol', '', '', t => cb && cb(parseInt(t, 10))),
     setWifi: b => call('setWifi', [!!b]),
     setBt: b => call('setBt', [!!b]),
-    net: cb => call('net', [], J(cb)),
-    wifiConnect: (s, p, cb) => call('wifiConnect', [s, p || ''], cb),
+    net: (cb, rescan) => ask('net', rescan ? 'rescan' : '', '', J(cb)),
+    wifiConnect: (s, p, cb) => ask('wifi', s, p || '', cb),
+    onLaunchFailed: cb => { launchFail = cb; },
     apps: cb => call('apps', [], J(cb)),
-    screenshot: cb => call('screenshot', [], cb),
+    screenshot: cb => ask('shot', '', '', cb),
     pictures: cb => call('pictures', [], J(cb)),
     onAltF4: cb => { window.__uraxAltF4 = cb; },
     mode: () => (window.__URAX_SYS || {}).mode,
@@ -52,6 +62,13 @@
       api = ch.objects.sys;
       api.altF4.connect(() => window.__uraxAltF4 && window.__uraxAltF4());
       if (api.windowsChanged) api.windowsChanged.connect(() => window.__uraxWin && window.__uraxWin());
+      if (api.reply) api.reply.connect((id, text) => {
+        const cb = waiting.get(id);
+        if (!cb) return;
+        waiting.delete(id);
+        cb(text);
+      });
+      if (api.launchFailed) api.launchFailed.connect(what => launchFail && launchFail(what));
       api.svcReply.connect((id, json) => {
         const res = pending.get(id);
         if (!res) return;

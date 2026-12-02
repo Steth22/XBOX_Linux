@@ -93,7 +93,13 @@ def main():
         q = (r.get('q') or '').strip()
         if len(q) < 2:
             return []
-        code, so, _ = fp('search', '--columns=application,name,description', q, timeout=150)
+        if not any(Path(d).is_dir() for d in ('/var/lib/flatpak/appstream/flathub/x86_64/active',
+                                               str(Path.home() / '.local/share/flatpak/appstream/flathub/x86_64/active'))):
+            raise ValueError('The app catalog is still downloading. Try again in a few minutes')
+        try:
+            code, so, _ = fp('search', '--columns=application,name,description', q, timeout=25)
+        except subprocess.TimeoutExpired:
+            raise ValueError('Search took too long. Try again')
         res, seen = [], set()
         for line in so.splitlines():
             p = line.split('\t')
@@ -120,5 +126,9 @@ def main():
 if __name__ == '__main__':
     try:
         print(json.dumps({'ok': True, 'result': main()}))
-    except (ValueError, OSError, subprocess.TimeoutExpired) as e:
+    except ValueError as e:
         print(json.dumps({'ok': False, 'error': str(e)}))
+    except subprocess.TimeoutExpired:
+        print(json.dumps({'ok': False, 'error': 'Flathub did not answer in time. Try again'}))
+    except OSError as e:
+        print(json.dumps({'ok': False, 'error': e.strerror or 'Something went wrong'}))

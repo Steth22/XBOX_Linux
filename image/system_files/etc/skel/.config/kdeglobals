@@ -1,14 +1,17 @@
 [General]
 AccentColor=79,179,246
 ColorScheme=Urax
-font=Cairo,10,-1,5,500,0,0,0,0,0,0,0,0,0,0,1
-menuFont=Cairo,10,-1,5,500,0,0,0,0,0,0,0,0,0,0,1
-smallestReadableFont=Cairo,8,-1,5,500,0,0,0,0,0,0,0,0,0,0,1
-toolBarFont=Cairo,10,-1,5,500,0,0,0,0,0,0,0,0,0,0,1
+font=Cairo,11,-1,5,500,0,0,0,0,0,0,0,0,0,0,1
+menuFont=Cairo,11,-1,5,500,0,0,0,0,0,0,0,0,0,0,1
+smallestReadableFont=Cairo,9,-1,5,500,0,0,0,0,0,0,0,0,0,0,1
+toolBarFont=Cairo,11,-1,5,500,0,0,0,0,0,0,0,0,0,0,1
 
 [WM]
-activeFont=Cairo,10,-1,5,700,0,0,0,0,0,0,0,0,0,0,1
+activeFont=Cairo,11,-1,5,700,0,0,0,0,0,0,0,0,0,0,1
 
 [KDE]
 LookAndFeelPackage=org.kde.breezedark.desktop
 SingleClick=false
+
+[Icons]
+Theme=breeze-dark

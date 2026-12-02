@@ -25,7 +25,7 @@
         const backlog = after < 0;
         list.forEach(it => {
           after = Math.max(after, it.id);
-          const n = { app: it.app, ty: it.ty, t: it.t, x: it.x, src: it.src, sticky: it.urgent ? 1 : 0, at: it.at,
+          const n = { app: safe(it.app), ty: it.ty, t: safe(it.t), x: safe(it.x), src: it.src, sticky: it.urgent ? 1 : 0, at: it.at,
             open: () => nsvc('action', { id: it.id, key: 'default' }) };
           if (backlog || document.hidden || it.quiet) { n.seen = false; nHist.unshift(n); if (nHist.length > 10) nHist.pop(); }
           else nNotify(n);
@@ -83,7 +83,49 @@
     '.uxcard{background:rgba(232,241,251,.05);border:1px solid #2A3A55;border-radius:10px;padding:14px 16px;margin-bottom:12px}',
   ].join('');
   document.head.appendChild(css);
+
+  // Visual polish from the design review (sizes in the PC Mode 1920x1080 scale): one height for
+  // controls, one size for side menus, our own scrollbars, visible focus, readable small text.
+  const polish = document.createElement('style');
+  polish.id = 'urax-polish';
+  polish.textContent = [
+    // Scrollbars in our colors everywhere (Chromium's grey ones with arrows looked foreign).
+    '::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-button{display:none}::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}',
+    '::-webkit-scrollbar-thumb{background:rgba(232,241,251,.18);border-radius:5px;border:2px solid transparent;background-clip:padding-box}::-webkit-scrollbar-thumb:hover{background-color:rgba(232,241,251,.3)}',
+    // Taskbar: the notification badge no longer covers the clock; one corner radius.
+    '.ptr.ck{padding-right:32px}.ptb,.ptr{border-radius:6px}',
+    // Controls: inputs and address bars 40px, toolbar icon buttons 36px.
+    '.pses,.fxs,.fxa,.psts{min-height:40px;height:40px;box-sizing:border-box;padding-top:0;padding-bottom:0}',
+    '.fxn button,.fxt button{height:36px;min-width:36px}.uxbtn{min-height:36px}',
+    '.fxn button:disabled,.fxt button:disabled,.bt:disabled{opacity:.5}',
+    // Side menus (Settings, Files, Task Manager, Store): 48px rows, 16px text.
+    '.psei,.ptni,.pstc{min-height:48px;box-sizing:border-box;font-size:16px;padding:0 12px;gap:12px;display:flex;align-items:center}',
+    // Task Manager table at the standard size, narrower name column.
+    '.pthd,.ptr2{grid-template-columns:minmax(0,1fr) 120px 140px 100px 120px;max-width:1100px}',
+    '.ptr2{font-size:16px;min-height:48px;padding:0 12px;border-radius:6px}.pthd{font-size:15px}.ptsec{font-size:15px}',
+    '.ptr2 .pai.xs{width:32px;height:32px}',
+    // Corners: 6px for controls, 10px for cards; Start search like every other search box.
+    '.psi{border-radius:6px}.psta{border-radius:10px}.psq{border-radius:6px}',
+    // One window title size.
+    '.psec h2{font-size:28px;text-transform:none;letter-spacing:0}.pth b{font:700 28px "Cairo",sans-serif}',
+    // Small text no smaller than 14px.
+    '.pstt small,.pseu small,.psecb{font-size:14px}',
+    // Start menu fits its content instead of a mostly empty 820px panel.
+    '#pcstart{height:auto!important;max-height:822px}',
+    // Desktop icon names stay readable over bright parts of the wallpaper.
+    '.pdl{text-shadow:0 0 2px #000,0 1px 6px rgba(0,0,0,.9)}',
+    // Focus that can be seen (keyboard and controller).
+    ':focus-visible{outline:2px solid #4FB3F6;outline-offset:2px}',
+    '.uxrow.click:hover,.uxrow.click:focus-visible{background:rgba(79,179,246,.16);box-shadow:inset 0 0 0 2px #4FB3F6}',
+    '.uxin:focus,.fxs:focus-within,.psts:focus-within,.pses:focus-within{border-color:#4FB3F6;outline:0;box-shadow:inset 0 0 0 1px #4FB3F6}',
+  ].join('');
+  document.head.appendChild(polish);
+  // Names from outside (Wi-Fi networks, Bluetooth/phone names, USB labels, notifications) end up
+  // in innerHTML, and the page can run commands. Swap the HTML-special characters for look-alikes,
+  // so the text stays readable in both innerHTML and textContent and can never become markup.
+  const SAFE = { '<': '‹', '>': '›', '"': '”', "'": '’', '`': 'ˋ', '&': '＆' };
+  const safe = s => String(s == null ? '' : s).replace(/[<>"'`&]/g, c => SAFE[c]);
   const esc = s => String(s == null ? '' : s).replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
 
-  window.uraxCommon = { notifications, privacy, nsvc, esc };
+  window.uraxCommon = { notifications, privacy, nsvc, esc, safe };
 })();

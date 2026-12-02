@@ -14,7 +14,15 @@
   idx = Math.min(idx, apps.length - 1);
   // The greeter's dialogs (first-run setup, Wi-Fi password) open while the boot layer
   // (#boot, z-index 30) still covers the stage, so lift the dialog above it.
-  document.head.insertAdjacentHTML('beforeend', '<style>#dg{z-index:40}</style>');
+  document.head.insertAdjacentHTML('beforeend', '<style>#dg{z-index:40}' +
+    // The profile screens on UraxOS's wallpaper (dimmed), like PC Mode, instead of plain black.
+    '#boot[data-s=users],#boot[data-s=new],#boot[data-s=pin],#boot[data-s=hi]{background:linear-gradient(rgba(0,0,0,.6),rgba(0,0,0,.6)),url("file:///usr/share/uraxos/wallpapers/urax-default.png") center/cover #000}' +
+    // Long names on two lines instead of "Sara Abdulra…".
+    '.ui .un{white-space:normal;max-width:220px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.15}' +
+    '</style>');
+  // Controller button hints (the design showed keyboard keys only).
+  const uh = document.querySelector('.s-users .uh');
+  if (uh && typeof hint === 'function') uh.innerHTML = hint([['dph', 'Move'], ['x', 'Select']]);
   // While #boot is up the design sends keys and the pad to the profile list (bootKey, uMove,
   // uOk), so an open dialog never got input. Route them to the dialog instead.
   addEventListener('keydown', e => {
@@ -81,22 +89,23 @@
     dgOpen({ t: 'Welcome to UraxOS', x: "Let's get you set up. It takes a minute.", btns: [
       { t: 'Start', f() { dgClose(); setTimeout(netStep, 250); } }] });
   }
-  function netStep() {
+  function netStep(rescan) {
     U.net(o => {
       const online = o && (o.wired === 'connected' || o.current);
-      if (online) { profileStep(o.current ? 'Connected to ' + o.current : 'Connected by cable'); return; }
-      const nets = ((o && o.nets) || []).slice(0, 8);
+      if (online) { profileStep(o.current ? 'Connected to Wi-Fi' : 'Connected by cable'); return; }
+      const SAFE = { '<': '‹', '>': '›', '"': '”', "'": '’', '`': 'ˋ', '&': '＆' };
+      const nets = ((o && o.nets) || []).slice(0, 8).map(n => Object.assign({}, n, { raw: n.s, s: String(n.s).replace(/[<>"'`&]/g, c => SAFE[c]) }));
       dgOpen({ t: 'Connect to the internet', x: nets.length ? 'Pick your Wi-Fi network.' : 'No Wi-Fi networks found. You can connect later in Settings.', list: true, btns: nets.map(n => ({
         t: n.s, r: n.lock ? 'Secured' : 'Open',
         f() { dgClose(); setTimeout(() => wifiAsk(n), 220); } })).concat([
-        { t: 'Scan again', f() { dgClose(); setTimeout(netStep, 220); } },
+        { t: 'Scan again', f() { dgClose(); setTimeout(() => netStep(true), 220); } },
         { t: 'Skip for now', dn: 1, f() { dgClose(); setTimeout(() => profileStep(''), 220); } }]) });
-    });
+    }, rescan);
   }
   function wifiAsk(n) {
-    const go = pw => { toast('Connecting to ' + n.s + '…'); U.wifiConnect(n.s, pw, r => {
+    const go = pw => { toast('Connecting to ' + n.s + '…'); U.wifiConnect(n.raw || n.s, pw, r => {
       if (r === 'ok') profileStep('Connected to ' + n.s);
-      else { toast('Could not connect to ' + n.s); netStep(); } }); };
+      else { toast(r && r !== 'fail' ? r : 'Could not connect to ' + n.s); netStep(); } }); };
     if (!n.lock) { go(''); return; }
     dgOpen({ t: n.s, x: 'Enter the network password', input: { ph: 'Password', pw: 1 }, btns: [
       { t: 'Connect', f() { const v = $('#dgin').value; if (v.length < 8) { dgC.err = 'Wi-Fi passwords have at least 8 characters.'; dgDraw(); return; } dgClose(); go(v); } },

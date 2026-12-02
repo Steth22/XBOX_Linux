@@ -14,10 +14,12 @@
   const base = p => p.replace(/\/+$/, '').split('/').pop() || '/';
   const parent = p => p === '/' ? null : (p.replace(/\/+$/, '').split('/').slice(0, -1).join('/') || '/');
   let PLACES = null, clip = null;
-  document.head.insertAdjacentHTML('beforeend', '<style>.uxprops{display:grid;grid-template-columns:160px 1fr;gap:10px 18px;margin:6px 0 4px;font-size:22px}.uxprops dt{color:var(--muted)}.uxprops dd{margin:0;word-break:break-all}</style>');
+  const THUMB = {};  // video/PDF path -> picture (or '' while asked / when there is none)
+  document.head.insertAdjacentHTML('beforeend', '<style>.fxi.drop,.fxsi.drop{outline:2px solid #4FB3F6;outline-offset:-2px;background:rgba(79,179,246,.16)}.fxwh{display:block;font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}</style>');
+  document.head.insertAdjacentHTML('beforeend', '<style>.uxprops{display:grid;grid-template-columns:120px 1fr;gap:8px 16px;margin:6px 0 4px;font-size:16px}.uxprops dt{color:var(--muted)}.uxprops dd{margin:0;word-break:break-all}</style>');
 
   pcExplorer = function (start) {
-    const st = { loc: null, items: [], back: [], fwd: [], sel: new Set(), view: 'grid', sort: 'name', q: '', ren: null, busy: false, hidden: false };
+    const st = { loc: null, items: [], back: [], fwd: [], sel: new Set(), view: 'grid', sort: 'name', q: '', ren: null, busy: false, hidden: false, found: null, stamp: '' };
     let w;
     w = pcWin({ app: 'files', t: 'Files', w: 1180, h: 700, render: ww => { w = ww; init(); } });
 
@@ -29,7 +31,7 @@
     }
     function go(loc, noHistory) {
       if (!noHistory && st.loc) { st.back.push(st.loc); st.fwd = []; }
-      st.loc = loc; st.sel.clear(); st.q = ''; st.ren = null;
+      st.loc = loc; st.sel.clear(); st.q = ''; st.ren = null; st.found = null;
       load();
     }
     function load() {
@@ -40,10 +42,12 @@
         if (!r.ok) { toast(r.error); st.items = []; } else st.items = r.result;
         draw();
       });
+      fsv('stamp', { path: st.loc }).then(r => { st.stamp = r.ok ? r.result : ''; });
     }
     function items() {
-      let a = st.items.slice();
-      if (st.q) a = a.filter(x => x.n.toLowerCase().includes(st.q.toLowerCase()));
+      // Typing filters this folder at once; subfolders are searched too (st.found).
+      let a = st.found || st.items.slice();
+      if (st.q && !st.found) a = a.filter(x => x.n.toLowerCase().includes(st.q.toLowerCase()));
       const k = st.sort;
       a.sort((x, y) => (y.dir - x.dir) || (k === 'date' ? y.mod - x.mod : k === 'size' ? y.size - x.size : k === 'type' ? x.kind.localeCompare(y.kind) : x.n.localeCompare(y.n, undefined, { numeric: true, sensitivity: 'base' })));
       return a;
@@ -85,10 +89,12 @@
           : st.busy ? '<div class="pse">Loading…</div>'
           : (st.view === 'list' ? '<div class="fxh"><span>Name</span><span>Date modified</span><span>Type</span><span>Size</span></div>' : '')
             + (it.length ? it.map((x, i) => '<div class="fxi' + (st.sel.has(x.path) ? ' on' : '') + '" data-i="' + i + '">'
-              + (x.kind === 'img' ? '<span class="fxth" style="background-image:url(\'' + fileUrl(x.path).replace(/'/g, '%27') + '\')"></span>' : '<span class="fxic t' + x.kind + '">' + PSV(ICO(x.kind)) + '</span>')
-              + (st.ren === x.path ? '<input class="fxr" value="' + esc(x.n) + '">' : '<span class="fxl">' + esc(x.n) + '</span>')
+              + (x.kind === 'img' ? '<span class="fxth" style="background-image:url(\'' + fileUrl(x.path).replace(/'/g, '%27') + '\')"></span>'
+                : THUMB[x.path] ? '<span class="fxth" style="background-image:url(\'' + fileUrl(THUMB[x.path]).replace(/'/g, '%27') + '\')"></span>'
+                : '<span class="fxic t' + x.kind + '">' + PSV(ICO(x.kind)) + '</span>')
+              + (st.ren === x.path ? '<input class="fxr" value="' + esc(x.n) + '">' : '<span class="fxl">' + esc(x.n) + (st.found && x.where ? '<small class="fxwh">' + esc(x.where) + '</small>' : '') + '</span>')
               + (st.view === 'list' ? '<span>' + date(x.mod) + '</span><span>' + (KIND[x.kind] || 'File') + '</span><span>' + (x.dir ? '' : size(x.size)) + '</span>' : '') + '</div>').join('')
-              : '<div class="pse">' + (st.q ? 'No items match “' + esc(st.q) + '”' : inTrash() ? 'Trash is empty' : 'This folder is empty') + '</div>'))
+              : '<div class="pse">' + (st.q ? (st.searching ? 'Searching subfolders…' : 'No items match “' + esc(st.q) + '”') : inTrash() ? 'Trash is empty' : 'This folder is empty') + '</div>'))
         + '</div>' + (s.length === 1 ? '<div class="fxp">' + (s[0].kind === 'img' ? '<div class="fxpi" style="background-image:url(\'' + fileUrl(s[0].path).replace(/'/g, '%27') + '\')"></div>' : '<div class="fxpc">' + PSV(ICO(s[0].kind)) + '</div>')
           + '<b>' + esc(s[0].n) + '</b><small>' + (KIND[s[0].kind] || 'File') + '</small><dl>' + (s[0].dir ? '' : '<dt>Size</dt><dd>' + size(s[0].size) + '</dd>') + '<dt>Modified</dt><dd>' + date(s[0].mod) + '</dd>' + (s[0].orig ? '<dt>From</dt><dd>' + esc(s[0].orig) + '</dd>' : '') + '</dl></div>' : '') + '</div>'
         + '<div class="fxst"><span>' + (st.loc === 'pc' ? PLACES.drives.length + ' drives' : it.length + ' items') + (s.length ? ' • ' + s.length + ' selected' : '') + '</span>' + (clip ? '<span>' + clip.paths.length + ' item(s) on clipboard (' + clip.mode + ')</span>' : '') + '</div>';
@@ -98,7 +104,16 @@
       B.querySelectorAll('[data-s]').forEach(x => x.onclick = () => { if (x.dataset.s !== st.loc) go(x.dataset.s); });
       B.querySelectorAll('[data-d]').forEach(x => x.onclick = x.ondblclick = () => go(x.dataset.d));
       const si = B.querySelector('.fxs input');
-      si.oninput = () => { st.q = si.value; const p = si.selectionStart; draw(); const n = w.body.querySelector('.fxs input'); n.focus(); n.setSelectionRange(p, p); };
+      si.oninput = () => {
+        st.q = si.value; st.found = null; const p = si.selectionStart; draw(); const n = w.body.querySelector('.fxs input'); n.focus(); n.setSelectionRange(p, p);
+        // After a pause, search the subfolders too (not in This PC or the Trash).
+        clearTimeout(st.qt);
+        if (st.q.trim().length >= 2 && st.loc !== 'pc' && !inTrash()) st.qt = setTimeout(() => {
+          const q = st.q; st.searching = true; draw(); refocus();
+          fsv('search', { path: st.loc, q }).then(r => { st.searching = false; if (st.q !== q) return; st.found = r.ok ? r.result : null; if (!r.ok) toast(r.error); draw(); refocus(); });
+        }, 500);
+      };
+      const refocus = () => { const n = w.body.querySelector('.fxs input'); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } };
       si.onkeydown = e => e.stopPropagation();
       const fc = B.querySelector('.fxc');
       fc.onclick = e => { if (!e.target.closest('.fxi')) { st.sel.clear(); draw(); } };
@@ -112,15 +127,45 @@
             { sep: 1 }, { t: 'Open in Terminal', ic: 'term', f: () => U.spawn("konsole --workdir '" + st.loc.replace(/'/g, "'\\''") + "'") },
             { t: 'Properties', ic: 'info', f: () => props({ path: st.loc, n: title(), dir: true, kind: 'dir' }) }]);
       };
+      // Pictures for videos and PDFs, asked for once each.
+      it.forEach(x => {
+        if ((x.kind === 'vid' || /\.pdf$/i.test(x.n)) && THUMB[x.path] === undefined) {
+          THUMB[x.path] = '';
+          fsv('thumb', { path: x.path }).then(r => { if (r.ok && r.result) { THUMB[x.path] = r.result; clearTimeout(draw.tt); draw.tt = setTimeout(draw, 150); } });
+        }
+      });
+      // Drag and drop: onto a folder (or a sidebar place) moves; hold Ctrl to copy.
+      const dropOn = (el, dest) => {
+        el.ondragover = e => { if (!dest || inTrash()) return; e.preventDefault(); e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move'; el.classList.add('drop'); };
+        el.ondragleave = () => el.classList.remove('drop');
+        el.ondrop = e => {
+          e.preventDefault(); el.classList.remove('drop');
+          let paths = [];
+          try { paths = JSON.parse(e.dataTransfer.getData('text/x-urax-paths') || '[]'); } catch (err) { paths = []; }
+          paths = paths.filter(p => p !== dest);
+          if (paths.length) pasteInto(dest, e.ctrlKey ? 'copy' : 'cut', paths);
+        };
+      };
+      B.querySelectorAll('.fxsi').forEach(x => { const d = x.dataset.s; if (d && d[0] === '/') dropOn(x, d); });
       B.querySelectorAll('.fxi').forEach(d => {
         const x = it[+d.dataset.i];
+        if (!inTrash()) {
+          d.draggable = true;
+          d.ondragstart = e => {
+            if (!st.sel.has(x.path)) { st.sel.clear(); st.sel.add(x.path); }
+            e.dataTransfer.setData('text/x-urax-paths', JSON.stringify([...st.sel]));
+            e.dataTransfer.effectAllowed = 'copyMove';
+          };
+          if (x.dir) dropOn(d, x.path);
+        }
         d.onclick = e => { e.stopPropagation(); if (e.ctrlKey) { st.sel.has(x.path) ? st.sel.delete(x.path) : st.sel.add(x.path); } else if (e.shiftKey && st.sel.size) { const a = it.findIndex(q => st.sel.has(q.path)), b = it.indexOf(x); it.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(q => st.sel.add(q.path)); } else { st.sel.clear(); st.sel.add(x.path); } draw(); };
         d.ondblclick = () => open(x);
         d.oncontextmenu = e => {
           e.preventDefault(); e.stopPropagation();
           if (!st.sel.has(x.path)) { st.sel.clear(); st.sel.add(x.path); draw(); }
           pcCtx(e, inTrash() ? [{ t: 'Restore', ic: 'restore', f: () => act('restore') }, { t: 'Delete permanently', ic: 'trash', f: () => act('del') }]
-            : [{ t: 'Open', f: () => open(x) }, { sep: 1 }, { t: 'Cut', ic: 'cut', k: 'Ctrl+X', f: () => act('cut') }, { t: 'Copy', ic: 'copy', k: 'Ctrl+C', f: () => act('copy') },
+            : [{ t: 'Open', f: () => open(x) }, ...(st.found && x.where ? [{ t: 'Open file location', ic: 'folder', f: () => go(x.where) }] : []), { sep: 1 }, { t: 'Cut', ic: 'cut', k: 'Ctrl+X', f: () => act('cut') }, { t: 'Copy', ic: 'copy', k: 'Ctrl+C', f: () => act('copy') },
+              { t: 'Compress to ZIP', ic: 'zip', f: () => act('zip') }, ...(x.kind === 'zip' ? [{ t: 'Extract here', ic: 'zip', f: () => act('unzip') }] : []),
               { t: 'Rename', ic: 'rename', k: 'F2', f: () => act('ren') }, { t: 'Delete', ic: 'trash', k: 'Del', f: () => act('del') }, { sep: 1 }, { t: 'Properties', ic: 'info', f: () => props(x) }]);
         };
       });
@@ -152,6 +197,32 @@
       });
     }
     const done = r => { if (!r.ok) toast(r.error); load(); return r; };
+    // Paste / drop: when names are already used there, ask like Windows (replace, skip, keep both).
+    function pasteInto(dir, mode, paths, after) {
+      const run = conflict => {
+        toast(mode === 'cut' ? 'Moving…' : 'Copying…');
+        fsv('paste', { mode, paths, dir, conflict }).then(r => { if (r.ok) { after && after(); toast(r.result.length + ' item(s) ' + (mode === 'cut' ? 'moved' : 'copied')); } done(r); });
+      };
+      fsv('conflicts', { mode, paths, dir }).then(r => {
+        const names = (r.ok && r.result) || [];
+        if (!names.length) { run('both'); return; }
+        dgOpen({ t: names.length === 1 ? '“' + names[0] + '” already exists' : names.length + ' items already exist', x: 'The destination already has ' + (names.length === 1 ? 'an item' : 'items') + ' with the same name.', list: true, btns: [
+          { t: 'Replace', f() { dgClose(); run('replace'); } },
+          { t: 'Skip these', f() { dgClose(); run('skip'); } },
+          { t: 'Keep both', f() { dgClose(); run('both'); } },
+          { t: 'Cancel', dn: 1, f() { dgClose(); } }] });
+      });
+    }
+    // Live refresh: the folder is redrawn when something changes it from outside.
+    const live = setInterval(() => {
+      if (!w || !w.body || !document.body.contains(w.body)) { clearInterval(live); return; }
+      if (st.busy || st.ren || st.loc === 'pc' || st.found || document.hidden || dgOn) return;
+      fsv('stamp', { path: st.loc }).then(r => {
+        if (!r.ok || !st.stamp || r.result === st.stamp) return;
+        const keep = new Set(st.sel);
+        fsv('list', { path: st.loc, hidden: st.hidden }).then(x => { if (!x.ok) return; st.items = x.result; st.sel = new Set([...keep].filter(p => x.result.some(i => i.path === p))); st.stamp = r.result; draw(); });
+      });
+    }, 3000);
     function act(a) {
       const s = sel(), paths = s.map(x => x.path);
       if (a === 'back' && st.back.length) { st.fwd.push(st.loc); st.loc = st.back.pop(); st.sel.clear(); load(); }
@@ -160,7 +231,9 @@
       else if (a === 'ref') load();
       else if (a === 'new' || a === 'newt') fsv(a === 'new' ? 'mkdir' : 'touch', { dir: st.loc }).then(r => { if (!r.ok) { toast(r.error); return; } st.sel.clear(); st.sel.add(r.result); st.ren = r.result; load(); });
       else if (a === 'cut' || a === 'copy') { if (!paths.length || inTrash()) return; clip = { mode: a, paths }; toast(paths.length + ' item(s) ' + (a === 'cut' ? 'cut' : 'copied')); draw(); }
-      else if (a === 'paste') { if (!clip || st.loc === 'pc' || inTrash()) return; const c = clip; toast('Pasting…'); fsv('paste', { mode: c.mode, paths: c.paths, dir: st.loc }).then(r => { if (r.ok && c.mode === 'cut') clip = null; done(r); }); }
+      else if (a === 'paste') { if (!clip || st.loc === 'pc' || inTrash()) return; const c = clip; pasteInto(st.loc, c.mode, c.paths, () => { if (c.mode === 'cut') clip = null; }); }
+      else if (a === 'zip') { if (!s.length || inTrash()) return; toast('Compressing…'); fsv('compress', { paths, dir: st.loc }).then(r => { if (r.ok) { toast('Created ' + base(r.result)); st.sel.clear(); st.sel.add(r.result); } done(r); }); }
+      else if (a === 'unzip') { if (s.length !== 1) return; toast('Extracting…'); fsv('extract', { path: s[0].path }).then(r => { if (r.ok) toast('Extracted to ' + base(r.result)); done(r); }); }
       else if (a === 'ren') { if (s.length === 1 && !inTrash()) { st.ren = s[0].path; draw(); } }
       else if (a === 'del') {
         if (!s.length) return;

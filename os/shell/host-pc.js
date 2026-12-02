@@ -22,7 +22,8 @@
   // ---- real apps behind the design's app keys ----
   const REAL = {
     files: { exec: 'urax-shell --window files', app: 'uraxos-files' },  // our Files window (real files)
-    brave: { exec: 'firefox', app: 'firefox', n: 'Firefox' },
+    // No browser until the app list says which one is installed (Brave arrives from Flathub).
+    brave: { exec: '', app: '-none-', n: 'Browser', none: 1 },
     steam: { exec: 'steam', app: 'steam' },
     term: { exec: 'konsole', app: 'org.kde.konsole' },
     // Our own Settings (the design's window, wired to the real system like Console Mode).
@@ -42,7 +43,7 @@
   PIN = PIN.filter(k => !missing.includes(k));
   PSTART.splice(0, PSTART.length, ...PSTART.filter(k => !missing.includes(k)));
   PAPPS.console.open = () => U.consoleMode();
-  DESK.forEach(d => { if (d.app === 'brave') d.n = 'Firefox'; });
+  DESK.forEach(d => { if (d.app === 'brave') d.n = 'Browser'; });
   DESK[0].f = () => U.spawn('urax-shell --window files --page pc');
   DESK[1].f = () => U.spawn('urax-shell --window files --page trash');
 
@@ -87,6 +88,7 @@
     pcStartT(false);
     const ws = WINS.filter(w => keyOf(w) === k);
     if (ws.length) { U.winActivate(ws[0].id); return; }
+    if (!REAL[k].exec) { toast('No web browser yet. It installs by itself once this PC is online'); return; }
     U.spawn(REAL[k].exec);
     toast('Opening ' + PAPPS[k].n + '…');
   }
@@ -145,7 +147,8 @@
   U.apps(list => {
     (list || []).filter(x => x.src !== 'steam').forEach(x => {
       const cmd = x.exec.split(' ')[0];
-      if (Object.values(REAL).some(r => r.exec === cmd)) return;
+      // Compare whole commands too: Flatpak apps all start with "flatpak".
+      if (Object.values(REAL).some(r => r.exec && (r.exec === x.exec || r.exec === cmd))) return;
       const k = 'x:' + x.n;
       PAPPS[k] = { n: x.n, c: ['#2A3A55', '#121B2E'], i: 'app', open: () => { pcStartT(false); U.spawn(x.exec); } };
       if (!PSTART.includes(k)) PSTART.push(k);
@@ -450,7 +453,26 @@
     st = { vol, wifi, bt };
   }, 400);
   U.volume(v => { if (typeof v === 'number' && v >= 0) { vol = v; st.vol = v; } });
-  U.net(o => { if (o && Array.isArray(o.nets)) { WIFI.nets = o.nets; WIFI.cur = o.current || null; } });
+  // Real Wi-Fi in the quick settings (the design only pretended to connect).
+  const safe = window.uraxCommon.safe;
+  const loadNets = () => U.net(o => {
+    if (!o || !Array.isArray(o.nets)) return;
+    WIFI.nets = o.nets.map(n => Object.assign({}, n, { raw: n.s, s: safe(n.s) }));
+    WIFI.cur = o.current ? safe(o.current) : null;
+    if (pcFly === 'qs') pcFlyDraw();
+  });
+  loadNets();
+  setInterval(() => { if (pcFly === 'qs') loadNets(); }, 20000);
+  wifiConnect = function (n) {
+    const box = document.getElementById('pcwp');
+    const pw = box ? box.value : '';
+    toast('Connecting to ' + n.s + '…');
+    U.wifiConnect(n.raw || n.s, pw, r => {
+      if (r === 'ok') { WIFI.cur = n.s; n.saved = 1; wifi = true; toast('Connected to ' + n.s); }
+      else { n.saved = 0; toast(r && r !== 'fail' ? r : 'Could not connect to ' + n.s); }
+      loadNets(); pcTray();
+    });
+  };
   // Start PC Mode only after every override is in place.
   pcOpen();
   const xf = document.getElementById('pcxf');

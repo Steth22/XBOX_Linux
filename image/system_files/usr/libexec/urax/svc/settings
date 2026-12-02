@@ -130,16 +130,21 @@ def mic_test():
 
 # ---------- power ----------
 
+PPD = ['net.hadess.PowerProfiles', '/net/hadess/PowerProfiles', 'net.hadess.PowerProfiles', 'ActiveProfile']
+
+
 def power_get():
-    code, out = sh('powerprofilesctl', 'get')
-    return ok({'profile': out if code == 0 else 'balanced', 'available': code == 0})
+    # tuned-ppd and power-profiles-daemon both answer on this D-Bus name.
+    code, out = sh('busctl', 'get-property', '--system', *PPD)
+    prof = out.split('"')[1] if code == 0 and '"' in out else 'balanced'
+    return ok({'profile': prof, 'available': code == 0})
 
 
 def power_set(p):
     if p not in ('power-saver', 'balanced', 'performance'):
         return {'ok': False, 'error': 'bad profile'}
-    code, out = sh('powerprofilesctl', 'set', p)
-    return ok() if code == 0 else {'ok': False, 'error': out[-200:]}
+    code, out = sh('busctl', 'set-property', '--system', *PPD, 's', p)
+    return ok() if code == 0 else {'ok': False, 'error': 'This PC does not support power modes'}
 
 
 # ---------- storage ----------
@@ -152,19 +157,38 @@ def storage():
 
 # ---------- updates (urax-update; admins only, see polkit rule) ----------
 
+UPDATE_JSON = Path('/run/uraxos/update.json')
+
+
+def last_check():
+    try:
+        return json.loads(UPDATE_JSON.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
 def update_status():
     env = dict(l.split('=', 1) for l in Path('/usr/share/uraxos/image.env').read_text().splitlines() if '=' in l)
-    code, chan = sh('/usr/bin/urax-update', 'channel')
+    # bootc needs root; the channel comes from the last root check (urax-update-check.service).
+    chan = last_check().get('channel') or env.get('URAX_DEFAULT_CHANNEL', 'release')
     auto = Path('/etc/uraxos/auto-update').exists()
-    return ok({'version': env.get('URAX_VERSION', '?'), 'channel': chan if code == 0 else env.get('URAX_DEFAULT_CHANNEL', 'release'), 'auto': auto})
+    return ok({'version': env.get('URAX_VERSION', '?'), 'channel': chan, 'auto': auto})
 
 
 def update(action, value):
     if action not in ('check', 'apply', 'rollback', 'channel', 'auto'):
         return {'ok': False, 'error': 'bad action'}
+    if action == 'check':
+        # Any profile may check: a root service asks bootc and leaves the answer in /run.
+        code, out = sh('systemctl', 'start', 'urax-update-check.service', timeout=160)
+        res = last_check()
+        if code != 0 or not res:
+            return {'ok': False, 'error': 'Could not check for updates'}
+        if res.get('error'):
+            return {'ok': False, 'error': res['error']}
+        return ok({'available': bool(res.get('available'))})
     args = [action] + ([str(value)] if value is not None else [])
-    cmd = ['/usr/bin/urax-update'] + args if action == 'check' else ['pkexec', '/usr/bin/urax-update'] + args
-    code, out = sh(*cmd, timeout=1800)
+    code, out = sh('pkexec', '/usr/bin/urax-update', *args, timeout=1800)
     return {'ok': code == 0, 'result': out[-600:]}
 
 

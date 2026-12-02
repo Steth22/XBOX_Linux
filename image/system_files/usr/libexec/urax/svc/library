@@ -12,6 +12,7 @@ Ops:
   friends {key?, steamid?}   Steam friends (needs the owner's Steam Web API key, saved per profile)
 """
 import json
+import shlex
 import re
 import shutil
 import sys
@@ -56,18 +57,47 @@ def playtimes():
     if not root:
         return out
     for cfg in (root / 'userdata').glob('*/config/localconfig.vdf'):
-        text = cfg.read_text(errors='ignore')
-        for m in re.finditer(r'"(\d+)"\s*\{([^{}]*)\}', text):
-            body = m.group(2)
-            pt = re.search(r'"Playtime"\s+"(\d+)"', body)
-            lp = re.search(r'"LastPlayed"\s+"(\d+)"', body)
+        # A real parse: app blocks often hold nested blocks (cloud, autocloud) that a
+        # flat regex skips, which showed those games as never played.
+        data = vdf_load(cfg.read_text(errors='ignore'))
+        top = next(iter(data.values()), {}) if data else {}
+        sw = {k.lower(): v for k, v in top.items()}.get('software', {})
+        valve = {k.lower(): v for k, v in sw.items()}.get('valve', {}) if isinstance(sw, dict) else {}
+        steam = {k.lower(): v for k, v in valve.items()}.get('steam', {}) if isinstance(valve, dict) else {}
+        apps = {k.lower(): v for k, v in steam.items()}.get('apps', {}) if isinstance(steam, dict) else {}
+        for appid, body in (apps.items() if isinstance(apps, dict) else []):
+            if not isinstance(body, dict) or not appid.isdigit():
+                continue
+            pt, lp = body.get('Playtime'), body.get('LastPlayed')
             if pt or lp:
-                o = out.setdefault(m.group(1), {})
-                if pt:
-                    o['min'] = max(o.get('min', 0), int(pt.group(1)))
-                if lp:
-                    o['last'] = max(o.get('last', 0), int(lp.group(1)))
+                o = out.setdefault(appid, {})
+                if str(pt).isdigit():
+                    o['min'] = max(o.get('min', 0), int(pt))
+                if str(lp).isdigit():
+                    o['last'] = max(o.get('last', 0), int(lp))
     return out
+
+
+def vdf_load(text):
+    tokens = re.findall(r'"((?:[^"\\]|\\.)*)"|([{}])', text)
+    pos = 0
+
+    def obj():
+        nonlocal pos
+        d = {}
+        while pos < len(tokens):
+            s, br = tokens[pos]
+            if br == '}':
+                pos += 1
+                return d
+            pos += 1
+            if pos >= len(tokens):
+                break
+            v, vbr = tokens[pos]
+            pos += 1
+            d[s] = obj() if vbr == '{' else v
+        return d
+    return obj()
 
 
 def local_art(appid):
@@ -104,15 +134,16 @@ def cache_art(appid):
     return {'ok': True, 'result': local_art(appid)}
 
 
-def compat(appids):
-    """ProtonDB tier + anti-cheat status, cached for a week per game."""
+def compat(appids, online=True):
+    """ProtonDB tier + anti-cheat status, cached for a week per game.
+    online=False answers from the cache only (the Library must never wait on the network)."""
     try:
         db = json.loads(COMPAT.read_text())
     except (FileNotFoundError, ValueError):
         db = {}
     now = time.time()
     ac = db.get('_anticheat')
-    if not ac or now - db.get('_anticheat_at', 0) > 7 * 86400:
+    if online and (not ac or now - db.get('_anticheat_at', 0) > 7 * 86400):
         try:
             games = json.loads(fetch('https://raw.githubusercontent.com/AreWeAntiCheatYet/AreWeAntiCheatYet/master/games.json', 15))
             ac = {}
@@ -123,7 +154,7 @@ def compat(appids):
             db['_anticheat'], db['_anticheat_at'] = ac, now
         except Exception:
             ac = ac or {}
-    budget = 12  # at most a few network lookups per call; the rest come on later calls
+    budget = 12 if online else 0  # at most a few network lookups per call; the rest come on later calls
     for a in appids:
         e = db.get(a)
         if e and now - e.get('at', 0) < 7 * 86400:
@@ -137,9 +168,11 @@ def compat(appids):
         except Exception:
             pass
         db[a] = {'tier': tier, 'at': now}
-    COMPAT.parent.mkdir(parents=True, exist_ok=True)
-    COMPAT.write_text(json.dumps(db))
+    if online:
+        COMPAT.parent.mkdir(parents=True, exist_ok=True)
+        COMPAT.write_text(json.dumps(db))
     out = {}
+    ac = ac or {}
     for a in appids:
         tier = (db.get(a) or {}).get('tier')
         anti = ac.get(a)
@@ -162,13 +195,21 @@ def heroic():
                 games.append({'n': g.get('title', app), 'runner': 'legendary', 'id': app, 'src': 'epic'})
         gog = base / 'gog_store' / 'installed.json'
         if gog.exists():
+            # installed.json often has no title; the GOG library file does.
+            titles = {}
+            try:
+                for g in json.loads((base / 'gog_store' / 'library.json').read_text()).get('games', []):
+                    titles[str(g.get('app_name'))] = g.get('title')
+            except (OSError, ValueError, AttributeError):
+                pass
             for g in json.loads(gog.read_text()).get('installed', []):
-                games.append({'n': g.get('title') or g.get('appName'), 'runner': 'gog', 'id': g.get('appName'), 'src': 'gog'})
+                app = str(g.get('appName') or '')
+                games.append({'n': g.get('title') or titles.get(app) or 'GOG game', 'runner': 'gog', 'id': app, 'src': 'gog'})
         nile = base / 'nile_config' / 'nile' / 'installed.json'
         if nile.exists():
             for g in json.loads(nile.read_text()):
                 games.append({'n': g.get('title', g.get('id')), 'runner': 'nile', 'id': g.get('id'), 'src': 'amazon'})
-    return [{'n': g['n'], 'k': 'game', 'src': g['src'], 'exec': f"xdg-open heroic://launch?appName={g['id']}&runner={g['runner']}",
+    return [{'n': g['n'], 'k': 'game', 'src': g['src'], 'exec': 'xdg-open ' + shlex.quote(f"heroic://launch?appName={g['id']}&runner={g['runner']}"),
              'key': f"heroic:{g['id']}", 'gb': 0} for g in games if g['id']]
 
 
@@ -276,11 +317,22 @@ def main():
     op = r.get('op')
     if op == 'list':
         games = steam_games()
-        c = compat([g['sid'] for g in games])
+        ids = [g['sid'] for g in games]
+        c = compat(ids, online=False)
         for g in games:
             if g['sid'] in c:
                 g['compat'] = c[g['sid']]
+        # Refresh compatibility info from the internet in the background for next time.
+        import subprocess
+        p = subprocess.Popen([sys.executable, __file__], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+        p.stdin.write(json.dumps({'op': 'compat-refresh', 'ids': ids}).encode())
+        p.stdin.close()
         out = {'ok': True, 'result': {'steam': games, 'heroic': heroic(), 'customArt': custom_art()}}
+    elif op == 'compat-refresh':
+        ids = [str(i) for i in r.get('ids', []) if str(i).isdigit()]
+        compat(ids, online=True)
+        out = {'ok': True}
     elif op == 'art':
         out = cache_art(str(r.get('appid', '')))
     elif op == 'set-art':

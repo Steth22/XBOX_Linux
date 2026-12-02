@@ -16,6 +16,7 @@
 #include <QHash>
 #include <QUrl>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QRegularExpression>
@@ -113,14 +114,26 @@ int main(int argc, char *argv[]) {
   // Single instance: a second start brings Console Mode back (desktop: does nothing).
   QLocalSocket probe;
   probe.connectToServer(instance);
-  if (probe.waitForConnected(300)) { probe.write("show\n"); probe.waitForBytesWritten(300); return 0; }
+  if (probe.waitForConnected(2000)) {
+    // An app window started again with a page or file passes them on ("open {json}").
+    QByteArray msg = "show\n";
+    if (appwin && (!winPage.isEmpty() || !winFile.isEmpty()))
+      msg = "open " + QJsonDocument(QJsonObject{{"page", winPage}, {"file", winFile}}).toJson(QJsonDocument::Compact) + "\n";
+    probe.write(msg);
+    probe.waitForBytesWritten(1000);
+    return 0;
+  }
+  // Only clear a stale socket. A busy running instance must keep its socket, or a second
+  // Console Mode would start next to it.
+  if (probe.error() != QLocalSocket::ServerNotFoundError && probe.error() != QLocalSocket::ConnectionRefusedError) return 0;
   QLocalServer::removeServer(instance);
   QLocalServer server;
   server.listen(instance);
 
   const QString uiDir = qEnvironmentVariable("URAX_UI", "/usr/share/uraxos/ui");
   auto *profile = new QWebEngineProfile(desktop ? "uraxos-desktop" : "uraxos", &app);
-  WindowTracker *tracker = desktop ? new WindowTracker(&app) : nullptr;
+  // Desktop: the taskbar. Console: knowing when a launched game's window closes.
+  WindowTracker *tracker = (desktop || (!greeter && !appwin)) ? new WindowTracker(&app) : nullptr;
 
   // One web view = one surface. Console: one fullscreen window.
   // Desktop: "desk" (wallpaper + icons, below all windows) and "bar" (taskbar, Start, flyouts; above windows).
@@ -261,7 +274,25 @@ int main(int argc, char *argv[]) {
       }
       if (desktop) continue;
       auto *v = views.first();
+      // Controller buttons from urax-guide (a game or PC Mode is in front). While Console Mode
+      // is on screen the page reads the pad itself, so these are ignored then.
+      if (!appwin && (line == "guide" || line == "guide-hold" || line == "share")) {
+        const bool onScreen = v->isVisible() && v->windowHandle() && v->windowHandle()->isActive();
+        if (onScreen) continue;
+        if (line == "share") { v->page()->runJavaScript("window.galAddShot && galAddShot()"); continue; }
+        v->showFullScreen();
+        v->raise();
+        v->activateWindow();
+        v->setFocus();
+        if (line == "guide-hold") v->page()->runJavaScript("setTimeout(() => window.qpOpen && qpOpen(), 400)");
+        continue;
+      }
       if (appwin) {  // a second "open Settings" brings the existing window forward
+        if (line.startsWith("open {")) {
+          const QJsonObject o = QJsonDocument::fromJson(line.mid(5).toUtf8()).object();
+          const QString js = QString::fromUtf8(QJsonDocument(QJsonObject{{"page", o["page"].toString()}, {"file", o["file"].toString()}}).toJson(QJsonDocument::Compact));
+          v->page()->runJavaScript("window.uxOpen && window.uxOpen(" + js + ")");
+        }
         v->showNormal();
         v->raise();
         v->activateWindow();

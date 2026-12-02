@@ -20,12 +20,22 @@ Ops:
   read {path}                 -> text of a file (up to 4 MB) for the Text Editor
   write {path, text, new?}    -> saves text (new: picks a free name in that folder) -> path
   images {path}               -> the pictures in the same folder as path, sorted by name (Photos)
+  conflicts {paths, dir}      -> names that already exist in dir (paste asks: replace / skip / keep both)
+  paste ... {conflict: both|replace|skip}
+  search {path, q}            -> matching files in path and its subfolders (up to 300)
+  compress {paths, dir}       -> a .zip of the items, in dir
+  extract {path}              -> unpacks a .zip / .tar.* next to it, into its own folder
+  stamp {path}                -> a value that changes when the folder's contents change (live refresh)
+  thumb {path}                -> a picture for a video or PDF (cached), or null
 """
 import errno
 import json
 import os
 import re
+import tarfile
 import tempfile
+import time
+import zipfile
 import pwd
 import shutil
 import stat
@@ -206,14 +216,32 @@ def main():
             raise ValueError('That name is already used here')
         p.rename(t)
         return str(t)
+    if op == 'conflicts':
+        d = Path(r['dir'])
+        return [Path(p).name for p in r.get('paths', [])
+                if os.path.lexists(d / Path(p).name) and not (r.get('mode') == 'cut' and Path(p).parent == d)]
     if op == 'paste':
         d = Path(r['dir'])
         done = []
+        how = r.get('conflict', 'both')
         for src in r.get('paths', []):
             s = Path(src)
             if s.is_dir() and not s.is_symlink() and (d.resolve() == s.resolve() or d.resolve().is_relative_to(s.resolve())):
                 raise ValueError('A folder cannot go inside itself')
-            t = unique(d, s.name) if not (r.get('mode') == 'cut' and s.parent == d) else s
+            same = r.get('mode') == 'cut' and s.parent == d
+            t = s if same else d / s.name
+            if not same and os.path.lexists(t):
+                if how == 'skip':
+                    continue
+                if how == 'replace':
+                    if t.resolve() == s.resolve():
+                        continue  # replacing an item with itself
+                    if t.is_dir() and not t.is_symlink():
+                        shutil.rmtree(t)
+                    else:
+                        t.unlink()
+                else:
+                    t = unique(d, s.name)
             if r.get('mode') == 'cut':
                 if s.parent != d:
                     shutil.move(str(s), str(t))
@@ -315,6 +343,108 @@ def main():
                 pass
             raise
         return str(p)
+    if op == 'search':
+        root, q = Path(r['path']), str(r.get('q', '')).strip().lower()
+        if len(q) < 2:
+            return []
+        out, seen, start = [], 0, time.monotonic()
+        for dirpath, dirs, files in os.walk(root, onerror=lambda e: None):
+            dirs[:] = [x for x in dirs if not x.startswith('.')]
+            for name in dirs + files:
+                seen += 1
+                if q in name.lower() and not name.startswith('.'):
+                    e = entry(Path(dirpath) / name)
+                    if e:
+                        e['where'] = dirpath
+                        out.append(e)
+                        if len(out) >= 300:
+                            return out
+            if seen > 200000 or time.monotonic() - start > 20:
+                break
+        return out
+    if op == 'compress':
+        d = Path(r['dir'])
+        paths = [Path(p) for p in r.get('paths', [])]
+        if not paths:
+            raise ValueError('Nothing selected')
+        name = (paths[0].name if len(paths) == 1 else 'Archive') + '.zip'
+        t = unique(d, name)
+        try:
+            with zipfile.ZipFile(t, 'w', zipfile.ZIP_DEFLATED) as z:
+                for p in paths:
+                    if p.is_dir() and not p.is_symlink():
+                        for dirpath, dirs, files in os.walk(p):
+                            for f in files:
+                                fp = Path(dirpath) / f
+                                if not fp.is_symlink():
+                                    z.write(fp, fp.relative_to(p.parent))
+                    elif not p.is_symlink():
+                        z.write(p, p.name)
+        except BaseException:
+            t.unlink(missing_ok=True)
+            raise
+        return str(t)
+    if op == 'extract':
+        p = Path(r['path'])
+        stem = re.sub(r'(\.tar)?\.[A-Za-z0-9]+$', '', p.name) or 'Extracted'
+        t = unique(p.parent, '.' + stem + '.extracting')  # hidden until done
+        t.mkdir()
+        try:
+            if zipfile.is_zipfile(p):
+                with zipfile.ZipFile(p) as z:
+                    for m in z.infolist():
+                        dest = (t / m.filename).resolve()
+                        if not dest.is_relative_to(t.resolve()):
+                            raise ValueError('This archive has unsafe paths and was not unpacked')
+                    z.extractall(t)
+            elif tarfile.is_tarfile(p):
+                with tarfile.open(p) as tf:
+                    tf.extractall(t, filter='data')  # refuses absolute paths, "..", devices
+            else:
+                raise ValueError('This kind of archive cannot be opened here yet')
+        except BaseException:
+            shutil.rmtree(t, ignore_errors=True)
+            raise
+        # An archive holding one folder: that folder itself, not a folder inside a folder.
+        inner = list(t.iterdir())
+        if len(inner) == 1 and inner[0].is_dir() and not inner[0].is_symlink():
+            final = unique(p.parent, inner[0].name)
+            inner[0].rename(final)
+            t.rmdir()
+            return str(final)
+        final = unique(p.parent, stem)
+        t.rename(final)
+        return str(final)
+    if op == 'stamp':
+        path = r.get('path') or ''
+        if path == 'trash:///':
+            p = TRASH / 'files'
+        else:
+            p = Path(path)
+        try:
+            st_ = p.stat()
+            return f'{st_.st_mtime_ns}:{st_.st_nlink}:{len(os.listdir(p))}'
+        except OSError:
+            return ''
+    if op == 'thumb':
+        p = Path(r['path'])
+        cache = HOME / '.cache' / 'uraxos' / 'thumbs'
+        cache.mkdir(parents=True, exist_ok=True)
+        st_ = p.stat()
+        t = cache / (re.sub(r'[^\w.-]', '_', str(p))[-120:] + f'.{int(st_.st_mtime)}.jpg')
+        if t.exists():
+            return str(t)
+        k = kind(p, False)
+        try:
+            if k == 'vid' and shutil.which('ffmpeg'):
+                subprocess.run(['ffmpeg', '-loglevel', 'error', '-ss', '2', '-i', str(p), '-frames:v', '1', '-vf', 'scale=320:-1', '-y', str(t)],
+                               capture_output=True, timeout=20)
+            elif p.suffix.lower() == '.pdf' and shutil.which('pdftoppm'):
+                subprocess.run(['pdftoppm', '-jpeg', '-f', '1', '-l', '1', '-scale-to', '320', '-singlefile', str(p), str(t.with_suffix(''))],
+                               capture_output=True, timeout=20)
+        except subprocess.TimeoutExpired:
+            pass
+        return str(t) if t.exists() else None
     if op == 'images':
         p = Path(r['path'])
         d = p if p.is_dir() else p.parent

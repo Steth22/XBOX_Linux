@@ -3,11 +3,16 @@ Description=UraxOS: install the built-in apps from Flathub (first boot)
 ConditionPathExists=!/var/lib/urax/apps-installed
 After=network-online.target
 Wants=network-online.target
+# Keep retrying until it works (no internet on the first boot is normal).
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
 ExecStart=/usr/libexec/urax/urax-first-apps
 Nice=10
+TimeoutStartSec=3h
+Restart=on-failure
+RestartSec=5min
 
 [Install]
 WantedBy=multi-user.target

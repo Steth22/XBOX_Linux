@@ -1,0 +1,9 @@
+[Unit]
+Description=UraxOS: count data usage every 5 minutes (also while the interface is closed)
+
+[Timer]
+OnStartupSec=1min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

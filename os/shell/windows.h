@@ -20,6 +20,7 @@ public:
   void close(const QString &id);
   void showDesktop(bool on);
   bool hasVisible(const QString &appId) const;  // e.g. Console Mode is on screen
+  int appWindows() const;  // real app windows on screen (not UraxOS's own surfaces)
 
 signals:
   void changed();

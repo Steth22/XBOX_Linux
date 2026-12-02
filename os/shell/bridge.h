@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QString>
 #include <QJsonObject>
+#include <functional>
 
 class QWidget;
 class WindowTracker;
@@ -24,8 +25,12 @@ public slots:
   int volume();
   void setWifi(bool on);
   void setBt(bool on);
-  QString net();                                // JSON: wired/wifi state and visible networks
-  QString wifiConnect(const QString &ssid, const QString &password);
+  QString net();                                // JSON: wired/wifi state and visible networks (blocking; kept for old pages)
+  QString wifiConnect(const QString &ssid, const QString &password);  // kept for old pages
+  // Non-blocking calls; the answer arrives as reply(id, text). The page must never wait on
+  // a slow command (a Wi-Fi scan, a connect) with the whole interface frozen.
+  //   net [rescan]   wifi <ssid> <password>   shot   vol
+  void call(int id, const QString &op, const QString &a, const QString &b);
   QString apps();                               // JSON: installed apps and Steam games
   QString screenshot();                         // returns the saved file path ("" on failure)
   QString pictures();                           // JSON list of screenshots
@@ -49,9 +54,16 @@ signals:
   void altF4();
   void windowsChanged();
   void svcReply(int id, const QString &json);
+  void reply(int id, const QString &text);
+  void launchFailed(const QString &why);
 
 private:
   QWidget *m_window;
   WindowTracker *m_tracker = nullptr;
   QString run(const QString &program, const QStringList &args, int timeoutMs = 8000);
+  // Run a program without blocking; done(exitCode, stdout, stderr, timedOut).
+  void runAsync(const QString &program, const QStringList &args, int timeoutMs,
+                std::function<void(int, const QString &, const QString &, bool)> done, const QByteArray &input = {});
+  void netAsync(int id, bool rescan);
+  void backToConsole();
 };

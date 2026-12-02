@@ -1,0 +1,45 @@
+#!/usr/bin/python3
+# Runs as root (urax-update-check.service): is a newer UraxOS image available?
+# Any profile may start it; the answer goes to /run/uraxos/update.json, which every profile
+# can read. bootc needs root, so the settings page cannot ask bootc itself.
+import json
+import os
+import subprocess
+import time
+
+OUT = '/run/uraxos/update.json'
+
+
+def run(*cmd, timeout=90):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return r.returncode, r.stdout + r.stderr
+    except subprocess.TimeoutExpired:
+        return 1, 'timed out'
+    except FileNotFoundError:
+        return 1, 'bootc missing'
+
+
+res = {'checked': int(time.time()), 'available': False, 'channel': '', 'error': ''}
+code, out = run('bootc', 'status', '--format=json', timeout=30)
+try:
+    ref = json.loads(out[out.index('{'):])['spec']['image']['image'] if code == 0 else ''
+except (ValueError, KeyError, TypeError):
+    ref = ''
+res['channel'] = ref.rsplit(':', 1)[-1] if ':' in ref else ''
+
+code, out = run('bootc', 'upgrade', '--check')
+if code != 0:
+    low = out.lower()
+    res['error'] = 'No internet connection' if ('lookup' in low or 'dial tcp' in low or 'network' in low) else 'Could not reach the update server'
+elif 'no changes' in out.lower() or 'no update' in out.lower():
+    res['available'] = False
+else:
+    res['available'] = True
+
+os.makedirs('/run/uraxos', exist_ok=True)
+tmp = OUT + '.tmp'
+with open(tmp, 'w') as f:
+    json.dump(res, f)
+os.chmod(tmp, 0o644)
+os.replace(tmp, OUT)

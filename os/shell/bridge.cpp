@@ -20,7 +20,11 @@
 #include <QWidget>
 #include <QApplication>
 #include <QSet>
+#include <QElapsedTimer>
+#include <memory>
+#include <QTimer>
 
+static QString shotsDir();
 static bool devMode() { return qEnvironmentVariableIsSet("URAX_DEV"); }
 
 Bridge::Bridge(QWidget *window, QObject *parent) : QObject(parent), m_window(window) {}
@@ -47,6 +51,15 @@ void Bridge::svc(int id, const QString &name, const QString &json) {
     emit svcReply(id, "{\"ok\":false,\"error\":\"service missing\"}");
     p->deleteLater();
   });
+  // A hung service must not leave the page waiting forever. Long jobs are exempt: the
+  // notifications long-poll, copying/moving files, archives, updates, recording.
+  {
+    static const QSet<QString> longOps = {"wait", "paste", "compress", "extract", "empty", "update", "import",
+                                          "import-photos", "clean", "send", "search", "info"};
+    const QString op = QJsonDocument::fromJson(json.toUtf8()).object().value("op").toString();
+    if (!longOps.contains(op))
+      QTimer::singleShot(120000, p, [p] { if (p->state() != QProcess::NotRunning) p->kill(); });
+  }
   p->start("/usr/libexec/urax/svc/" + name, {});
   p->write(json.toUtf8());
   p->closeWriteChannel();
@@ -90,15 +103,60 @@ void Bridge::pcMode() {
   QProcess::startDetached("urax-shell", {"--desktop"});  // no-op if the desktop already runs
 }
 
+void Bridge::backToConsole() {
+  m_window->showFullScreen();
+  m_window->raise();
+  m_window->activateWindow();
+}
+
 void Bridge::launch(const QString &command) {
+  // Watch the app's windows: back to Console Mode when the last one closes, or after
+  // maxWait seconds if none ever showed. Launchers such as steam://, heroic:// or xdg-open
+  // hand the game to another process, so the launcher's own exit says nothing; and when
+  // Steam was not running yet, "steam steam://..." keeps running until Steam quits.
+  auto done = std::make_shared<bool>(false);
+  auto watch = [this, done](int maxWait) {
+    if (!m_tracker) return false;
+    auto *poll = new QTimer(this);
+    auto seen = std::make_shared<bool>(false);
+    auto waited = std::make_shared<int>(0);
+    connect(poll, &QTimer::timeout, this, [this, poll, seen, waited, done, maxWait] {
+      if (*done) { poll->stop(); poll->deleteLater(); return; }
+      const int n = m_tracker->appWindows();
+      if (n > 0) *seen = true;
+      *waited += 1;
+      if ((*seen && n == 0) || (!*seen && *waited > maxWait)) {
+        *done = true;
+        poll->stop();
+        poll->deleteLater();
+        backToConsole();
+      }
+    });
+    poll->start(1000);
+    return true;
+  };
+  const bool handoff = command.contains("://");
+  if (handoff) watch(180);  // Steam may update itself first
+
   auto *p = new QProcess(this);
   p->setProgram("/bin/sh");
   p->setArguments({"-c", command});
-  connect(p, &QProcess::finished, this, [this, p]() {
+  auto clock = std::make_shared<QElapsedTimer>();
+  clock->start();
+  connect(p, &QProcess::finished, this, [this, p, clock, command, done, handoff, watch](int code, QProcess::ExitStatus) {
     p->deleteLater();
-    m_window->showFullScreen();
-    m_window->raise();
-    m_window->activateWindow();
+    if (*done) return;
+    if (code == 127 || code == 126) {  // the command is missing or cannot run
+      *done = true;
+      backToConsole();
+      emit launchFailed(command.section(' ', 0, 0));
+      return;
+    }
+    if (handoff) return;  // the window watch decides
+    // Quick exit: the app was handed to an already-running process (a second Brave window).
+    if (clock->elapsed() < 8000 && watch(45)) return;
+    *done = true;
+    backToConsole();
   });
   p->start();
   m_window->hide();
@@ -106,8 +164,8 @@ void Bridge::launch(const QString &command) {
 
 void Bridge::setVolume(int percent) {
   percent = qBound(0, percent, 100);
-  run("wpctl", {"set-volume", "@DEFAULT_AUDIO_SINK@", QString::number(percent) + "%"});
-  run("wpctl", {"set-mute", "@DEFAULT_AUDIO_SINK@", percent == 0 ? "1" : "0"});
+  QProcess::startDetached("wpctl", {"set-volume", "@DEFAULT_AUDIO_SINK@", QString::number(percent) + "%"});
+  QProcess::startDetached("wpctl", {"set-mute", "@DEFAULT_AUDIO_SINK@", percent == 0 ? "1" : "0"});
 }
 
 int Bridge::volume() {
@@ -117,9 +175,117 @@ int Bridge::volume() {
   return ok ? qRound(v * 100) : 60;
 }
 
-void Bridge::setWifi(bool on) { run("nmcli", {"radio", "wifi", on ? "on" : "off"}); }
+void Bridge::setWifi(bool on) { QProcess::startDetached("nmcli", {"radio", "wifi", on ? "on" : "off"}); }
 
-void Bridge::setBt(bool on) { run("bluetoothctl", {"power", on ? "on" : "off"}, 4000); }
+void Bridge::setBt(bool on) { QProcess::startDetached("bluetoothctl", {"power", on ? "on" : "off"}); }
+
+void Bridge::runAsync(const QString &program, const QStringList &args, int timeoutMs,
+                      std::function<void(int, const QString &, const QString &, bool)> done, const QByteArray &input) {
+  auto *p = new QProcess(this);
+  auto timedOut = std::make_shared<bool>(false);
+  auto *timer = new QTimer(p);
+  timer->setSingleShot(true);
+  connect(timer, &QTimer::timeout, p, [p, timedOut] { *timedOut = true; p->kill(); });
+  connect(p, &QProcess::finished, this, [p, done, timedOut](int code, QProcess::ExitStatus st) {
+    done(st == QProcess::NormalExit ? code : -1, QString::fromUtf8(p->readAllStandardOutput()),
+         QString::fromUtf8(p->readAllStandardError()).trimmed(), *timedOut);
+    p->deleteLater();
+  });
+  connect(p, &QProcess::errorOccurred, this, [p, done](QProcess::ProcessError e) {
+    if (e != QProcess::FailedToStart) return;
+    done(127, QString(), "not installed", false);
+    p->deleteLater();
+  });
+  timer->start(timeoutMs);
+  p->start(program, args);
+  if (!input.isEmpty()) p->write(input);
+  p->closeWriteChannel();
+}
+
+// nmcli -t escapes ":" inside a field as "\:". Split on the unescaped ones only.
+static QStringList splitTerse(const QString &line) {
+  QStringList out;
+  QString cur;
+  for (int i = 0; i < line.size(); ++i) {
+    const QChar c = line[i];
+    if (c == QChar('\\') && i + 1 < line.size()) { cur += line[++i]; continue; }
+    if (c == QChar(':')) { out << cur; cur.clear(); continue; }
+    cur += c;
+  }
+  out << cur;
+  return out;
+}
+
+void Bridge::netAsync(int id, bool rescan) {
+  runAsync("nmcli", {"-t", "-f", "DEVICE,TYPE,STATE", "device"}, 8000, [this, id, rescan](int, const QString &out, const QString &, bool) {
+    QString wired = "none", wifiDev;
+    for (const auto &line : out.split('\n')) {
+      const auto f = splitTerse(line);
+      if (f.size() < 3) continue;
+      if (f[1] == "ethernet" && wired != "connected") wired = f[2];
+      if (f[1] == "wifi") wifiDev = f[0];
+    }
+    auto finish = [this, id, wired, wifiDev](const QString &list) {
+      QJsonObject o;
+      o["wired"] = wired;
+      o["wifiDevice"] = !wifiDev.isEmpty();
+      QJsonArray nets;
+      QString current;
+      QSet<QString> seen;
+      for (const auto &line : list.split('\n')) {
+        const auto f = splitTerse(line);
+        if (f.size() < 4 || f[1].isEmpty()) continue;
+        if (f[0] == "*") current = f[1];
+        if (seen.contains(f[1])) continue;
+        seen.insert(f[1]);
+        QJsonObject n;
+        n["s"] = f[1];
+        n["sig"] = qBound(1, f[2].toInt() / 25 + 1, 4);
+        n["lock"] = f[3].isEmpty() || f[3] == "--" ? 0 : 1;
+        nets.append(n);
+      }
+      o["current"] = current;
+      o["nets"] = nets;
+      emit reply(id, QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact)));
+    };
+    if (wifiDev.isEmpty()) { finish(QString()); return; }
+    runAsync("nmcli", {"-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list", "--rescan", rescan ? "yes" : "auto"}, 20000,
+             [finish](int, const QString &list, const QString &, bool) { finish(list); });
+  });
+}
+
+void Bridge::call(int id, const QString &op, const QString &a, const QString &b) {
+  if (op == "net") { netAsync(id, a == "rescan"); return; }
+  if (op == "wifi") {
+    // The password goes in on stdin (--ask), never on the command line where every
+    // profile could read it with ps.
+    runAsync("nmcli", {"--ask", "device", "wifi", "connect", a}, 45000, [this, id](int code, const QString &out, const QString &err, bool timedOut) {
+      if (timedOut) { emit reply(id, "Took too long to connect"); return; }
+      const QString e = (err + " " + out).toLower();
+      if (code == 0 && !e.contains("error")) { emit reply(id, "ok"); return; }
+      if (e.contains("secrets were required") || e.contains("802-11-wireless-security") || e.contains("psk") || e.contains("password"))
+        emit reply(id, "Wrong password");
+      else if (e.contains("no network with ssid")) emit reply(id, "That network is out of range");
+      else emit reply(id, "Could not connect");
+    }, (b + "\n").toUtf8());
+    return;
+  }
+  if (op == "shot") {
+    const QString path = shotsDir() + "/UraxOS " + QDateTime::currentDateTime().toString("yyyy-MM-dd HH-mm-ss") + ".png";
+    runAsync("spectacle", {"--background", "--nonotify", "--fullscreen", "--output", path}, 15000,
+             [this, id, path](int, const QString &, const QString &, bool) { emit reply(id, QFile::exists(path) ? path : QString()); });
+    return;
+  }
+  if (op == "vol") {
+    runAsync("wpctl", {"get-volume", "@DEFAULT_AUDIO_SINK@"}, 4000, [this, id](int, const QString &out, const QString &, bool) {
+      bool ok = false;
+      const double v = out.trimmed().section(' ', 1, 1).toDouble(&ok);
+      emit reply(id, QString::number(ok ? qRound(v * 100) : -1));
+    });
+    return;
+  }
+  emit reply(id, QString());
+}
 
 QString Bridge::net() {
   QJsonObject o;
@@ -199,7 +365,20 @@ QString Bridge::apps() {
     }
   }
   // Steam games from every library folder's appmanifest_*.acf.
-  QStringList steamApps = {QDir::homePath() + "/.local/share/Steam/steamapps", QDir::homePath() + "/.steam/steam/steamapps"};
+  QStringList steamApps = {QDir::homePath() + "/.local/share/Steam/steamapps", QDir::homePath() + "/.steam/steam/steamapps",
+                            "/var/lib/urax/games/steamapps"};
+  // Other drives: Steam lists every library folder in libraryfolders.vdf.
+  for (const QString vdf : {QDir::homePath() + "/.local/share/Steam/steamapps/libraryfolders.vdf",
+                            QDir::homePath() + "/.steam/steam/steamapps/libraryfolders.vdf"}) {
+    QFile lf(vdf);
+    if (!lf.open(QIODevice::ReadOnly)) continue;
+    static const QRegularExpression pathRe("\"path\"\\s+\"([^\"]+)\"");
+    auto pm = pathRe.globalMatch(QString::fromUtf8(lf.readAll()));
+    while (pm.hasNext()) {
+      const QString p = pm.next().captured(1).replace("\\\\", "\\") + "/steamapps";
+      if (!steamApps.contains(p)) steamApps << p;
+    }
+  }
   QSet<QString> seen;
   const QRegularExpression kv("\"(\\w+)\"\\s+\"([^\"]*)\"");
   for (const auto &sa : steamApps) {

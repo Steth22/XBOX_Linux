@@ -25,8 +25,16 @@ DNS = {'cloudflare': '1.1.1.1 1.0.0.1', 'google': '8.8.8.8 8.8.4.4', 'quad9': '9
 
 
 def nm(*args, timeout=30):
+    # Only trailing newlines go: "-g" answers start with an empty line when the first
+    # field is empty (for example no custom DNS), and stripping it shifts every field.
     r = subprocess.run(['nmcli', *args], capture_output=True, text=True, timeout=timeout)
-    return r.returncode, r.stdout.strip()
+    return r.returncode, r.stdout.rstrip('\n')
+
+
+def nm_err(*args, timeout=30):
+    r = subprocess.run(['nmcli', *args], capture_output=True, text=True, timeout=timeout)
+    msg = (r.stderr or r.stdout).strip().splitlines()
+    return r.returncode, (msg[-1].replace('Error: ', '') if msg else '')
 
 
 def active():
@@ -46,15 +54,16 @@ def status():
         _, out = nm('-t', '-g', 'IP4.ADDRESS', 'device', 'show', dev)
         info['ip'] = (out.splitlines() or [''])[0].split('/')[0] or None
     if name:
-        _, out = nm('-t', '-g', 'ipv4.dns,connection.metered,ipv4.ignore-auto-dns', 'connection', 'show', name)
-        parts = out.splitlines() + ['', '', '']
-        info['dns'] = parts[0] or 'auto'
-        info['metered'] = parts[1] == 'yes'
+        _, dns = nm('-g', 'ipv4.dns', 'connection', 'show', name)
+        _, metered = nm('-g', 'connection.metered', 'connection', 'show', name)
+        info['dns'] = dns.strip() or 'auto'
+        info['metered'] = metered.strip() in ('yes', 'guess-yes')
     _, out = nm('-t', '-f', 'NAME,TYPE,ACTIVE', 'connection', 'show')
     info['vpns'] = [{'n': l.split(':')[0], 'on': l.endswith(':yes')} for l in out.splitlines() if ':vpn:' in l or ':wireguard:' in l]
     info['hotspot'] = any(l.startswith('Hotspot') and l.endswith(':yes') for l in out.splitlines())
-    _, radio = nm('radio', 'all')
-    info['airplane'] = 'enabled' not in radio
+    # WIFI-HW says "enabled" even with the radio off, so only the software switches count.
+    _, radio = nm('-t', '-f', 'WIFI,WWAN', 'radio')
+    info['airplane'] = 'enabled' not in radio.split(':')
     try:
         txt = (HOME / '.config' / 'kioslaverc').read_text()
         m = re.search(r'ProxyType=(\d)', txt)
@@ -71,8 +80,16 @@ def usage():
     except (FileNotFoundError, ValueError):
         db = {}
     now = {}
+    # Counters restart with the PC: the boot id tells a restart from a counter that grew.
+    try:
+        boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+    except OSError:
+        boot = ''
+    rebooted = db.get('_boot') not in (None, boot)
+    db['_boot'] = boot
     for iface in Path('/sys/class/net').iterdir():
-        if iface.name == 'lo':
+        # Real network cards only (not lo, virtual bridges, containers or Waydroid).
+        if iface.name == 'lo' or not (iface / 'device').exists():
             continue
         try:
             rx = int((iface / 'statistics' / 'rx_bytes').read_text())
@@ -80,14 +97,28 @@ def usage():
         except OSError:
             continue
         e = db.setdefault(iface.name, {'rx': 0, 'tx': 0, 'last_rx': 0, 'last_tx': 0, 'since': int(time.time())})
-        # a smaller counter means the PC restarted: count from zero again
-        e['rx'] += rx - e['last_rx'] if rx >= e['last_rx'] else rx
-        e['tx'] += tx - e['last_tx'] if tx >= e['last_tx'] else tx
+        if rebooted or rx < e['last_rx'] or tx < e['last_tx']:
+            e['last_rx'], e['last_tx'] = 0, 0
+        e['rx'] += rx - e['last_rx']
+        e['tx'] += tx - e['last_tx']
         e['last_rx'], e['last_tx'] = rx, tx
         now[iface.name] = {'rx': e['rx'], 'tx': e['tx'], 'since': e['since']}
     USAGE.parent.mkdir(parents=True, exist_ok=True)
     USAGE.write_text(json.dumps(db))
     return now
+
+
+ENV_PROXY = HOME / '.config' / 'environment.d' / '90-urax-proxy.conf'
+
+
+def set_env_proxy(url):
+    # Flatpak apps, browsers and command-line tools read the proxy from the environment
+    # (applies after signing in again).
+    if url is None:
+        ENV_PROXY.unlink(missing_ok=True)
+        return
+    ENV_PROXY.parent.mkdir(parents=True, exist_ok=True)
+    ENV_PROXY.write_text(''.join(f'{k}={url}\n' for k in ('http_proxy', 'https_proxy', 'HTTP_PROXY', 'HTTPS_PROXY')))
 
 
 def main():
@@ -105,27 +136,30 @@ def main():
                 code, txt = nm('device', 'wifi', 'hotspot', 'ssid', ssid, 'password', pw)
                 out = {'ok': code == 0, 'error': None if code == 0 else 'This Wi-Fi card cannot share the connection'}
         else:
-            code, _ = nm('connection', 'down', 'Hotspot')
-            out = {'ok': True}
+            code, err = nm_err('connection', 'down', 'Hotspot')
+            out = {'ok': code == 0 or 'not an active' in err.lower(), 'error': err or None}
     elif op == 'dns':
         name, _, _ = active()
         mode = r.get('mode')
         if not name:
             out = {'ok': False, 'error': 'Not connected'}
-        elif mode == 'auto':
-            nm('connection', 'modify', name, 'ipv4.dns', '', 'ipv4.ignore-auto-dns', 'no')
-            nm('connection', 'up', name)
-            out = {'ok': True}
-        elif mode in DNS:
-            nm('connection', 'modify', name, 'ipv4.dns', DNS[mode], 'ipv4.ignore-auto-dns', 'yes')
-            nm('connection', 'up', name)
-            out = {'ok': True}
+        elif mode == 'auto' or mode in DNS:
+            new = ('', 'no') if mode == 'auto' else (DNS[mode], 'yes')
+            code, err = nm_err('connection', 'modify', name, 'ipv4.dns', new[0], 'ipv4.ignore-auto-dns', new[1])
+            if code == 0:
+                # reapply keeps the connection up (connection up dropped it for seconds)
+                _, dev, _ = active()
+                code, err = nm_err('device', 'reapply', dev) if dev else (1, 'Not connected')
+            out = {'ok': code == 0, 'error': err or None}
         else:
             out = {'ok': False}
     elif op == 'metered':
         name, _, _ = active()
-        code, _ = nm('connection', 'modify', name or '', 'connection.metered', 'yes' if r.get('on') else 'no')
-        out = {'ok': bool(name) and code == 0}
+        if not name:
+            out = {'ok': False, 'error': 'Not connected'}
+        else:
+            code, err = nm_err('connection', 'modify', name, 'connection.metered', 'yes' if r.get('on') else 'no')
+            out = {'ok': code == 0, 'error': err or None}
     elif op == 'proxy':
         cfg = ['kwriteconfig6', '--file', 'kioslaverc', '--group', 'Proxy Settings']
         if r.get('mode') == 'manual':
@@ -135,10 +169,12 @@ def main():
             else:
                 for k, v in (('ProxyType', '1'), ('httpProxy', f'http://{host} {port}'), ('httpsProxy', f'http://{host} {port}')):
                     subprocess.run(cfg + ['--key', k, v])
-                out = {'ok': True}
+                set_env_proxy(f'http://{host}:{port}')
+                out = {'ok': True, 'result': {'relogin': True}}
         else:
             subprocess.run(cfg + ['--key', 'ProxyType', '0'])
-            out = {'ok': True}
+            set_env_proxy(None)
+            out = {'ok': True, 'result': {'relogin': True}}
     elif op == 'vpn-import':
         res = subprocess.run(['kdialog', '--title', 'Add a VPN', '--getopenfilename', str(HOME), 'VPN files (*.conf *.ovpn)'],
                              capture_output=True, text=True)
@@ -156,8 +192,11 @@ def main():
     elif op == 'usage':
         out = {'ok': True, 'result': usage()}
     elif op == 'airplane':
-        code, _ = nm('radio', 'all', 'off' if r.get('on') else 'on')
-        out = {'ok': code == 0}
+        on = bool(r.get('on'))
+        code, err = nm_err('radio', 'all', 'off' if on else 'on')
+        # Bluetooth is not an NetworkManager radio; rfkill covers it (allowed at the seat).
+        subprocess.run(['rfkill', 'block' if on else 'unblock', 'bluetooth'], capture_output=True)
+        out = {'ok': code == 0, 'error': err or None}
     else:
         out = {'ok': False, 'error': 'unknown op'}
     print(json.dumps(out))

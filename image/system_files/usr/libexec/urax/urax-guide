@@ -1,0 +1,108 @@
+#!/usr/bin/python3
+"""urax-guide: the controller's PS / Guide button and the PlayStation Share button, system-wide.
+
+Console Mode reads the pad through the browser's Gamepad API, which stops as soon as its
+window is hidden (a game or PC Mode in front). This user service reads the pads directly
+(evdev; the signed-in profile owns them through uaccess) and tells the shell:
+  guide        PS / Guide tapped     -> back to Console Mode (Home)
+  guide-hold   PS / Guide held       -> Console Mode with the Quick Menu open
+  share        Share (Sony pads)     -> screenshot
+The shell ignores these while Console Mode is already on screen (the page handles the pad then).
+"""
+import os
+import select
+import socket
+import struct
+import tempfile
+import time
+from pathlib import Path
+
+EV_KEY = 0x01
+BTN_SELECT, BTN_MODE = 0x13a, 0x13c
+HOLD = 0.6
+EVENT = struct.Struct('llHHi')  # struct input_event on 64-bit Linux
+SOCK = Path(tempfile.gettempdir()) / 'uraxos-shell'
+
+
+def has_key(dev: Path, code: int) -> bool:
+    try:
+        words = (dev / 'device' / 'capabilities' / 'key').read_text().split()
+    except OSError:
+        return False
+    bits = 0
+    for w in words:  # most significant word first, 64-bit words
+        bits = (bits << 64) | int(w, 16)
+    return bool(bits >> code & 1)
+
+
+def is_sony(dev: Path) -> bool:
+    try:
+        return (dev / 'device' / 'id' / 'vendor').read_text().strip() == '054c'
+    except OSError:
+        return False
+
+
+def scan(opened: dict):
+    for dev in Path('/sys/class/input').glob('event*'):
+        node = '/dev/input/' + dev.name
+        if node in opened.values() or not has_key(dev, BTN_MODE):
+            continue
+        try:
+            fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
+        except OSError:
+            continue
+        opened[fd] = node
+        sony[fd] = is_sony(dev)
+
+
+def send(cmd: str):
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(2)
+            s.connect(str(SOCK))
+            s.sendall(f'{cmd}\n'.encode())
+    except OSError:
+        pass  # Console Mode not running (PC Mode only): nothing to do
+
+
+opened, sony = {}, {}
+down_at = {}  # fd -> time the PS button went down
+held_sent = set()
+last_scan = 0.0
+while True:
+    now = time.monotonic()
+    if now - last_scan > 3:
+        scan(opened)
+        last_scan = now
+    timeout = 0.1 if down_at else 3
+    try:
+        ready, _, _ = select.select(list(opened), [], [], timeout)
+    except (OSError, ValueError):
+        ready = []
+    for fd in ready:
+        try:
+            data = os.read(fd, EVENT.size * 64)
+        except OSError:  # unplugged
+            os.close(fd)
+            opened.pop(fd, None)
+            sony.pop(fd, None)
+            down_at.pop(fd, None)
+            continue
+        for i in range(0, len(data) - EVENT.size + 1, EVENT.size):
+            _, _, typ, code, value = EVENT.unpack_from(data, i)
+            if typ != EV_KEY:
+                continue
+            if code == BTN_MODE and value == 1:
+                down_at[fd] = time.monotonic()
+                held_sent.discard(fd)
+            elif code == BTN_MODE and value == 0:
+                t = down_at.pop(fd, None)
+                if t is not None and fd not in held_sent:
+                    send('guide')
+                held_sent.discard(fd)
+            elif code == BTN_SELECT and value == 1 and sony.get(fd):
+                send('share')
+    for fd, t in list(down_at.items()):
+        if fd not in held_sent and time.monotonic() - t >= HOLD:
+            held_sent.add(fd)
+            send('guide-hold')

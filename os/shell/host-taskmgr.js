@@ -2,6 +2,7 @@
 // Loaded in app windows (urax-shell --window taskmgr). Same tabs as the design: Processes,
 // Performance, Startup apps, Details, Services.
 (function () {
+  if (typeof PI !== 'undefined' && !PI.perf) PI.perf = '<path d="M3 20h18"/><path d="M4 16l5-5 4 3 7-8"/><path d="M15 6h5v5"/>';
   if (!window.urax || window.urax.mode() !== 'window') return;
   const U = window.urax;
   const ps = (op, x) => U.svc('procs', Object.assign({ op }, x || {}));
@@ -48,7 +49,7 @@
     function draw() {
       if (!w || w.min) return;
       const g = groups(), apps = g.filter(x => x.app), bg = g.filter(x => !x.app), last = k => H[k][N - 1];
-      const nav = [['proc', 'Processes', 'task'], ['perf', 'Performance', 'task'], ['start', 'Startup apps', 'power'], ['det', 'Details', 'list'], ['svc', 'Services', 'gear']];
+      const nav = [['proc', 'Processes', 'task'], ['perf', 'Performance', 'perf'], ['start', 'Startup apps', 'power'], ['det', 'Details', 'list'], ['svc', 'Services', 'gear']];
       const row = x => '<div class="ptr2' + (sel === x.key ? ' on' : '') + '" data-p="' + esc(x.key) + '"><span class="ptn"><span class="pai xs plain">' + PSV(x.app ? PI.app : PI.gear) + '</span>' + esc(x.n) + (x.pids.length > 1 ? ' (' + x.pids.length + ')' : '') + '</span><span>' + x.cpu.toFixed(1) + '%</span><span>' + x.mem.toFixed(0) + ' MB</span><span>' + (x.sys ? 'System' : '') + '</span><span></span></div>';
       let main = '';
       if (!snap) main = '<div class="pse">Reading processes…</div>';

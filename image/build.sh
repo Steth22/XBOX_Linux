@@ -90,11 +90,13 @@ semodule -i /usr/share/uraxos/selinux/uraxos.cil || echo "::warning::uraxos SELi
 # UraxOS app icons (usr/share/icons/hicolor/*/apps/uraxos-*.png).
 gtk-update-icon-cache -f -t /usr/share/icons/hicolor 2>/dev/null || true
 chmod 755 /usr/bin/urax-shell-ctl /usr/libexec/urax/urax-clipd
-systemctl --global enable urax-clipd.service
+systemctl --global enable urax-clipd.service urax-netusage.timer urax-guide.service
+chmod 755 /usr/libexec/urax/urax-guide
 
 # Built-in apps come from Flathub on first boot (see /usr/share/uraxos/apps.list).
 chmod 755 /usr/libexec/urax/urax-first-apps /usr/libexec/urax/urax-greeter-session
-systemctl enable urax-first-apps.service
+systemctl enable urax-first-apps.service urax-appstream.timer
+chmod 755 /usr/libexec/urax/urax-update-check
 # Android apps (set up on demand in Settings > Apps; downloads Android the first time).
 dnf5 -y install waydroid 2>/dev/null || echo "note: waydroid not in repos"
 

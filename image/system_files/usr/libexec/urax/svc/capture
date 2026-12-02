@@ -54,15 +54,24 @@ def start(kind, args):
         return {'ok': True, 'result': 'already running'}
     base = gsr()
     if not base:
-        return {'ok': False, 'error': 'gpu-screen-recorder is not installed'}
+        return {'ok': False, 'error': 'The screen recorder is still being installed. Try again in a few minutes'}
     RUN.mkdir(parents=True, exist_ok=True)
-    cmd = base + ['-w', 'screen', '-f', '60', '-a', 'default_output', '-a', 'default_input', '-q', 'very_high'] + args
-    p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=open(RUN / f'capture-{kind}.log', 'w'), start_new_session=True)
-    time.sleep(0.8)
-    if p.poll() is not None:
-        return {'ok': False, 'error': (RUN / f'capture-{kind}.log').read_text()[-200:] or 'recorder stopped'}
-    pidfile(kind).write_text(str(p.pid))
-    return {'ok': True}
+    # Less memory on small machines (the PS4 has 8 GB shared with the GPU).
+    try:
+        mem_gb = os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES') / 2**30
+    except (ValueError, OSError):
+        mem_gb = 16
+    quality = 'very_high' if mem_gb >= 12 else 'medium'
+    log = RUN / f'capture-{kind}.log'
+    # Whole-screen capture (KMS) first; on Wayland without its helper, the screen-share portal.
+    for target in ('screen', 'portal'):
+        cmd = base + ['-w', target, '-f', '60', '-a', 'default_output', '-a', 'default_input', '-q', quality] + args
+        p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=open(log, 'w'), start_new_session=True)
+        time.sleep(1.5)
+        if p.poll() is None:
+            pidfile(kind).write_text(str(p.pid))
+            return {'ok': True}
+    return {'ok': False, 'error': 'The recorder could not start. Check that a screen is connected'}
 
 
 def stop(kind, sig=signal.SIGINT):

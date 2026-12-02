@@ -95,6 +95,18 @@ def installed_appids():
     return ids
 
 
+def has_launch_option(appid):
+    if not STEAM or not str(appid).isdigit():
+        return True
+    for cfg in (STEAM / 'userdata').glob('*/config/localconfig.vdf'):
+        data = vdf_load(cfg.read_text(errors='ignore'))
+        root = next(iter(data.values()), {})
+        apps = root.get('Software', {}).get('Valve', {}).get('Steam', {}).get('apps', {})
+        if 'urax-run' in apps.get(str(appid), {}).get('LaunchOptions', ''):
+            return True
+    return False
+
+
 def steam_prep():
     if not STEAM:
         return {'ok': True, 'result': 'no Steam'}
@@ -125,7 +137,8 @@ def steam_prep():
             choice = get(i).get('proton')
             if choice == 'Proton-GE' and ge:
                 mp[i] = {'name': ge[-1].name, 'config': '', 'priority': '250'}
-            elif choice == 'Proton (official)' and i in mp:
+            elif choice in ('Proton (official)', 'Native') and i in mp:
+                # No forced tool: Steam uses the Linux version when there is one, else Proton.
                 del mp[i]
         conf.write_text(vdf_dump(data))
     return {'ok': True, 'result': {'games': len(ids), 'changed': changed}}
@@ -139,8 +152,12 @@ def main():
     elif op == 'set':
         cfg = put(r.get('id', ''), r.get('cfg'))
         note = None
-        if 'proton' in cfg and steam_running():
-            note = 'The compatibility layer changes the next time Steam starts'
+        if steam_running():
+            # Steam rewrites its files when it closes, so changes wait for Steam to close.
+            if 'proton' in cfg:
+                note = 'The compatibility layer changes the next time Steam starts'
+            elif not has_launch_option(r.get('id', '')):
+                note = 'These settings apply after Steam restarts'
         else:
             steam_prep()
         out = {'ok': True, 'result': {'cfg': cfg, 'note': note}}

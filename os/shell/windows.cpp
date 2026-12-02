@@ -93,6 +93,14 @@ void WindowTracker::showDesktop(bool on) {
   if (m_pwm) m_pwm->setShowingDesktop(on);
 }
 
+int WindowTracker::appWindows() const {
+  int n = 0;
+  if (!m_pwm) return 0;
+  for (auto *w : m_pwm->windows())
+    if (w->isValid() && !w->skipTaskbar() && !isOurs(w->appId())) ++n;
+  return n;
+}
+
 bool WindowTracker::hasVisible(const QString &appId) const {
   if (!m_pwm) return false;
   for (auto *w : m_pwm->windows())

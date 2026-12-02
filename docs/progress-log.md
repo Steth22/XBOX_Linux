@@ -177,3 +177,34 @@
   owner's Downloads\UraxOS-PS4 (ps4-multiboot v1.5.0-beta.9, Strawberry 7.3.3). PS4 work
   itself still waits for the owner's final approval.
 - Host note: the VM is slow while Windows Memory Integrity keeps Hyper-V on.
+## 2026-12-03: fixes from the six-agent review (docs/review/agents-report.md)
+- Security: outside names (Wi-Fi, Bluetooth, phones, USB labels, notifications, Steam friends)
+  are made markup-free before display (`uraxCommon.safe`); the USB "Open in Files" path is
+  shell-quoted; the Wi-Fi password goes to nmcli on stdin, not the command line; Heroic URL quoted.
+- Alt+F4 / close in Console Mode asks (Rest / Restart / Shut down / Cancel) instead of powering off.
+- Bridge: Wi-Fi scan/connect, screenshot and volume are asynchronous (`call` + `reply`), the
+  UI no longer freezes; nmcli escaped ":" handled; "Scan again" really rescans; services time
+  out after 2 min except long jobs. Single instance passes --page/--file to the open window and
+  never deletes a busy instance's socket.
+- Games: Console stays hidden while the game window is up (window tracking, also for steam://
+  and heroic:// hand-offs) and says when an app cannot start; urax-guide (user service) brings
+  Console back with the PS/Guide button and takes Share screenshots while a game is in front;
+  Steam libraries on other drives and /var/lib/urax/games on Home; Home shows the last played;
+  play times parsed properly (nested VDF); power modes through tuned-ppd's D-Bus; MangoHud
+  wrapper for OpenGL; gamescope output size; recorder falls back to the portal and uses less
+  memory on small machines; Library answers from cache and refreshes compatibility in the background.
+- Updates: any profile can check (root urax-update-check.service -> /run/uraxos/update.json).
+- Store: catalog refreshed by urax-appstream.timer (any profile may refresh it), search answers
+  in seconds with plain errors. First-boot apps retry every 5 min until done; Brave becomes the
+  default browser.
+- Network: DNS/metered read correctly, airplane mode detection on real hardware (+Bluetooth),
+  errors shown, DNS change without dropping the link, proxy for non-KDE apps, data usage counted
+  by a user timer on real network cards only, across restarts.
+- Files: search in subfolders, Compress to ZIP / Extract here, replace / skip / keep both on
+  paste, drag and drop (Ctrl = copy), live refresh, video/PDF pictures.
+- Look: polish layer in host-common.js (scrollbars, control heights, side menus, Task Manager
+  size, radii, focus, badge off the clock, Start height); greeter on the wallpaper, two-line
+  names, pad hints; "Add games" tile; KDE fonts at Cairo 11; Calculator not maximized.
+- Test kit: os/vbox/UraxOS-Test.ps1 (pre-flight, safe create/repair) and UraxOS-FixSpeed.ps1.
+- Still open: icons for Terminal / Text Editor / Calculator / Photos (owner makes them with
+  ChatGPT), per-game controller layouts, Heroic per-game settings, PS4 (after approval).

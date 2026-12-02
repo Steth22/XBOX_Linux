@@ -9,6 +9,7 @@
 """
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -95,8 +96,20 @@ def main():
         if not cmd:
             out = {'ok': False}
         else:
-            subprocess.Popen(shlex.split(cmd), start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            out = {'ok': True}
+            # A web address or a folder/file path opens with its default app, like Windows' Run box.
+            if re.match(r'^(https?://|www\.|/|~)', cmd):
+                target = 'https://' + cmd if cmd.startswith('www.') else os.path.expanduser(cmd)
+                if target.startswith('/') and not os.path.exists(target):
+                    out = {'ok': False, 'error': 'That folder or file does not exist'}
+                else:
+                    subprocess.Popen(['xdg-open', target], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    out = {'ok': True}
+            else:
+                try:
+                    subprocess.Popen(shlex.split(cmd), start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    out = {'ok': True}
+                except (FileNotFoundError, PermissionError, ValueError):
+                    out = {'ok': False, 'error': f'Could not find "{cmd.split()[0]}"'}
     elif op == 'sysinfo':
         used, total = mem()
         d = os.statvfs('/var')

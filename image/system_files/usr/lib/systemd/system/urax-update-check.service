@@ -1,0 +1,9 @@
+[Unit]
+Description=UraxOS: check for a newer system image
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/urax/urax-update-check
+TimeoutStartSec=150

@@ -55,12 +55,12 @@ if errorlevel 1 goto fail
 
 rem ---------- 4) Create the VM ----------
 echo [4/5] Creating the "%VM%" virtual machine (copying the disk takes a few minutes)...
-"%VBM%" createvm --name "%VM%" --ostype ArchLinux_64 --register >nul || goto fail
-"%VBM%" modifyvm "%VM%" --firmware efi --memory 6144 --cpus 4 --graphicscontroller vmsvga --vram 128 --accelerate-3d off --nic1 nat --audio-driver default --audio-enabled on --audio-out on --usb-ohci on --mouse usbtablet --clipboard-mode bidirectional --rtc-use-utc on || goto fail
+"%VBM%" createvm --name "%VM%" --ostype Fedora_64 --register >nul || goto fail
+"%VBM%" modifyvm "%VM%" --firmware efi --memory 6144 --cpus 4 --graphicscontroller vmsvga --vram 128 --accelerate-3d on --nic1 nat --nat-pf1 "ssh,tcp,127.0.0.1,2222,,22" --audio-driver default --audio-enabled on --audio-out on --usb-xhci on --mouse usbtablet --clipboard-mode bidirectional --rtc-use-utc on || goto fail
 "%VBM%" storagectl "%VM%" --name SATA --add sata --controller IntelAhci --portcount 1 || goto fail
 "%VBM%" clonemedium disk "UraxOS-alpha\UraxOS-alpha.vmdk" "%VMDIR%\UraxOS-alpha-disk.vdi" --format VDI || goto fail
 "%VBM%" storageattach "%VM%" --storagectl SATA --port 0 --device 0 --type hdd --medium "%VMDIR%\UraxOS-alpha-disk.vdi" || goto fail
-"%VBM%" usbfilter add 0 --target "%VM%" --name "PS4 controller" --vendorid 054C --active yes >nul
+"%VBM%" usbfilter add 0 --target "%VM%" --name "PS4 controller" --vendorid 054C --productid 09CC --active yes >nul
 
 rem ---------- 5) Start ----------
 echo [5/5] Starting UraxOS...

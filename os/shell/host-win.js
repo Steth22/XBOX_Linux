@@ -31,6 +31,12 @@
     photos: () => pcPhotos((U.sys() || {}).file || null),
   };
   const open = OPEN[NAME] || OPEN.settings;
+  // A second "urax-shell --window files <dir>" (or settings --page X) reaches this window.
+  window.uxOpen = function (o) {
+    const sys = U.sys() || {};
+    sys.page = (o && o.page) || ''; sys.file = (o && o.file) || '';
+    if (NAME === 'files' || NAME === 'settings') { pcWins.slice().forEach(w => _pcCloseWin(w)); open(); fill(); }
+  };
 
   // Closing the design window (Escape, a Close button) closes the real window too.
   const _pcCloseWin = pcCloseWin;
@@ -46,5 +52,7 @@
   const xf = document.getElementById('pcxf');
   if (xf) xf.className = '';
   // host.js finishes its settings wiring on DocumentReady too; open after it has run.
-  setTimeout(() => { open(); const w = pcWins[pcWins.length - 1]; if (w && typeof pcMax === 'function' && !w.max) pcMax(w); }, 0);
+  // Calculator and Photos keep their own size; the others fill the window.
+  function fill() { const w = pcWins[pcWins.length - 1]; if (w && NAME !== 'calc' && typeof pcMax === 'function' && !w.max) pcMax(w); }
+  setTimeout(() => { open(); fill(); }, 0);
 })();

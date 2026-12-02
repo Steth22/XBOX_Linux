@@ -62,7 +62,7 @@
       i.oninput = () => {
         q = i.value; const p = i.selectionStart;
         clearTimeout(draw.t);
-        if (q.trim().length >= 2) draw.t = setTimeout(() => { searching = true; draw(); sv('search', { q: q.trim() }).then(r => { searching = false; results = r.ok ? r.result : []; if (!r.ok) toast('Search failed: ' + r.error); fetchIcons(); draw(); }); }, 500);
+        if (q.trim().length >= 2) draw.t = setTimeout(() => { searching = true; draw(); sv('search', { q: q.trim() }).then(r => { searching = false; results = r.ok ? r.result : []; if (!r.ok) toast(r.error || 'Search failed'); fetchIcons(); draw(); }); }, 500);
         else results = null;
         draw(); const n = w.body.querySelector('.psts input'); n.focus(); n.setSelectionRange(p, p);
       };
