@@ -5,6 +5,9 @@
   if (!window.urax || window.urax.host !== 'uraxos') return;
   const U = window.urax;
   let accounts = [];
+  // The greeter's dialogs (first-run setup, Wi-Fi password) open while the boot layer
+  // (#boot, z-index 30) still covers the stage, so lift the dialog above it.
+  document.head.insertAdjacentHTML('beforeend', '<style>#dg{z-index:40}</style>');
 
   function loadProfiles() {
     return U.svc('accounts', { op: 'list' }).then(r => {

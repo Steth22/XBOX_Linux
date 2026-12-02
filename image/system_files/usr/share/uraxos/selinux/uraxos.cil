@@ -1,0 +1,7 @@
+; UraxOS SELinux additions.
+; The greeter (urax-shell --greeter under greetd, domain xdm_t) talks to urax-accountsd over
+; /run/urax/accounts.sock (var_run_t). The socket is created by systemd (init_t) and served by
+; the daemon (unconfined_service_t). Without these rules every profile request is denied.
+(allow xdm_t var_run_t (sock_file (write getattr open)))
+(allow xdm_t init_t (unix_stream_socket (connectto)))
+(allow xdm_t unconfined_service_t (unix_stream_socket (connectto)))

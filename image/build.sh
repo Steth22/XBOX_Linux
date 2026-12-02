@@ -80,6 +80,8 @@ dnf5 -y install clamav clamav-update 2>/dev/null || true
 systemctl enable clamav-freshclam.service 2>/dev/null || true
 dnf5 -y install tesseract tesseract-langpack-ara tesseract-langpack-eng 2>/dev/null || dnf5 -y install tesseract 2>/dev/null || true
 authselect enable-feature with-fingerprint 2>/dev/null || true
+# SELinux: let the greeter reach urax-accountsd (see usr/share/uraxos/selinux/uraxos.cil).
+semodule -i /usr/share/uraxos/selinux/uraxos.cil || echo "::warning::uraxos SELinux module not installed"
 chmod 755 /usr/bin/urax-shell-ctl /usr/libexec/urax/urax-clipd
 systemctl --global enable urax-clipd.service
 
