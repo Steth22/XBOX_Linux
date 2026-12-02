@@ -12,6 +12,7 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QFile>
+#include <QHash>
 #include <QJsonDocument>
 #include <QLocalServer>
 #include <QLocalSocket>
@@ -27,9 +28,11 @@
 class ShellView : public QWebEngineView {
 public:
   Bridge *bridge = nullptr;
+  bool appWindow = false;  // --window: an ordinary app window that closes like any other
 protected:
   // Alt+F4 / compositor close requests go to the UI first (it decides what to close).
   void closeEvent(QCloseEvent *e) override {
+    if (appWindow) { e->accept(); return; }
     if (qEnvironmentVariableIsSet("URAX_DEV") && e->spontaneous() == false) { e->accept(); return; }
     e->ignore();
     if (bridge) emit bridge->altF4();
@@ -80,8 +83,22 @@ int main(int argc, char *argv[]) {
   const bool desktop = app.arguments().contains("--desktop");
   // --greeter: boot animation + profile picker before login (run by greetd inside cage).
   const bool greeter = !desktop && app.arguments().contains("--greeter");
-  const QString mode = desktop ? "desktop" : (greeter ? "greeter" : "console");
-  const QString instance = desktop ? "uraxos-desktop" : (greeter ? "uraxos-greeter" : "uraxos-shell");
+  // --window <name>: one of the design's PC Mode windows (e.g. settings) as its own normal window.
+  QString winName, winPage;
+  {
+    const QStringList args = app.arguments();
+    const int wi = args.indexOf("--window");
+    static const QRegularExpression safeName("^[a-z]{1,24}$");
+    if (wi >= 0 && wi + 1 < args.size() && safeName.match(args.at(wi + 1)).hasMatch()) winName = args.at(wi + 1);
+    // --page <name>: which page to open first (e.g. a Settings category such as "Bluetooth devices").
+    const int pi = args.indexOf("--page");
+    static const QRegularExpression safePage("^[A-Za-z][A-Za-z ,&-]{0,40}$");
+    if (pi >= 0 && pi + 1 < args.size() && safePage.match(args.at(pi + 1)).hasMatch()) winPage = args.at(pi + 1);
+  }
+  const bool appwin = !desktop && !greeter && !winName.isEmpty();
+  if (appwin) app.setDesktopFileName("uraxos-" + winName);
+  const QString mode = desktop ? "desktop" : (greeter ? "greeter" : (appwin ? "window" : "console"));
+  const QString instance = desktop ? "uraxos-desktop" : (greeter ? "uraxos-greeter" : (appwin ? "uraxos-win-" + winName : "uraxos-shell"));
 
   // Single instance: a second start brings Console Mode back (desktop: does nothing).
   QLocalSocket probe;
@@ -123,6 +140,7 @@ int main(int argc, char *argv[]) {
     QJsonObject info = Bridge::systemInfo();
     info["mode"] = mode;
     info["surface"] = surface;
+    if (appwin) { info["window"] = winName; info["page"] = winPage; }
     const QString sys = QString::fromUtf8(QJsonDocument(info).toJson(QJsonDocument::Compact));
     addScript(page, "qwebchannel", readFile(":/qtwebchannel/qwebchannel.js"), QWebEngineScript::DocumentCreation);
     addScript(page, "urax-bridge", "window.__URAX_SYS=" + sys + ";\n" + readFile(uiDir + "/bridge.js"), QWebEngineScript::DocumentCreation);
@@ -131,6 +149,7 @@ int main(int argc, char *argv[]) {
     addScript(page, "urax-i18n", readFile(uiDir + "/host-i18n.js"), QWebEngineScript::DocumentReady);
     addScript(page, "urax-host", readFile(uiDir + host), QWebEngineScript::DocumentReady);
     if (desktop) addScript(page, "urax-desk", readFile(uiDir + "/host-desk.js"), QWebEngineScript::DocumentReady);
+    if (appwin) addScript(page, "urax-win", readFile(uiDir + "/host-win.js"), QWebEngineScript::DocumentReady);
     page->load(QUrl::fromLocalFile(uiDir + "/index.html"));
     return view;
   };
@@ -173,6 +192,17 @@ int main(int argc, char *argv[]) {
       }
     });
     views << desk << bar;
+  } else if (appwin) {
+    auto *view = makeView("window");
+    view->appWindow = true;
+    // window.close() in the page (the design window's own Close) closes this window only.
+    QObject::connect(view->page(), &QWebEnginePage::windowCloseRequested, view, &QWidget::close);
+    static const QHash<QString, QString> titles = {{"settings", "Settings"}};
+    view->setWindowTitle(titles.value(winName, "UraxOS"));
+    view->resize(1280, 720);
+    view->show();
+    view->setFocus();
+    views << view;
   } else {
     auto *view = makeView("console");
     if (dev) view->resize(1600, 900), view->show(); else view->showFullScreen();
@@ -205,6 +235,12 @@ int main(int argc, char *argv[]) {
       }
       if (desktop) continue;
       auto *v = views.first();
+      if (appwin) {  // a second "open Settings" brings the existing window forward
+        v->showNormal();
+        v->raise();
+        v->activateWindow();
+        continue;
+      }
       v->showFullScreen();
       v->raise();
       v->activateWindow();

@@ -4,3 +4,9 @@ BorderActivate=9
 
 [ElectricBorders]
 TopLeft=None
+
+[org.kde.kdecoration2]
+library=org.kde.breeze
+theme=Breeze
+ButtonsOnLeft=
+ButtonsOnRight=IAX

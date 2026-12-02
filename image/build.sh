@@ -83,6 +83,8 @@ dnf5 -y install clamav clamav-update 2>/dev/null || true
 systemctl enable clamav-freshclam.service 2>/dev/null || true
 dnf5 -y install tesseract tesseract-langpack-ara tesseract-langpack-eng 2>/dev/null || dnf5 -y install tesseract 2>/dev/null || true
 authselect enable-feature with-fingerprint 2>/dev/null || true
+# The design's font (Cairo, OFL) for every app, so PC Mode windows match the UraxOS look.
+mkdir -p /usr/share/fonts/cairo && curl -fsSL -o "/usr/share/fonts/cairo/Cairo[slnt,wght].ttf" "https://github.com/google/fonts/raw/main/ofl/cairo/Cairo%5Bslnt%2Cwght%5D.ttf" && fc-cache -f /usr/share/fonts/cairo || echo "::warning::Cairo font not installed"
 # SELinux: let the greeter reach urax-accountsd (see usr/share/uraxos/selinux/uraxos.cil).
 semodule -i /usr/share/uraxos/selinux/uraxos.cil || echo "::warning::uraxos SELinux module not installed"
 chmod 755 /usr/bin/urax-shell-ctl /usr/libexec/urax/urax-clipd

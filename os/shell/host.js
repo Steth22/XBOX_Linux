@@ -14,11 +14,14 @@
   // 1) The greeter already showed the boot animation and profile picker: greet the signed-in
   //    profile and go Home. Without accounts (older image), fall back to the design's power-on.
   const me = (U.sys() || {}).user;
+  // urax-shell --window (e.g. Settings as its own PC Mode window): same wiring, no console screens.
+  const WIN = U.mode() === 'window';
   U.svc('accounts', { op: 'list' }).then(r => {
     const a = r.ok && r.result.find(x => x.user === me);
-    if (!a) { const pw = document.getElementById('pw'); if (pw) pw.click(); return; }
+    if (!a) { const pw = document.getElementById('pw'); if (pw && !WIN) pw.click(); return; }
     const u = { n: a.name, c: AVC[a.color % AVC.length], pin: '', user: a.user, guest: a.guest ? 1 : 0 };
     users.splice(0, users.length, u);
+    if (WIN) { cu = u; return; }  // no welcome animation inside an app window
     login(u);
   });
 
@@ -50,7 +53,7 @@
     if (a && a.exec) { run(a.n, a.exec); return; }
     return _launch(i, obj);
   };
-  pcOpen = function () { qpClose(); toast('Switching to PC Mode'); pref('lastMode', 'pc'); U.pcMode(); };
+  if (!WIN) pcOpen = function () { qpClose(); toast('Switching to PC Mode'); pref('lastMode', 'pc'); U.pcMode(); };
   libRun = function (it) {
     if (it.exec) { libClose(); run(it.n, it.exec); return; }
     toast(it.n + ' is not installed');
@@ -404,7 +407,7 @@
   }, 20000);
 
   // 14) First sign-in on a PC that also has Windows: offer to copy files over (read-only).
-  U.svc('session', { op: 'prefs-get' }).then(r => {
+  if (!WIN) U.svc('session', { op: 'prefs-get' }).then(r => {
     if (r.ok && r.result && r.result.winImportAsked) return;
     pref('winImportAsked', true);
     U.svc('windows-import', { op: 'detect' }).then(d => {
@@ -591,6 +594,7 @@
   // Share button (PS Share/Create, Xbox Share): tap = screenshot, hold 1 s = start/stop recording.
   let shareAt = 0;
   (function sharePoll() {
+    if (WIN) return;  // capture belongs to Console Mode, not to an app window
     const p = (navigator.getGamepads ? [...navigator.getGamepads()] : []).find(Boolean);
     const down = !!(p && p.buttons[8] && p.buttons[8].pressed);
     if (down && !shareAt) shareAt = performance.now();

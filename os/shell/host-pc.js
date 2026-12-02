@@ -25,7 +25,8 @@
     brave: { exec: 'firefox', app: 'firefox', n: 'Firefox' },
     steam: { exec: 'steam', app: 'steam' },
     term: { exec: 'konsole', app: 'org.kde.konsole' },
-    settings: { exec: 'systemsettings', app: 'systemsettings' },
+    // Our own Settings (the design's window, wired to the real system like Console Mode).
+    settings: { exec: 'urax-shell --window settings', app: 'uraxos-settings' },
     taskmgr: { exec: 'plasma-systemmonitor', app: 'org.kde.plasma-systemmonitor' },
     notes: { exec: 'kwrite', app: 'org.kde.kwrite' },
     photos: { exec: 'gwenview', app: 'org.kde.gwenview' }
@@ -49,7 +50,13 @@
   pcBrowser = () => openApp('brave');
   pcSteam = () => openApp('steam');
   pcTerm = () => openApp('term');
-  pcSettings = () => openApp('settings');
+  // Settings opened at a page (e.g. "Bluetooth devices" from the taskbar) starts on that page.
+  pcSettings = cat => {
+    if (!cat || !/^[A-Za-z][A-Za-z ,&-]{0,40}$/.test(cat) || WINS.some(w => keyOf(w) === 'settings')) { openApp('settings'); return; }
+    pcStartT(false);
+    U.spawn("urax-shell --window settings --page '" + cat + "'");
+    toast('Opening Settings…');
+  };
   pcTaskMgr = () => openApp('taskmgr');
   pcNotes = () => openApp('notes');
   pcPhotos = () => openApp('photos');
