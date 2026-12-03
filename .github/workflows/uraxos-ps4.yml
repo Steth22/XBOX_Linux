@@ -1,0 +1,70 @@
+# Builds the PS4 package of UraxOS from the published image:
+#   uraxos-ps4-rootfs.tar.xz  (split into parts under 2 GB: release assets have a size limit)
+# Run by hand (Actions > uraxos-ps4 > Run workflow) after an image build. The parts go to the
+# release "ps4-latest"; join them on the PC with UraxOS-PS4.ps1, which also copies everything
+# to the PS4 over GoldHEN's FTP.
+name: uraxos-ps4
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Image channel to package'
+        type: choice
+        options: [beta, release]
+        default: beta
+
+permissions:
+  contents: write
+  packages: read
+
+jobs:
+  rootfs:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/share/boost \
+            /usr/share/swift /usr/local/.ghcup /usr/local/share/powershell /usr/local/share/chromium /usr/local/lib/node_modules
+          sudo docker system prune -af >/dev/null 2>&1 || true
+          df -h /
+
+      - name: Unpack the image
+        run: |
+          OWNER="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          REF="ghcr.io/$OWNER/uraxos:${{ inputs.channel }}"
+          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          sudo podman pull "$REF"
+          id=$(sudo podman create "$REF" true)
+          sudo mkdir -p /mnt/rootfs
+          sudo podman export "$id" | sudo tar -x -C /mnt/rootfs --numeric-owner
+          sudo podman rm "$id" >/dev/null
+          sudo podman rmi -f "$REF" >/dev/null
+          sudo du -sh /mnt/rootfs
+          df -h /
+
+      - name: Make it a PS4 root filesystem
+        run: sudo bash image/ps4/prepare-rootfs.sh /mnt/rootfs
+
+      - name: Pack and split
+        run: |
+          mkdir -p out
+          cd /mnt/rootfs
+          sudo tar --numeric-owner --xattrs --acls -cf - . | xz -T0 -6 > "$GITHUB_WORKSPACE/out/uraxos-ps4-rootfs.tar.xz"
+          cd "$GITHUB_WORKSPACE/out"
+          sha256sum uraxos-ps4-rootfs.tar.xz > uraxos-ps4-rootfs.tar.xz.sha256
+          split -b 1900M -d -a 2 uraxos-ps4-rootfs.tar.xz uraxos-ps4-rootfs.tar.xz.part
+          rm uraxos-ps4-rootfs.tar.xz
+          ls -la
+
+      - name: Publish to the release "ps4-latest"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view ps4-latest >/dev/null 2>&1 || gh release create ps4-latest --prerelease --title "UraxOS for PS4 (latest)" --notes "PS4 root filesystem"
+          # drop the parts of the previous build first
+          for a in $(gh release view ps4-latest --json assets --jq '.assets[].name'); do gh release delete-asset ps4-latest "$a" -y; done
+          gh release upload ps4-latest out/* --clobber
+          gh release edit ps4-latest --notes "Built from ${{ github.sha }} (${{ inputs.channel }} image). Join the parts: UraxOS-PS4.ps1 does it."

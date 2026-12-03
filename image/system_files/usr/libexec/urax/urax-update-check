@@ -21,6 +21,13 @@ def run(*cmd, timeout=90):
 
 
 res = {'checked': int(time.time()), 'available': False, 'channel': '', 'error': ''}
+# On the PS4 the system is a plain install (no bootc): updates come as a new PS4 package.
+if os.path.exists('/etc/uraxos/platform') and open('/etc/uraxos/platform').read().strip() == 'ps4':
+    res['error'] = 'On PS4, updates come as a new UraxOS package'
+    os.makedirs('/run/uraxos', exist_ok=True)
+    with open(OUT, 'w') as f:
+        json.dump(res, f)
+    raise SystemExit(0)
 code, out = run('bootc', 'status', '--format=json', timeout=30)
 try:
     ref = json.loads(out[out.index('{'):])['spec']['image']['image'] if code == 0 else ''
