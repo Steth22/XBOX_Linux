@@ -1,6 +1,6 @@
 # Builds the PS4 package of UraxOS from the published image:
 #   uraxos-ps4-rootfs.tar.xz  (split into parts under 2 GB: release assets have a size limit)
-# Run by hand (Actions > uraxos-ps4 > Run workflow) after an image build. The parts go to the
+# Runs by itself after each push (it waits for the image build), or by hand. The parts go to the
 # release "ps4-latest"; join them on the PC with UraxOS-PS4.ps1, which also copies everything
 # to the PS4 over GoldHEN's FTP.
 name: uraxos-ps4
@@ -32,13 +32,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Wait for the image of this commit
+      - name: Wait for the newest image build
         if: ${{ github.event_name == 'push' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           for i in $(seq 1 120); do
-            st=$(gh run list --workflow uraxos-image.yml --commit ${{ github.sha }} --json status,conclusion --jq '.[0] | .status + " " + .conclusion')
+            # The newest image build on this branch (a commit that changed no image files has none).
+            st=$(gh run list --workflow uraxos-image.yml --branch uraxos --limit 1 --json status,conclusion --jq '.[0] | .status + " " + .conclusion')
             echo "image build: $st"
             case "$st" in "completed success") exit 0 ;; completed*) echo "image build did not succeed"; exit 1 ;; esac
             sleep 60
