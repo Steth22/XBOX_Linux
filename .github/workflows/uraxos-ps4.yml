@@ -6,6 +6,9 @@
 name: uraxos-ps4
 
 on:
+  push:
+    branches: [uraxos]
+    paths: ['image/**', 'os/shell/**', '.github/workflows/uraxos-ps4.yml']
   workflow_dispatch:
     inputs:
       channel:
@@ -17,12 +20,30 @@ on:
 permissions:
   contents: write
   packages: read
+  actions: read
+
+concurrency:
+  group: uraxos-ps4
+  cancel-in-progress: true
 
 jobs:
   rootfs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+
+      - name: Wait for the image of this commit
+        if: ${{ github.event_name == 'push' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for i in $(seq 1 120); do
+            st=$(gh run list --workflow uraxos-image.yml --commit ${{ github.sha }} --json status,conclusion --jq '.[0] | .status + " " + .conclusion')
+            echo "image build: $st"
+            case "$st" in "completed success") exit 0 ;; completed*) echo "image build did not succeed"; exit 1 ;; esac
+            sleep 60
+          done
+          exit 1
 
       - name: Free disk space
         run: |
@@ -34,7 +55,7 @@ jobs:
       - name: Unpack the image
         run: |
           OWNER="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
-          REF="ghcr.io/$OWNER/uraxos:${{ inputs.channel }}"
+          REF="ghcr.io/$OWNER/uraxos:${{ inputs.channel || 'beta' }}"
           echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
           sudo podman pull "$REF"
           id=$(sudo podman create "$REF" true)
@@ -67,4 +88,4 @@ jobs:
           # drop the parts of the previous build first
           for a in $(gh release view ps4-latest --json assets --jq '.assets[].name'); do gh release delete-asset ps4-latest "$a" -y; done
           gh release upload ps4-latest out/* --clobber
-          gh release edit ps4-latest --notes "Built from ${{ github.sha }} (${{ inputs.channel }} image). Join the parts: UraxOS-PS4.ps1 does it."
+          gh release edit ps4-latest --notes "Built from ${{ github.sha }} (${{ inputs.channel || 'beta' }} image). Join the parts: UraxOS-PS4.ps1 does it."
