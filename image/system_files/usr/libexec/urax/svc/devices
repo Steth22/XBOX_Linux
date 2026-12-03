@@ -170,6 +170,10 @@ def main():
     op = req.get('op', '')
     if op == 'bt-list':
         out = {'ok': True, 'result': bt_list()}
+    elif op == 'bt-state':
+        show = sh('bluetoothctl', 'show')
+        out = {'ok': True, 'result': {'adapter': bool(show.strip()) and 'No default controller' not in show,
+                                       'on': 'Powered: yes' in show}}
     elif op == 'bt-scan':
         out = {'ok': True, 'result': bt_scan()}
     elif op in ('bt-connect', 'bt-disconnect', 'bt-forget', 'bt-pair'):

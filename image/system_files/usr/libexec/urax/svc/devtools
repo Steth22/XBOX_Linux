@@ -50,7 +50,7 @@ def main():
         out = {'ok': True, 'result': {'ssh': active('sshd'), 'rdp': active('app-org.kde.krdpserver.service', True) or active('plasma-krdp_server', True),
                                       'boxes': boxes(), 'ips': addresses(), 'host': socket.gethostname()}}
     elif op == 'ssh-set':
-        code, _ = sh('systemctl', 'start' if r.get('on') else 'stop', 'sshd.service')
+        code, _ = sh('systemctl', 'enable' if r.get('on') else 'disable', '--now', 'sshd.service')
         out = {'ok': code == 0, 'error': None if code == 0 else 'Only the administrator profile can change this'}
     elif op == 'rdp-set':
         unit = 'plasma-krdp_server.service'

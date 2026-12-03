@@ -12,6 +12,7 @@ Ops:
   videos                                   list for the Gallery (with a thumbnail each)
 """
 import json
+import _prefs
 import os
 import shutil
 import signal
@@ -93,7 +94,7 @@ def prefs():
 
 def save_prefs(p):
     PREFS.parent.mkdir(parents=True, exist_ok=True)
-    PREFS.write_text(json.dumps(p))
+    _prefs.save(PREFS, p)
     os.chmod(PREFS, 0o600)  # holds stream keys
 
 

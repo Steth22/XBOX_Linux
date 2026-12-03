@@ -12,6 +12,7 @@ Ops:
   friends {key?, steamid?}   Steam friends (needs the owner's Steam Web API key, saved per profile)
 """
 import json
+import _prefs
 import shlex
 import re
 import shutil
@@ -298,7 +299,7 @@ def friends(key, steamid):
     if key != prefs.get('steamKey'):
         prefs['steamKey'] = key
         PREFS.parent.mkdir(parents=True, exist_ok=True)
-        PREFS.write_text(json.dumps(prefs))
+        _prefs.save(PREFS, prefs)
     base = 'https://api.steampowered.com'
     fl = json.loads(fetch(f'{base}/ISteamUser/GetFriendList/v1/?key={key}&steamid={steamid}&relationship=friend'))
     ids = [f['steamid'] for f in fl.get('friendslist', {}).get('friends', [])][:100]

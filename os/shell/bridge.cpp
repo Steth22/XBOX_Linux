@@ -177,7 +177,10 @@ int Bridge::volume() {
 
 void Bridge::setWifi(bool on) { QProcess::startDetached("nmcli", {"radio", "wifi", on ? "on" : "off"}); }
 
-void Bridge::setBt(bool on) { QProcess::startDetached("bluetoothctl", {"power", on ? "on" : "off"}); }
+void Bridge::setBt(bool on) {
+  // rfkill is restored by systemd-rfkill at boot; bluetoothctl power alone was forgotten.
+  QProcess::startDetached("/bin/sh", {"-c", on ? "rfkill unblock bluetooth; sleep 1; bluetoothctl power on" : "bluetoothctl power off; rfkill block bluetooth"});
+}
 
 void Bridge::runAsync(const QString &program, const QStringList &args, int timeoutMs,
                       std::function<void(int, const QString &, const QString &, bool)> done, const QByteArray &input) {

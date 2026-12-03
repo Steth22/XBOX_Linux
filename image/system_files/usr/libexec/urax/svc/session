@@ -9,6 +9,7 @@ Ops:
   prefs-get / prefs-set {"key", "value"}  per-user shell preferences (boot mode, tile order...).
 """
 import json
+import _prefs
 import os
 import socket
 import struct
@@ -87,7 +88,7 @@ def main() -> None:
         p = prefs_load()
         p[str(req['key'])] = req.get('value')
         PREFS.parent.mkdir(parents=True, exist_ok=True)
-        PREFS.write_text(json.dumps(p))
+        _prefs.save(PREFS, p)
         out = {'ok': True}
     else:
         out = {'ok': False, 'error': 'unknown op'}

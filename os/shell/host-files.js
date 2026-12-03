@@ -23,7 +23,16 @@
     let w;
     w = pcWin({ app: 'files', t: 'Files', w: 1180, h: 700, render: ww => { w = ww; init(); } });
 
+    // View, sort and hidden files are kept per profile.
+    const saveView = () => U.svc('session', { op: 'prefs-set', key: 'filesView', value: { view: st.view, sort: st.sort, hidden: st.hidden } });
     function init() {
+      U.svc('session', { op: 'prefs-get' }).then(r => {
+        const v = (r.ok && r.result && r.result.filesView) || {};
+        if (v.view) st.view = v.view;
+        if (v.sort) st.sort = v.sort;
+        st.hidden = !!v.hidden;
+        if (st.loc) load();
+      });
       fsv('places').then(r => {
         PLACES = r.ok ? r.result : { home: '/', folders: [], drives: [], trash: 0 };
         go(start === 'pc' ? 'pc' : start === 'trash' ? 'trash:///' : (start && start[0] === '/' ? start : PLACES.home), true);
@@ -123,7 +132,7 @@
         pcCtx(e, inTrash() ? [{ t: 'Empty Trash', ic: 'trash', f: () => act('empty') }]
           : [{ t: 'New folder', ic: 'folder', f: () => act('new') }, { t: 'New text document', ic: 'txt', f: () => act('newt') }, { sep: 1 },
             { t: 'Paste', ic: 'paste', k: 'Ctrl+V', dis: !clip, f: () => act('paste') }, { t: 'Sort by: ' + st.sort, f: () => act('sort') },
-            { t: st.view === 'grid' ? 'List view' : 'Grid view', f: () => act('view') }, { t: st.hidden ? 'Hide hidden files' : 'Show hidden files', f: () => { st.hidden = !st.hidden; load(); } },
+            { t: st.view === 'grid' ? 'List view' : 'Grid view', f: () => act('view') }, { t: st.hidden ? 'Hide hidden files' : 'Show hidden files', f: () => { st.hidden = !st.hidden; saveView(); load(); } },
             { sep: 1 }, { t: 'Open in Terminal', ic: 'term', f: () => U.spawn("konsole --workdir '" + st.loc.replace(/'/g, "'\\''") + "'") },
             { t: 'Properties', ic: 'info', f: () => props({ path: st.loc, n: title(), dir: true, kind: 'dir' }) }]);
       };
@@ -254,8 +263,8 @@
       else if (a === 'restore') { if (s.length) fsv('restore', { names: s.map(x => x.trash) }).then(r => { if (r.ok) toast('Restored'); done(r); }); }
       else if (a === 'empty') { if (st.items.length) dgOpen({ t: 'Empty Trash?', x: st.items.length + ' item(s) will be deleted permanently.', btns: [
           { t: 'Empty Trash', f() { dgClose(); fsv('empty').then(done); } }, { t: 'Cancel', dn: 1, f() { dgClose(); } }] }); }
-      else if (a === 'sort') { st.sort = { name: 'date', date: 'size', size: 'type', type: 'name' }[st.sort]; draw(); }
-      else if (a === 'view') { st.view = st.view === 'grid' ? 'list' : 'grid'; draw(); }
+      else if (a === 'sort') { st.sort = { name: 'date', date: 'size', size: 'type', type: 'name' }[st.sort]; saveView(); draw(); }
+      else if (a === 'view') { st.view = st.view === 'grid' ? 'list' : 'grid'; saveView(); draw(); }
       else if (a === 'selall') { items().forEach(x => st.sel.add(x.path)); draw(); }
       else if (a === 'open') { if (s[0]) open(s[0]); }
     }

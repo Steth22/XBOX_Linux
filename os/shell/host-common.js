@@ -145,5 +145,14 @@
   const safe = s => String(s == null ? '' : s).replace(/[<>"'`&]/g, c => SAFE[c]);
   const esc = s => String(s == null ? '' : s).replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
 
-  window.uraxCommon = { notifications, privacy, nsvc, esc, safe };
+  // "Wrong PIN": the message bounces side to side and slows down to a stop.
+  polish.textContent += '@keyframes uxbounce{0%{transform:translateX(0)}12%{transform:translateX(-22px)}26%{transform:translateX(17px)}40%{transform:translateX(-12px)}54%{transform:translateX(8px)}68%{transform:translateX(-4px)}82%{transform:translateX(2px)}100%{transform:translateX(0)}}' +
+    '.uxbounce{display:inline-block;animation:uxbounce .9s cubic-bezier(.22,.61,.36,1);color:#ff8a8a}';
+  function wrong(el, text) {
+    if (!el) return;
+    el.textContent = text;
+    el.classList.remove('uxbounce'); void el.offsetWidth; el.classList.add('uxbounce');
+  }
+
+  window.uraxCommon = { notifications, privacy, nsvc, esc, safe, wrong };
 })();

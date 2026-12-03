@@ -19,6 +19,8 @@
     '#boot[data-s=users],#boot[data-s=new],#boot[data-s=pin],#boot[data-s=hi]{background:linear-gradient(rgba(0,0,0,.6),rgba(0,0,0,.6)),url("file:///usr/share/uraxos/wallpapers/urax-profiles.png") center/cover,url("file:///usr/share/uraxos/wallpapers/urax-default.png") center/cover #000}' +
     // Long names on two lines instead of "Sara Abdulra…".
     '.ui .un{white-space:normal;max-width:220px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.15}' +
+    '@keyframes uxbounce{0%{transform:translateX(0)}12%{transform:translateX(-22px)}26%{transform:translateX(17px)}40%{transform:translateX(-12px)}54%{transform:translateX(8px)}68%{transform:translateX(-4px)}82%{transform:translateX(2px)}100%{transform:translateX(0)}}' +
+    '.uxbounce{display:inline-block;animation:uxbounce .9s cubic-bezier(.22,.61,.36,1);color:#ff8a8a}' +
     '</style>');
   // Controller button hints (the design showed keyboard keys only).
   const uh = document.querySelector('.s-users .uh');
@@ -37,6 +39,17 @@
   const listMove = uMove, listOk = uOk;
   uMove = d => dgOn ? dgNav(d, 0) : listMove(d);
   uOk = () => dgOn ? dgOk() : listOk();
+  // Any connected controller drives the UI, wired or Bluetooth, in whatever slot the system
+  // put it (the design read slot 0 only, so a pad in slot 1 did nothing).
+  const _getPadAny = getPad;
+  getPad = function () {
+    const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(p => p && p.connected && p.buttons.length >= 10) : [];
+    return pads[0] || _getPadAny();
+  };
+  const padName = id => /054c|sony|wireless controller|dualsense|dualshock/i.test(id) ? 'PlayStation controller'
+    : /045e|xbox|x-box/i.test(id) ? 'Xbox controller' : /057e|nintendo|pro controller/i.test(id) ? 'Nintendo controller' : 'Controller';
+  addEventListener('gamepadconnected', e => toast(padName(e.gamepad.id) + ' connected'));
+  addEventListener('gamepaddisconnected', e => toast(padName(e.gamepad.id) + ' disconnected'));
   let pad = {};
   (function dgPad() {  // up/down/back on the pad are not handled by the boot screen
     const p = dgOn && getPad();
@@ -49,6 +62,60 @@
       pad = n;
     }
     requestAnimationFrame(dgPad);
+  })();
+
+  // The controller on the New user and PIN screens (the design only took Back there):
+  // the D-pad moves between the fields and buttons, A opens the on-screen keyboard on a text
+  // field or presses a button / PIN key, and the keyboard itself is driven by the pad too.
+  document.head.insertAdjacentHTML('beforeend', '<style>#kb{z-index:45!important}.uxpf{outline:4px solid var(--blue,#4FB3F6)!important;outline-offset:4px;border-radius:12px}' +
+    '#nc i.uxpf{outline-offset:3px;border-radius:50%}</style>');
+  let fpad = {}, focusEl = null, focusScreen = '';
+  const targets = st => st === 'new'
+    ? [$('#nn'), ...document.querySelectorAll('#nc i'), $('#np'), $('#ncr'), $('#nbk')]
+    : st === 'pin' ? [...document.querySelectorAll('#pk button'), ...document.querySelectorAll('.s-pin .br .bt')] : [];
+  const setFocus = el => { if (focusEl) focusEl.classList.remove('uxpf'); focusEl = el; if (el) el.classList.add('uxpf'); };
+  // Nearest element in the pressed direction (works for the PIN keypad grid and the form).
+  function step(dx, dy) {
+    const list = targets(focusScreen).filter(e => e && e.offsetParent);
+    if (!focusEl || !list.includes(focusEl)) { setFocus(list[0]); return; }
+    const a = focusEl.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2;
+    let best = null, bd = 1e9;
+    list.forEach(e => {
+      if (e === focusEl) return;
+      const r = e.getBoundingClientRect(), x = r.left + r.width / 2 - ax, y = r.top + r.height / 2 - ay;
+      const along = dx ? x * dx : y * dy, across = dx ? Math.abs(y) : Math.abs(x);
+      if (along <= 4) return;
+      const d = along + across * 2.5;
+      if (d < bd) { bd = d; best = e; }
+    });
+    if (best) setFocus(best);
+  }
+  function press() {
+    if (!focusEl) return;
+    if (focusEl.tagName === 'INPUT') {
+      const inp = focusEl;
+      kbOpen(inp, () => { kbHide(); if (inp.id === 'nn') ncDraw(); step(0, 1); });
+    } else focusEl.click();
+  }
+  (function formPad() {
+    const st = $('#boot').dataset.s, p = (st === 'new' || st === 'pin') && !dgOn && !$('#boot').classList.contains('gone') && getPad();
+    if (st !== focusScreen) { focusScreen = st; setFocus(null); }
+    if (p) {
+      const b = i => p.buttons[i] && p.buttons[i].pressed, ax = p.axes[0] || 0, ay = p.axes[1] || 0;
+      const n = { l: b(14) || ax < -.6, r: b(15) || ax > .6, u: b(12) || ay < -.6, d: b(13) || ay > .6, a: b(0) || b(11) };
+      const edge = k => n[k] && !fpad[k];
+      if (kbOn) {
+        if (edge('l')) kbMove(-1, 0); if (edge('r')) kbMove(1, 0);
+        if (edge('u')) kbMove(0, -1); if (edge('d')) kbMove(0, 1);
+        if (edge('a')) kbPress();
+      } else {
+        if (edge('l')) step(-1, 0); if (edge('r')) step(1, 0);
+        if (edge('u')) step(0, -1); if (edge('d')) step(0, 1);
+        if (edge('a')) press();
+      }
+      fpad = n;
+    }
+    requestAnimationFrame(formPad);
   })();
 
   function loadProfiles() {
@@ -68,6 +135,8 @@
   const _showUsers = showUsers;
   let setupDone = false;
   showUsers = function () {
+    // Back (B) while the on-screen keyboard is open closes the keyboard, not the screen.
+    if (typeof kbOn !== 'undefined' && kbOn) { kbClose(); return; }
     ready.then(() => {
       if (!accounts.length && !setupDone) { setupDone = true; firstRun(); return; }
       _showUsers();
@@ -120,6 +189,20 @@
 
   // Profile pictures on the picker and the PIN screen.
   const photoUrl = p => "center/cover no-repeat url('file://" + p.split('/').map(encodeURIComponent).join('/') + "')";
+  // Console look (PS4/PS5 style): each profile is a tall card, a square picture inside and the
+  // name under it; a long name scrolls by itself, fades out at the end and starts again.
+  document.head.insertAdjacentHTML('beforeend', '<style>' +
+    '#ul{gap:34px!important;align-items:center!important;min-height:420px!important}' +
+    '#ul .ui{width:230px!important;height:330px;box-sizing:border-box;padding:22px 20px 18px;border-radius:18px;gap:18px!important;justify-content:flex-start;' +
+      'background:linear-gradient(180deg,rgba(232,241,251,.10),rgba(232,241,251,.03));border:1px solid rgba(232,241,251,.12);backdrop-filter:blur(18px)}' +
+    '#ul .ui.on{transform:scale(1.12)!important;background:linear-gradient(180deg,rgba(79,179,246,.28),rgba(79,179,246,.08));border-color:rgba(79,179,246,.8);box-shadow:0 18px 60px rgba(0,0,0,.45),0 0 40px rgba(79,179,246,.35)}' +
+    '#ul .ui .ua{width:188px!important;height:188px!important;border-radius:14px!important;box-shadow:none!important;font-size:92px}' +
+    '#ul .ui .un{display:block!important;width:100%;max-width:none!important;white-space:nowrap!important;overflow:hidden;font-size:28px;text-align:center;' +
+      '-webkit-line-clamp:unset!important}' +
+    '#ul .ui .un.mq{-webkit-mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent);text-align:left}' +
+    '#ul .ui .un .uxmqs{display:inline-block}#ul .ui .un.mq>.uxmqs{display:inline-block;padding:0 14px;animation:uxmq var(--mqt,6s) linear infinite}' +
+    '@keyframes uxmq{0%,14%{transform:translateX(0);opacity:1}72%,80%{transform:translateX(var(--mqd));opacity:1}90%{transform:translateX(var(--mqd));opacity:0}91%{transform:translateX(0);opacity:0}100%{transform:translateX(0);opacity:1}}' +
+    '</style>');
   const _uDraw = uDraw;
   uDraw = function () {
     _uDraw();
@@ -127,7 +210,118 @@
       const u = users[i];
       if (u && u.photo) { el.style.background = photoUrl(u.photo); el.textContent = ''; }
     });
+    // Long names: scroll the overflow, then fade and start again.
+    document.querySelectorAll('#ul .ui .un').forEach(n => {
+      if (n.dataset.mq) return;
+      n.dataset.mq = '1';
+      n.style.textOverflow = 'clip';
+      n.innerHTML = '<span class="uxmqs">' + n.innerHTML + '</span>';
+      const fit = () => {
+        const sp = n.firstChild, over = sp.scrollWidth - n.clientWidth;
+        if (!n.clientWidth) { setTimeout(fit, 120); return; }  // not laid out yet (boot animation)
+        if (over > 2) { n.classList.add('mq'); n.style.setProperty('--mqd', -(over + 28) + 'px'); n.style.setProperty('--mqt', Math.max(5, 3 + over / 40) + 's'); }
+      };
+      requestAnimationFrame(fit);
+    });
+    if (WINLOOK) winDraw();
   };
+
+  // PC look (the mode used last was PC Mode): a Windows-style sign-in screen. The chosen
+  // profile's picture and name in the middle with Sign in / the PIN box, every profile in the
+  // corner bottom-left, network and power bottom-right.
+  let WINLOOK = false, wsel = 0;
+  U.svc('accounts', { op: 'last_mode' }).then(r => {
+    WINLOOK = !!(r.ok && r.result && r.result.mode === 'pc');
+    if (!WINLOOK) return;
+    document.head.insertAdjacentHTML('beforeend', '<style>' +
+      '#boot[data-s=users] .s-users,#boot[data-s=pin] .s-pin{display:none!important}' +
+      '#wlog{position:absolute;inset:0;display:none;color:#fff;font-family:Cairo,sans-serif;' +
+        'background:url("file:///usr/share/uraxos/wallpapers/urax-lock.png") center/cover,url("file:///usr/share/uraxos/wallpapers/urax-default.png") center/cover #05080f}' +
+      '#wlog::before{content:"";position:absolute;inset:0;backdrop-filter:blur(28px) brightness(.7)}' +
+      '#boot[data-s=users] #wlog,#boot[data-s=pin] #wlog{display:block}' +
+      '#wlog .wc{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:22px}' +
+      '#wlog .wa{width:200px;height:200px;border-radius:50%;display:grid;place-items:center;font-size:92px;font-weight:800;color:#0B1220;background-size:cover!important}' +
+      '#wlog .wn{font-size:44px;font-weight:600}' +
+      '#wlog .wp{display:flex;gap:8px}#wlog .wp input{width:300px;height:52px;box-sizing:border-box;border-radius:6px;border:1px solid rgba(255,255,255,.35);border-bottom:2px solid #4FB3F6;background:rgba(0,0,0,.35);color:#fff;font:600 22px Cairo,sans-serif;padding:0 16px;outline:none;letter-spacing:6px}' +
+      '#wlog .wb{height:52px;min-width:150px;border-radius:6px;border:0;background:rgba(255,255,255,.18);color:#fff;font:600 20px Cairo,sans-serif;cursor:pointer}#wlog .wb:hover,#wlog .wb:focus{background:rgba(255,255,255,.3);outline:0}' +
+      '#wlog .wm{min-height:30px;font-size:20px}' +
+      '#wlog .wxl{position:absolute;left:28px;bottom:28px;display:flex;flex-direction:column;gap:6px}' +
+      '#wlog .wxi{display:flex;align-items:center;gap:14px;padding:8px 16px 8px 8px;border-radius:6px;cursor:pointer;font-size:20px;min-width:260px}' +
+      '#wlog .wxi:hover{background:rgba(255,255,255,.12)}#wlog .wxi.on{background:rgba(255,255,255,.22)}' +
+      '#wlog .wxi i{width:48px;height:48px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-weight:800;color:#0B1220;background-size:cover!important}' +
+      '#wlog .wr{position:absolute;right:28px;bottom:28px;display:flex;gap:10px}#wlog .wr button{width:54px;height:54px;border-radius:6px;border:0;background:none;color:#fff;cursor:pointer;display:grid;place-items:center}' +
+      '#wlog .wr button:hover{background:rgba(255,255,255,.14)}#wlog .wr svg{width:28px;height:28px;fill:none;stroke:#fff;stroke-width:1.8;stroke-linecap:round}' +
+      '#wlog .wclock{position:absolute;left:50%;top:9%;transform:translateX(-50%);text-align:center;opacity:.0}' +
+      '</style>');
+    const w = document.createElement('div');
+    w.id = 'wlog';
+    $('#boot').appendChild(w);
+    winDraw();
+  });
+  const PWR = '<svg viewBox="0 0 24 24"><path d="M12 3v8M6.4 6.6a8 8 0 1 0 11.2 0"/></svg>';
+  const NET = '<svg viewBox="0 0 24 24"><path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.6 16a5 5 0 0 1 6.8 0"/><circle cx="12" cy="19.2" r=".9"/></svg>';
+  function avStyle(u) { return u && u.photo ? 'background:' + photoUrl(u.photo) : 'background:' + (u ? avBg(u.c) : 'linear-gradient(135deg,#4A6A8F,#1E2E45)'); }
+  function winDraw() {
+    const w = document.getElementById('wlog');
+    if (!w) return;
+    const list = items();
+    wsel = Math.min(wsel, list.length - 1);
+    us = wsel;  // Enter and the pad act on the same profile
+    const it = list[wsel] || list[0];
+    const name = it.k === 'u' ? it.u.n : it.k === 'g' ? 'Guest' : 'New user';
+    const pinUser = it.k === 'u' && it.u.pin;
+    w.innerHTML = '<div class="wc"><div class="wa" style="' + avStyle(it.k === 'u' ? it.u : null) + '">' + (it.k === 'u' && !it.u.photo ? esc2(ini(it.u)) : it.k === 'n' ? '+' : '') + '</div>'
+      + '<div class="wn">' + esc2(name) + '</div>'
+      + (pinUser ? '<div class="wp"><input id="wpin" type="password" inputmode="numeric" maxlength="4" placeholder="PIN" autocomplete="off"></div>'
+        : '<button class="wb" id="wgo">' + (it.k === 'n' ? 'Create' : 'Sign in') + '</button>')
+      + '<div class="wm" id="wmsg"></div></div>'
+      + '<div class="wxl">' + list.map((x, i) => '<div class="wxi' + (i === wsel ? ' on' : '') + '" data-i="' + i + '"><i style="' + avStyle(x.k === 'u' ? x.u : null) + '">'
+        + (x.k === 'u' && !x.u.photo ? esc2(ini(x.u)) : x.k === 'n' ? '+' : x.k === 'g' ? 'G' : '') + '</i>' + esc2(x.k === 'u' ? x.u.n : x.k === 'g' ? 'Guest' : 'New user') + '</div>').join('') + '</div>'
+      + '<div class="wr"><button id="wnet" title="Network">' + NET + '</button><button id="wpwr" title="Power">' + PWR + '</button></div>';
+    w.querySelectorAll('.wxi').forEach(el => el.onclick = () => { wsel = +el.dataset.i; winDraw(); });
+    const go = () => {
+      us = wsel;
+      if (it.k === 'u' && it.u.pin) return;
+      listOk();
+    };
+    const b = document.getElementById('wgo');
+    if (b) { b.onclick = go; setTimeout(() => b.focus(), 30); }
+    const pin = document.getElementById('wpin');
+    if (pin) {
+      setTimeout(() => pin.focus(), 30);
+      pin.onkeydown = e => {
+        e.stopPropagation();
+        if (e.key === 'Escape') { pin.value = ''; return; }
+        setTimeout(() => {
+          if (pin.value.length !== 4) return;
+          const v = pin.value;
+          U.svc('accounts', { op: 'verify_pin', user: it.u.user, pin: v }).then(r => {
+            const res = (r.ok && r.result) || {};
+            if (res.ok) { login(it.u); return; }
+            const m = document.getElementById('wmsg');
+            m.textContent = res.locked_for > 0 ? 'Too many tries. Wait ' + res.locked_for + ' s' : 'Wrong PIN';
+            m.classList.remove('uxbounce'); void m.offsetWidth; m.classList.add('uxbounce');
+            pin.value = '';
+          });
+        }, 0);
+      };
+    }
+    document.getElementById('wpwr').onclick = e => {
+      e.stopPropagation();
+      dgOpen({ t: 'Power', list: true, btns: [{ t: 'Restart', f() { dgClose(); U.reboot(); } }, { t: 'Shut down', f() { dgClose(); U.quit(); } }, { t: 'Cancel', dn: 1, f() { dgClose(); } }] });
+    };
+    document.getElementById('wnet').onclick = e => { e.stopPropagation(); netStep(); };
+  }
+  const esc2 = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // Keyboard in the Windows look: up/down pick a profile, Enter signs in.
+  addEventListener('keydown', e => {
+    if (!WINLOOK || dgOn || $('#boot').dataset.s !== 'users' || (e.target.closest && e.target.closest('input'))) return;
+    const n = items().length;
+    if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { wsel = (wsel - 1 + n) % n; winDraw(); }
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { wsel = (wsel + 1) % n; winDraw(); }
+    else return;
+    e.preventDefault(); e.stopImmediatePropagation();
+  }, true);
   // Fingerprint: on the PIN screen, a finger on the reader signs in too.
   const _uOk = uOk;
   uOk = function () {
@@ -151,7 +345,9 @@
     U.svc('accounts', { op: 'verify_pin', user: pfor.user, pin: pbuf }).then(r => {
       const res = r.ok ? r.result : { ok: false, locked_for: 0 };
       if (res.ok) { login(pfor); return; }
-      $('#pm').textContent = res.locked_for > 0 ? 'Too many tries. Wait ' + res.locked_for + ' s' : 'Wrong PIN';
+      const pm = $('#pm');
+      pm.textContent = res.locked_for > 0 ? 'Too many tries. Wait ' + res.locked_for + ' s' : 'Wrong PIN';
+      pm.classList.remove('uxbounce'); void pm.offsetWidth; pm.classList.add('uxbounce');
       $('#pd').classList.remove('shk'); void $('#pd').offsetWidth; $('#pd').classList.add('shk');
       pbuf = ''; setTimeout(pDraw, 350);
     });

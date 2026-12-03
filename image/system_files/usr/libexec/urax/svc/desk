@@ -8,6 +8,7 @@
   focus-start {minutes} | focus-stop | focus-get   Focus session: notifications wait
 """
 import json
+import _prefs
 import os
 import re
 import shlex
@@ -45,7 +46,7 @@ def prefs():
 
 def save_prefs(p):
     PREFS.parent.mkdir(parents=True, exist_ok=True)
-    PREFS.write_text(json.dumps(p))
+    _prefs.save(PREFS, p)
 
 
 def cpu_percent():

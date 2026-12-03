@@ -35,6 +35,10 @@ polkit.addRule(function (action, subject) {
       subject.local && subject.active) {
     return subject.isInGroup("wheel") ? polkit.Result.YES : polkit.Result.NO;
   }
+  // Turning the firewall or SSH on/off for good (enable/disable) changes unit files.
+  if (action.id == "org.freedesktop.systemd1.manage-unit-files" && subject.local && subject.active) {
+    return subject.isInGroup("wheel") ? polkit.Result.YES : polkit.Result.NO;
+  }
   // PC name and the clock (set by hand / automatic): the administrator profile only.
   if ((action.id == "org.freedesktop.hostname1.set-static-hostname" || action.id == "org.freedesktop.hostname1.set-hostname" ||
        action.id == "org.freedesktop.timedate1.set-time" || action.id == "org.freedesktop.timedate1.set-ntp") &&

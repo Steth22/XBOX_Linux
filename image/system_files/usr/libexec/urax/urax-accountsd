@@ -389,7 +389,32 @@ def op_limits_set(uid, req):
     return {}
 
 
+LAST_MODE = Path('/var/lib/urax/last-mode.json')
+
+
+def op_set_mode(uid, req):
+    """The signed-in profile reports Console or PC Mode; the sign-in screen then looks like
+    the mode used last (PS-style cards for Console, Windows-style for PC)."""
+    mode = req.get('mode')
+    if mode not in ('console', 'pc'):
+        raise RequestError('mode must be console or pc')
+    user = pwd.getpwuid(uid).pw_name
+    require_profile(user)
+    LAST_MODE.write_text(json.dumps({'mode': mode, 'user': user, 'at': int(time.time())}))
+    return {}
+
+
+def op_last_mode(uid, req):
+    try:
+        d = json.loads(LAST_MODE.read_text())
+        return {'mode': d.get('mode', 'console'), 'user': d.get('user')}
+    except (OSError, ValueError):
+        return {'mode': 'console', 'user': None}
+
+
 OPS = {
+    'set_mode': op_set_mode,
+    'last_mode': op_last_mode,
     'set_photo': op_set_photo,
     'set_admin': op_set_admin,
     'limits_get': op_limits_get,

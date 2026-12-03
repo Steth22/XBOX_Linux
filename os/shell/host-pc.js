@@ -168,10 +168,20 @@
   U.onWindows(() => { clearTimeout(refresh.t); refresh.t = setTimeout(refresh, 80); });
 
   // Pinned taskbar apps are kept per profile (Pin to taskbar / Unpin from taskbar).
-  function savePins() { U.svc('session', { op: 'prefs-set', key: 'tbPins', value: PIN.filter(k => !k.startsWith('w:') || PAPPS[k]) }); }
+  // Each pin keeps its name and command, so it survives a restart even before the app list
+  // (or the app's window) exists.
+  function savePins() {
+    U.svc('session', { op: 'prefs-set', key: 'tbPins', value: PIN.filter(k => PAPPS[k]).map(k => ({ k, n: PAPPS[k].n, exec: (REAL[k] && REAL[k].exec) || PAPPS[k].exec || '' })) });
+  }
   U.svc('session', { op: 'prefs-get' }).then(r => {
     const saved = r.ok && r.result && r.result.tbPins;
-    if (Array.isArray(saved)) { PIN = saved.filter(k => PAPPS[k]); if (SURF === 'bar') pcTaskbar(); }
+    if (!Array.isArray(saved)) return;
+    PIN = saved.map(x => {
+      const k = typeof x === 'string' ? x : x.k;
+      if (!PAPPS[k] && x && x.exec) PAPPS[k] = { n: x.n || k, c: ['#2A3A55', '#121B2E'], i: 'app', exec: x.exec, open: () => { pcStartT(false); U.spawn(x.exec); } };
+      return k;
+    }).filter(k => PAPPS[k]);
+    if (SURF === 'bar') pcTaskbar();
   });
   // Properties dialog, like Windows: name, type, version, size, location.
   function showProps(name, p) {
@@ -426,8 +436,8 @@
       if (p.theme && p.theme !== S.theme) { S.theme = p.theme; applyS(); }
       // Taskbar alignment, 24-hour clock and Do not disturb follow the profile's settings.
       let tray = false;
-      [['tbal', 'tbal'], ['t24', 't24'], ['dnd', 'dnd']].forEach(([k, s]) => { if (p[k] !== undefined && S[s] !== p[k]) { S[s] = p[k]; tray = true; } });
-      if (tray && SURF === 'bar') { pcTaskbar(); pcTray(); }
+      [['tbal', 'tbal'], ['t24', 't24'], ['dnd', 'dnd'], ['notif', 'notif'], ['font', 'font'], ['contrast', 'contrast'], ['motion', 'motion']].forEach(([k, s]) => { if (p[k] !== undefined && S[s] !== p[k]) { S[s] = p[k]; tray = true; } });
+      if (tray) { applyS(); if (SURF === 'bar') { pcTaskbar(); pcTray(); } }
       const wp = p.wallpaper || DEFAULT_WALL;
       if (SURF !== 'desk' || wp === lastWall) return;
       lastWall = wp;
@@ -480,6 +490,7 @@
   };
   // Start PC Mode only after every override is in place.
   pcOpen();
+  if (SURF === 'bar') U.svc('accounts', { op: 'set_mode', mode: 'pc' });  // sign-in screen: Windows style next time
   const xf = document.getElementById('pcxf');
   if (xf) xf.className = '';
   refresh();

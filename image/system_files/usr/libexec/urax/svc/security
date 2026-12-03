@@ -18,8 +18,8 @@ def main():
         out = {'ok': True, 'result': active()}
     elif r.get('op') == 'firewall-set':
         on = bool(r.get('on'))
-        # start/stop only (the polkit rule covers this unit); the firewall is back on after a restart
-        cmd = ['systemctl', 'start' if on else 'stop', 'firewalld.service']
+        # enable/disable + now, so the choice survives a restart (polkit: wheel only)
+        cmd = ['systemctl', 'enable' if on else 'disable', '--now', 'firewalld.service']
         ok = subprocess.run(cmd, capture_output=True).returncode == 0 and active() == on
         out = {'ok': ok}
     else:

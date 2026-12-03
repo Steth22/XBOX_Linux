@@ -8,6 +8,7 @@ re-applied at sign-in with `apply`.
   captions           start Live Captions (offline; installed from the store on ask)
 """
 import json
+import _prefs
 import subprocess
 import sys
 from pathlib import Path
@@ -101,7 +102,7 @@ def main():
             p = prefs()
             p.setdefault('a11y', {})[key] = value
             PREFS.parent.mkdir(parents=True, exist_ok=True)
-            PREFS.write_text(json.dumps(p))
+            _prefs.save(PREFS, p)
         out = {'ok': ok}
     elif op == 'apply':
         for k, v in prefs().get('a11y', {}).items():

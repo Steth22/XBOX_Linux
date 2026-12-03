@@ -12,6 +12,7 @@ Time      ntp {on} | set-time {iso}             automatic time, or set the clock
 GPUs      gpus                                  how many graphics cards (for "use dedicated GPU")
 """
 import json
+import _prefs
 import re
 import subprocess
 import sys
@@ -95,7 +96,7 @@ def input_set(key, value, save=True):
             p = {}
         p.setdefault('mouse', {})[key] = value
         PREFS.parent.mkdir(parents=True, exist_ok=True)
-        PREFS.write_text(json.dumps(p))
+        _prefs.save(PREFS, p)
     return {'ok': ok}
 
 

@@ -149,8 +149,9 @@
       setTimeout(() => {
         if (inp.value.length !== 4) return;
         U.svc('accounts', { op: 'verify_pin', user: me, pin: inp.value }).then(r => {
-          if (r.ok) unlock();
-          else { err.textContent = r.locked_for ? 'Too many tries. Wait ' + r.locked_for + ' s' : 'Wrong PIN'; inp.value = ''; }
+          const res = (r.ok && r.result) || {};
+          if (res.ok) unlock();
+          else { window.uraxCommon.wrong(err, res.locked_for ? 'Too many tries. Wait ' + res.locked_for + ' s' : 'Wrong PIN'); inp.value = ''; }
         });
       }, 0);
     };
@@ -166,13 +167,19 @@
   switchUser = () => U.svc('session', { op: 'logout' });
 
   // Quick settings tiles and sliders: brightness, night light, battery saver, airplane mode.
-  const seen = { br: S.br, night: pcNight, saver: pcSaver, plane: pcPlane };
+  const seen = { br: S.br, night: pcNight, saver: pcSaver, plane: pcPlane, dnd: S.dnd };
+  st('nightlight-get').then(r => { if (r.ok) { pcNight = seen.night = !!r.result.on; } });
+  st('brightness-get').then(r => { if (r.ok && r.result.pct != null) { S.br = seen.br = r.result.pct; } });
+  U.svc('netx', { op: 'status' }).then(r => { if (r.ok) { pcPlane = seen.plane = !!r.result.airplane; } });
+  U.svc('devices', { op: 'bt-state' }).then(r => { if (r.ok) bt = !!r.result.on; });
   st('power-get').then(r => { if (r.ok) { pcSaver = r.result.profile === 'power-saver'; seen.saver = pcSaver; } });
   setInterval(() => {
     if (S.br !== seen.br) { seen.br = S.br; clearTimeout(seen.bt); seen.bt = setTimeout(() => st('brightness', { pct: S.br }).then(r => { if (!r.ok) toast(r.error || 'Brightness is set on the monitor'); }), 250); }
     if (pcNight !== seen.night) { seen.night = pcNight; st('nightlight', { on: pcNight }).then(r => { if (!r.ok) toast(r.error || 'Night light is not available'); }); }
     if (pcSaver !== seen.saver) { seen.saver = pcSaver; st('power-set', { profile: pcSaver ? 'power-saver' : 'balanced' }).then(r => { if (!r.ok) toast(r.error); }); }
     if (pcPlane !== seen.plane) { seen.plane = pcPlane; U.svc('netx', { op: 'airplane', on: pcPlane }); }
+    // Do not disturb (the moon tile or Focus) is a profile setting: keep it.
+    if (S.dnd !== seen.dnd) { seen.dnd = S.dnd; U.svc('session', { op: 'prefs-set', key: 'dnd', value: S.dnd }); }
   }, 400);
 
   // No battery (desktop PC): no battery in the tray.

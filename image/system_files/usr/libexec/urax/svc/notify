@@ -7,6 +7,7 @@ Ops: wait {"after"} | action {"id","key"} | close {"id"} -> forwarded to urax-no
      whatsnew-seen            -> remember that the user pressed OK
 """
 import json
+import _prefs
 import os
 import socket
 import subprocess
@@ -80,7 +81,7 @@ def main():
         p = prefs()
         p['seenVersion'] = image_version()
         PREFS.parent.mkdir(parents=True, exist_ok=True)
-        PREFS.write_text(json.dumps(p))
+        _prefs.save(PREFS, p)
         out = {'ok': True}
     else:
         out = {'ok': False, 'error': 'unknown op'}

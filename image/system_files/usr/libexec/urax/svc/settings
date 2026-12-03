@@ -74,6 +74,19 @@ def nightlight(on):
     return ok()
 
 
+def nightlight_get():
+    code, out = sh('kreadconfig6', '--file', 'kwinrc', '--group', 'NightColor', '--key', 'Active')
+    return ok({'on': out.strip() == 'true'})
+
+
+def brightness_get():
+    code, out = sh('brightnessctl', '-m')  # name,class,current,percent,max
+    try:
+        return ok({'pct': int(out.split(',')[3].rstrip('%')), 'available': True})
+    except (IndexError, ValueError):
+        return ok({'pct': None, 'available': False})
+
+
 def brightness(pct):
     code, out = sh('brightnessctl', '-q', 'set', f'{max(1, min(100, int(pct)))}%')
     return ok() if code == 0 else {'ok': False, 'error': 'no adjustable backlight (desktop monitor?)'}
@@ -268,6 +281,8 @@ def main():
         'display-set': lambda: display_set(r),
         'nightlight': lambda: nightlight(bool(r.get('on'))),
         'brightness': lambda: brightness(r.get('pct', 70)),
+        'nightlight-get': lambda: nightlight_get(),
+        'brightness-get': lambda: brightness_get(),
         'audio-get': lambda: audio_get(),
         'audio-default': lambda: audio_default(r['id']),
         'audio-volume': lambda: audio_volume(r['id'], r.get('pct', 50)),

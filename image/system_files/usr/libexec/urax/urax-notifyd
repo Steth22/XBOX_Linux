@@ -88,6 +88,7 @@ def on_call(conn, sender, path, iface, method, params, invocation):
                 'quiet': focus_on(),  # Focus session: kept in history, no pop-up
             })
             del items[:-KEEP]
+            save_history()
             cond.notify_all()
         invocation.return_value(GLib.Variant('(u)', (nid,)))
     elif method == 'CloseNotification':
@@ -150,8 +151,38 @@ def client(conn):
         f.flush()
 
 
+HISTORY = Path.home() / '.local' / 'state' / 'uraxos' / 'notify.json'
+
+
+def save_history():
+    """The last notifications survive a sign-out or restart (shown in history, never popped up again)."""
+    try:
+        HISTORY.parent.mkdir(parents=True, exist_ok=True)
+        keep = [{k: v for k, v in i.items() if k != 'actions'} for i in items[-10:]]
+        tmp = HISTORY.with_suffix('.tmp')
+        tmp.write_text(json.dumps(keep))
+        os.replace(tmp, HISTORY)
+    except OSError:
+        pass
+
+
+def load_history():
+    global next_id
+    try:
+        old = json.loads(HISTORY.read_text())
+    except (OSError, ValueError):
+        return
+    for i in old:
+        i['quiet'] = True
+        i['actions'] = {}
+        items.append(i)
+    if items:
+        next_id = max(i['id'] for i in items) + 1
+
+
 def main():
     global bus
+    load_history()
     bus = Gio.bus_get_sync(Gio.BusType.SESSION)
     node = Gio.DBusNodeInfo.new_for_xml(IFACE)
     bus.register_object('/org/freedesktop/Notifications', node.interfaces[0], on_call, None, None)

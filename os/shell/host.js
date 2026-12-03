@@ -19,11 +19,27 @@
   U.svc('accounts', { op: 'list' }).then(r => {
     const a = r.ok && r.result.find(x => x.user === me);
     if (!a) { const pw = document.getElementById('pw'); if (pw && !WIN) pw.click(); return; }
-    const u = { n: a.name, c: AVC[a.color % AVC.length], pin: '', user: a.user, guest: a.guest ? 1 : 0 };
+    const u = { n: a.name, c: AVC[a.color % AVC.length], pin: a.has_pin ? '****' : '', user: a.user, guest: a.guest ? 1 : 0 };
     users.splice(0, users.length, u);
     if (WIN) { cu = u; return; }  // no welcome animation inside an app window
     login(u);
   });
+
+  // The console's own PIN screen (after a restart from Console Mode) checks the PIN with the
+  // accounts service, like the sign-in screen; the design compared it inside the page.
+  pDigit = function (d) {
+    if (pbuf.length >= 4) return;
+    pbuf += d;
+    pDraw();
+    if (pbuf.length < 4) return;
+    U.svc('accounts', { op: 'verify_pin', user: pfor.user, pin: pbuf }).then(r => {
+      const res = (r.ok && r.result) || {};
+      if (res.ok) { login(pfor); return; }
+      window.uraxCommon.wrong($('#pm'), res.locked_for > 0 ? 'Too many tries. Wait ' + res.locked_for + ' s' : 'Wrong PIN');
+      $('#pd').classList.remove('shk'); void $('#pd').offsetWidth; $('#pd').classList.add('shk');
+      pbuf = ''; setTimeout(pDraw, 350);
+    });
+  };
 
   // Switch user = sign out; greetd shows the profile picker again. Open apps close (owner
   // decision: PS4-style switching, not fast user switching).
@@ -43,7 +59,7 @@
     let seen = S.bootMode;
     setInterval(() => { if (S.bootMode !== seen) { seen = S.bootMode; pref('bootMode', seen); } }, 1000);
   });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) pref('lastMode', 'console'); });
+  if (!WIN) document.addEventListener('visibilitychange', () => { if (!document.hidden) pref('lastMode', 'console'); });
 
   // 2) Real launches. Built-ins (Gallery, Library, PC Mode) stay inside the UI.
   const run = (name, exec) => { toast('Starting ' + name + '…'); U.launch(exec); };
@@ -53,6 +69,10 @@
     if (a && a.exec) { run(a.n, a.exec); return; }
     return _launch(i, obj);
   };
+  // The sign-in screen looks like the mode used last: report Console Mode whenever it shows.
+  const reportMode = () => { if (!WIN && !document.hidden) U.svc('accounts', { op: 'set_mode', mode: 'console' }); };
+  document.addEventListener('visibilitychange', reportMode);
+  setTimeout(reportMode, 3000);
   if (!WIN) pcOpen = function () { qpClose(); toast('Switching to PC Mode'); pref('lastMode', 'pc'); U.pcMode(); };
   libRun = function (it) {
     if (it.exec) { libClose(); run(it.n, it.exec); return; }
@@ -98,6 +118,8 @@
       c: PAL[k % PAL.length]
     }));
     LIB.splice(0, LIB.length, ...items);
+    // Favorites and "Pin to Home" are kept per profile.
+    LIB.forEach(it => { const id = it.exec || it.n; if (HOMEPINS.some(p => p.exec === it.exec)) it.pin = 1; if (FAVS.includes(id)) it.fav = 1; });
 
     const by = n => list.find(x => x.exec && x.exec.split(' ')[0] === n);
     const tiles = [TPL.find(a => a.i === 'gallery')];
@@ -122,6 +144,11 @@
     else if (ff) tiles.push({ n: 'Firefox', s: 'Web browser', exec: ff.exec, i: 'web', c: ['#ff7a3d', '#7a2a8a'], bg: 'radial-gradient(70% 60% at 70% 30%,#ff7a3d55,transparent 70%),linear-gradient(160deg,#2a1430,#0b0d14 75%)' });
     const fm = by('dolphin');
     if (fm) tiles.push({ n: 'Files', s: 'Your files', exec: 'urax-shell --window files', i: 'files', c: ['#4FB3F6', '#1d5a8a'], bg: 'radial-gradient(70% 60% at 50% 30%,#4FB3F655,transparent 70%),linear-gradient(160deg,#10243a,#0b0d14 75%)' });
+    // Apps and games pinned to Home from the Library (only those still installed).
+    HOMEPINS.filter(p => list.some(x => x.exec === p.exec) && !tiles.some(t => t && t.exec === p.exec)).forEach((p, k) => {
+      tiles.push({ n: p.n, s: p.game ? 'From Library' : 'App', exec: p.exec, i: p.sid ? 'st' + p.sid : (p.key || 'game'), c: PAL[(k + 3) % PAL.length],
+        bg: 'radial-gradient(70% 60% at 50% 30%,' + PAL[(k + 3) % PAL.length][0] + '66,transparent 70%),linear-gradient(160deg,' + PAL[(k + 3) % PAL.length][1] + ',#0b0d14 80%)' });
+    });
     tiles.push(TPL.find(a => a.i === 'lib'), TPL.find(a => a.i === 'pc'));
     apps.splice(0, apps.length, ...tiles.filter(Boolean));
     track.innerHTML = '';
@@ -129,8 +156,34 @@
     const k = first ? -1 : apps.findIndex(a => a.n === keep);  // stay on the same tile
     go(k >= 0 ? k : Math.min(1, apps.length - 1), true);
   }
-  U.apps(applyApps);
+  let HOMEPINS = [], FAVS = [];
+  U.svc('session', { op: 'prefs-get' }).then(r => {
+    const p = (r.ok && r.result) || {};
+    HOMEPINS = Array.isArray(p.homePins) ? p.homePins : [];
+    FAVS = Array.isArray(p.libFav) ? p.libFav : [];
+    U.apps(applyApps);
+  });
   setInterval(() => { if (!appOpen && !document.hidden) U.apps(applyApps); }, 30000);
+  if (!WIN) {
+    libPin = function (it) {
+      if (it.pin) { toast('Already pinned to Home'); return; }
+      if (!it.exec) { toast('This one cannot be pinned'); return; }
+      it.pin = 1;
+      HOMEPINS.push({ n: it.n, exec: it.exec, sid: it.sid || null, key: it.key || null, game: it.k === 'game' });
+      pref('homePins', HOMEPINS);
+      toast('Pinned “' + it.n + '” to Home');
+      U.apps(applyApps);
+      libDetDraw();
+    };
+    // The design's Favorite button only changes the item in memory: save the set when it changes.
+    let favKey = '';
+    setInterval(() => {
+      const now = LIB.filter(it => it.fav).map(it => it.exec || it.n).sort().join('|');
+      if (now === favKey) return;
+      if (favKey || now) { FAVS = now ? now.split('|') : []; pref('libFav', FAVS); }
+      favKey = now;
+    }, 1500);
+  }
 
   // 5) Gallery from ~/Pictures/Screenshots; screenshots are real files.
   function addPic(p, front) {
@@ -173,9 +226,16 @@
   // pad stopped working when the first one was switched off).
   const _getPad = getPad;
   getPad = function () {
-    const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(p => p && p.connected) : [];
+    // Real game pads only (motion sensors and touchpads of some pads show up as extra devices).
+    const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(p => p && p.connected && p.buttons.length >= 10) : [];
     return pads[0] || _getPad();
   };
+  const padName = id => /054c|sony|wireless controller|dualsense|dualshock/i.test(id) ? 'PlayStation controller'
+    : /045e|xbox|x-box/i.test(id) ? 'Xbox controller' : /057e|nintendo|pro controller/i.test(id) ? 'Nintendo controller' : 'Controller';
+  if (!WIN) {
+    addEventListener('gamepadconnected', e => toast(padName(e.gamepad.id) + ' connected'));
+    addEventListener('gamepaddisconnected', e => toast(padName(e.gamepad.id) + ' disconnected'));
+  }
   galAddShot = function () {
     U.screenshot(path => { if (path) addPic({ path, mtime: Date.now() }, true); else toast('Screenshot failed'); });
   };
@@ -225,6 +285,8 @@
   }
   loadBt();
   setInterval(loadBt, 30000);
+  // The switches start at the real state (the design always showed Bluetooth on).
+  dev('bt-state').then(r => { if (r.ok) { bt = !!r.result.on; last.bt = bt; stat(); } });
   btScan = function () {
     BTD.scan = true; sDraw();
     dev('bt-scan').then(r => {
@@ -290,11 +352,14 @@
   const watch = (k, f) => { const w = W[k] = W[k] || { v: S[k], fs: [] }; w.fs.push(f); if (w.fs.length > 1) return;
     setInterval(() => { if (S[k] !== w.v) { const old = w.v; w.v = S[k]; w.fs.forEach(g => g(w.v, old)); } }, 700); };
   const put = o => Object.entries(o).forEach(([k, v]) => { S[k] = v; if (W[k]) W[k].v = v; });
+  st('nightlight-get').then(r => { if (r.ok) put({ night: !!r.result.on }); });
+  st('brightness-get').then(r => { if (r.ok && r.result.pct != null) put({ br: r.result.pct }); });
   const redraw = () => { if (setOpen) sDraw(); };
   Object.assign(S, { vrr: false, night: false, mic: '', micv: 80, tz: '', cal: 'Gregorian', pcity: 'Riyadh', pnotif: true });
 
   // Per-profile choices that are not system settings live in the profile's prefs.
-  const KEEP = ['cal', 'pcity', 'pnotif', 'lb', 'notif', 'dnd', 't24', 'theme', 'font', 'contrast', 'motion', 'tbal', 'lang'];
+  const KEEP = ['cal', 'pcity', 'pnotif', 'lb', 'notif', 'dnd', 't24', 'theme', 'font', 'contrast', 'motion', 'tbal', 'lang',
+    'uis', 'rumble', 'sens', 'sleep', 'off', 'proton', 'dlrest', 'autolog', 'preset', 'replay'];
   U.svc('session', { op: 'prefs-get' }).then(r => {
     const p = (r.ok && r.result) || {};
     KEEP.forEach(k => { if (k in p) put({ [k]: p[k] }); });
@@ -603,7 +668,7 @@
     const m = parseInt(S.replay, 10);
     cap('replay-stop').then(() => { if (m > 0) cap('replay-start', { minutes: m }).then(capStatus); else capStatus(); });
   }
-  setTimeout(replayApply, 8000);
+  if (!WIN) setTimeout(replayApply, 8000);  // app windows must not restart the replay buffer
   watch('replay', replayApply);
   function recToggle() {
     if (CAP.record) cap('record-stop').then(r => { toast(r.ok ? 'Recording saved to Gallery' : 'Could not stop recording'); capStatus(); setTimeout(loadVideos, 1500); });
