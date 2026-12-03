@@ -36,6 +36,8 @@ for u in urax-auto-update.timer rpm-ostreed-automatic.timer bootc-fetch-apply-up
   find "$R/etc/systemd/system" "$R/usr/lib/systemd/system" -path "*.wants/$u" -delete 2>/dev/null || true
   ln -sf /dev/null "$R/etc/systemd/system/$u"
 done
+# The PS4 kernel has no PSI (pressure stall info): systemd-oomd cannot run there.
+for u in systemd-oomd.service systemd-oomd.socket; do ln -sf /dev/null "$R/etc/systemd/system/$u"; done
 # Empty fstab: the loader mounts the root, the rest is systemd's default.
 : > "$R/etc/fstab"
 
