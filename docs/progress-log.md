@@ -211,4 +211,4 @@
 
 ### Next update (queued, not pushed yet)
 - KDE "shake the pointer" effect off (build.sh + skel kwinrc).
-- Cursor theme: owner's 24-cursor sheet saved at design/assets/cursors/cursor-sheet.webp (6x4, same order as prompt 4 in docs/review/icons-prompt.md). Its background is white, not transparent: cut out each cursor, build an XCursor theme "Urax" (hotspots per shape), set it for greeter + profiles. Busy animation sheet (prompt 5) not received yet.
+- Cursor theme: owner's 24-cursor sheet saved at design/assets/cursors/cursor-sheet.webp (6x4, same order as prompt 4 in docs/review/icons-prompt.md). Its background is white, not transparent: cut out each cursor, build an XCursor theme "Urax" (hotspots per shape), set it for greeter + profiles. Busy animation: 8 frames at design/assets/cursors/busy-frames.webp (white background too; blue arc steps 45 deg clockwise, frame 1 at the top).
