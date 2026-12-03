@@ -8,7 +8,7 @@ STAMP=/var/lib/urax/apps-installed
 mkdir -p /var/lib/urax
 flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || exit 1
 # No internet yet: stop now and let the service retry.
-flatpak remote-ls --system --columns=application flathub com.brave.Browser >/dev/null 2>&1 || { echo "No internet yet"; exit 1; }
+timeout 60 flatpak remote-info --system flathub com.brave.Browser >/dev/null 2>&1 || { echo "No internet yet"; exit 1; }
 # The app catalog first, so the Urax Store can search right away.
 flatpak update --appstream --system --noninteractive || true
 
