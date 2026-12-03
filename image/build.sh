@@ -24,6 +24,10 @@ rm -f /etc/systemd/system/display-manager.service
 # console at every login. UraxOS has its own first-run and starts Steam only when a game needs it.
 rm -f /etc/skel/.config/autostart/bazzite-portal.desktop /etc/skel/.config/autostart/steam.desktop /etc/xdg/autostart/bazzite-announcement.desktop
 systemctl enable greetd.service
+# No "shake the pointer to find it" for every profile, old ones too (merged into Bazzite's
+# own system kwinrc rather than replacing it).
+if command -v kwriteconfig6 >/dev/null; then kwriteconfig6 --file /etc/xdg/kwinrc --group Plugins --key shakecursorEnabled false
+else printf '\n[Plugins]\nshakecursorEnabled=false\n' >> /etc/xdg/kwinrc; fi
 chmod 755 /usr/libexec/urax/svc/* /usr/libexec/urax/urax-notifyd
 # Our notification server replaces Plasma's (plasmashell is masked below).
 systemctl --global enable urax-notifyd.service

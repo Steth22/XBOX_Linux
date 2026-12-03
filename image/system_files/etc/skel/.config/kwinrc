@@ -14,3 +14,7 @@ ButtonsOnRight=IAX
 [ModifierOnlyShortcuts]
 # The Win key alone opens UraxOS Start (plasmashell, KDE's own launcher, is not used).
 Meta=org.kde.kglobalaccel,/component/urax_start_desktop,org.kde.kglobalaccel.Component,invokeShortcut,_launch
+
+[Plugins]
+# No "shake the pointer to find it" (KDE makes the pointer huge when it is moved fast).
+shakecursorEnabled=false
