@@ -145,6 +145,29 @@
   const safe = s => String(s == null ? '' : s).replace(/[<>"'`&]/g, c => SAFE[c]);
   const esc = s => String(s == null ? '' : s).replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
 
+  // Notification cards work with the mouse: click opens it (like A on the pad), the x closes
+  // it, a right-click dismisses it. The design only handled the controller.
+  polish.textContent += '#ncard{cursor:pointer;position:relative}#ncard:hover{filter:brightness(1.12)}' +
+    '#ncard .uxnx{position:absolute;top:10px;right:10px;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font:700 18px Cairo,sans-serif;' +
+    'color:#E8F1FB;background:rgba(232,241,251,.12);opacity:0;transition:opacity .15s}#ncard:hover .uxnx{opacity:1}#ncard .uxnx:hover{background:rgba(232,241,251,.25)}';
+  if (typeof nDraw === 'function') {
+    const _nDraw = nDraw;
+    nDraw = function () {
+      _nDraw.apply(this, arguments);
+      const c = document.getElementById('ncard');
+      if (c && !c.querySelector('.uxnx')) c.insertAdjacentHTML('beforeend', '<i class="uxnx" title="Close">×</i>');
+    };
+    const card = document.getElementById('ncard');
+    if (card) {
+      card.addEventListener('click', e => {
+        e.stopPropagation();
+        if (e.target.closest('.uxnx')) { nHide(); return; }
+        if (typeof nCur !== 'undefined' && nCur) nPrimary();
+      });
+      card.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); nHide(); });
+    }
+  }
+
   // "Wrong PIN": the message bounces side to side and slows down to a stop.
   polish.textContent += '@keyframes uxbounce{0%{transform:translateX(0)}12%{transform:translateX(-22px)}26%{transform:translateX(17px)}40%{transform:translateX(-12px)}54%{transform:translateX(8px)}68%{transform:translateX(-4px)}82%{transform:translateX(2px)}100%{transform:translateX(0)}}' +
     '.uxbounce{display:inline-block;animation:uxbounce .9s cubic-bezier(.22,.61,.36,1);color:#ff8a8a}';

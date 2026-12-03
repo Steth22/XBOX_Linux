@@ -1,0 +1,23 @@
+[Desktop Entry]
+DefaultProfile=Urax.profile
+
+[KonsoleWindow]
+ShowMenuBarByDefault=false
+RememberWindowSize=true
+UseSingleInstance=true
+
+[MainWindow]
+MenuBar=Disabled
+StatusBar=Disabled
+ToolBarsMovable=Disabled
+
+[MainWindow][Toolbar mainToolBar]
+Hidden=true
+
+[MainWindow][Toolbar sessionToolbar]
+Hidden=true
+
+[TabBar]
+TabBarVisibility=ShowTabBarWhenNeeded
+NewTabBehavior=PutNewTabAfterCurrentTab
+CloseTabOnMiddleMouseButton=true
