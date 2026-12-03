@@ -208,3 +208,7 @@
 - Test kit: os/vbox/UraxOS-Test.ps1 (pre-flight, safe create/repair) and UraxOS-FixSpeed.ps1.
 - Still open: icons for Terminal / Text Editor / Calculator / Photos (owner makes them with
   ChatGPT), per-game controller layouts, Heroic per-game settings, PS4 (after approval).
+
+### Next update (queued, not pushed yet)
+- KDE "shake the pointer" effect off (build.sh + skel kwinrc).
+- Cursor theme: owner's 24-cursor sheet saved at design/assets/cursors/cursor-sheet.webp (6x4, same order as prompt 4 in docs/review/icons-prompt.md). Its background is white, not transparent: cut out each cursor, build an XCursor theme "Urax" (hotspots per shape), set it for greeter + profiles. Busy animation sheet (prompt 5) not received yet.
