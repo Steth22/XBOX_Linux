@@ -113,7 +113,7 @@
     // Start menu fits its content instead of a mostly empty 820px panel.
     '#pcstart{height:auto!important;max-height:822px}',
     // The Start button shows the UraxOS logo (the design drew a plain U).
-    '.ptb.st>svg{display:none}.ptb.st::before{content:"";width:32px;height:32px;background:url("file:///usr/share/uraxos/logo-start.png") center/contain no-repeat}',
+    '.ptb.st svg{display:none!important}.ptb.st::before{content:"";width:32px;height:32px;background:url("file:///usr/share/uraxos/logo-start.png") center/contain no-repeat}',
     // Desktop icon names stay readable over bright parts of the wallpaper.
     '.pdl{text-shadow:0 0 2px #000,0 1px 6px rgba(0,0,0,.9)}',
     // Focus that can be seen (keyboard and controller).
@@ -122,6 +122,22 @@
     '.uxin:focus,.fxs:focus-within,.psts:focus-within,.pses:focus-within{border-color:#4FB3F6;outline:0;box-shadow:inset 0 0 0 1px #4FB3F6}',
   ].join('');
   document.head.appendChild(polish);
+
+  // Settings sections get UraxOS's own symbols (flat white shapes tinted like the text).
+  const GLYPH = { 'Display': 'display', 'Sound': 'sound', 'Network': 'wifi', 'Devices': 'controller', 'Bluetooth devices': 'bluetooth',
+    'Accounts and services': 'profiles', 'Accounts': 'profiles', 'Power': 'power', 'Updates': 'update', 'Storage and games': 'storage',
+    'Storage': 'storage', 'Personalization': 'personalize', 'Security': 'privacy', 'Privacy and security': 'privacy',
+    'Accessibility': 'accessibility', 'Time and language': 'timelang', 'Apps': 'apps', 'Keyboard': 'keyboard', 'Mouse': 'mouse' };
+  const glyph = n => { const u = 'url(&quot;file:///usr/share/uraxos/glyphs/' + n + '.png&quot;) center/contain no-repeat'; return '<span class="uxg" style="-webkit-mask:' + u + ';mask:' + u + '"></span>'; };
+  polish.textContent += '.uxg{display:inline-block;width:22px;height:22px;flex:none;background:currentColor}';
+  const tagSettings = () => document.querySelectorAll('.psei:not([data-g])').forEach(el => {
+    el.dataset.g = '1';
+    const sc = typeof SC !== 'undefined' && SC[+el.dataset.c];
+    const name = sc ? sc.n : (el.textContent || '').trim();
+    const svg = el.querySelector('svg');
+    if (GLYPH[name] && svg) svg.outerHTML = glyph(GLYPH[name]);
+  });
+  new MutationObserver(tagSettings).observe(document.documentElement, { childList: true, subtree: true });
   // Names from outside (Wi-Fi networks, Bluetooth/phone names, USB labels, notifications) end up
   // in innerHTML, and the page can run commands. Swap the HTML-special characters for look-alikes,
   // so the text stays readable in both innerHTML and textContent and can never become markup.
