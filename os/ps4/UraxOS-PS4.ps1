@@ -21,6 +21,7 @@ param(
     [string]$Firmware = '13.52',        # owner's PS4; 13.52 is inside the README's 5.05-14.02 range but not in its tested list
     [string]$MesaToUsb,
     [switch]$Fetch,
+    [switch]$Yes,                       # no confirmation question (copying replaces files of the same name)
     [string]$Repo = 'Steth22/XBOX_Linux'
 )
 $ErrorActionPreference = 'Stop'
@@ -118,7 +119,7 @@ foreach ($p in $plan) {
     Write-Host ("  {0,-34} -> {1}{2}" -f $p.L, $p.R, $tag)
 }
 $q = 'Upload now?'; if ($overwrite.Count) { $q = "Upload and REPLACE $($overwrite.Count) existing file(s)?" }
-if ((Read-Host "$q [y/N]") -notmatch '^(y|yes)$') { exit 0 }
+if (-not $Yes -and (Read-Host "$q [y/N]") -notmatch '^(y|yes)$') { exit 0 }
 
 foreach ($p in $plan) {
     $lf = Join-Path $SourceDir $p.L
