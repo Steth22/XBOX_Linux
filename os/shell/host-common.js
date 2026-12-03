@@ -112,6 +112,8 @@
     '.pstt small,.pseu small,.psecb{font-size:14px}',
     // Start menu fits its content instead of a mostly empty 820px panel.
     '#pcstart{height:auto!important;max-height:822px}',
+    // The Start button shows the UraxOS logo (the design drew a plain U).
+    '.ptb.st>svg{display:none}.ptb.st::before{content:"";width:32px;height:32px;background:url("file:///usr/share/uraxos/logo-start.png") center/contain no-repeat}',
     // Desktop icon names stay readable over bright parts of the wallpaper.
     '.pdl{text-shadow:0 0 2px #000,0 1px 6px rgba(0,0,0,.9)}',
     // Focus that can be seen (keyboard and controller).

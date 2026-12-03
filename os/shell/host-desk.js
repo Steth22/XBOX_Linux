@@ -82,7 +82,7 @@
   function tools() {
     const items = [['Task Manager', () => U.spawn('urax-shell --window taskmgr')], ['Settings', () => U.spawn('urax-shell --window settings')],
       ['Files', () => U.spawn('urax-shell --window files')], ['Terminal', () => U.spawn('konsole')], ['Disk management', () => U.spawn('partitionmanager')],
-      ['Run', run], ['Lock', () => U.spawn('loginctl lock-session')], ['Switch to Console Mode', () => U.consoleMode()],
+      ['Run', run], ['Lock', () => lock()], ['Switch to Console Mode', () => U.consoleMode()],
       ['Sign out', () => U.svc('session', { op: 'logout' })]];
     show('tools', '<div class="uxh">Tools</div>' + items.map((x, i) => '<div class="uxrow click" data-t="' + i + '"><b class="uxgrow">' + x[0] + '</b></div>').join(''), 'left:12px;bottom:76px;width:300px');
     panel.querySelectorAll('[data-t]').forEach(el => el.onclick = e => { e.stopPropagation(); hide(); items[+el.dataset.t][1](); });
@@ -112,7 +112,134 @@
     });
   }
 
-  const CMDS = { clipboard, widgets, tools, run, voice };
+  // ---- the design's PC Mode controls, made real ----
+  const st = (op, x) => U.svc('settings', Object.assign({ op }, x || {}));
+  const fsv = (op, x) => U.svc('files', Object.assign({ op }, x || {}));
+  const safe = window.uraxCommon.safe;
+  document.head.insertAdjacentHTML('beforeend', '<style>#pcnight{display:none!important}' +
+    '#pclock .plpin{margin-top:28px;display:flex;flex-direction:column;align-items:center;gap:12px}' +
+    '#pclock .plpin input{width:220px;height:48px;font:700 26px Cairo,sans-serif;letter-spacing:10px;text-align:center;border-radius:8px;border:1px solid #2A3A55;background:rgba(11,18,32,.8);color:#E8F1FB}' +
+    '#pclock .plerr{color:#ff8a8a;min-height:20px;font-size:16px}' +
+    // Our lock screen picture (the default wallpaper until the lock picture is installed).
+    '#pclock{background:linear-gradient(rgba(0,0,0,.25),rgba(0,0,0,.45)),url("file:///usr/share/uraxos/wallpapers/urax-lock.png") center/cover,url("file:///usr/share/uraxos/wallpapers/urax-default.png") center/cover #05080f!important}</style>');
+
+  // Lock: covers the screen above every window and keeps the keyboard until the profile's
+  // PIN is typed (no PIN set: any key or click unlocks, like Windows without a password).
+  let me = null, hasPin = false;
+  U.svc('accounts', { op: 'list' }).then(r => {
+    const user = (U.sys() || {}).user;
+    const a = r.ok && r.result.find(x => x.user === user);
+    if (a) { me = a.user; hasPin = !!a.has_pin; }
+  });
+  const _lockDraw = pcLock;
+  pcLock = function () {
+    U.svc('accounts', { op: 'list' }).then(r => { const a = r.ok && r.result.find(x => x.user === me); if (a) hasPin = !!a.has_pin; });
+    _lockDraw();
+    U.setLock(true);
+    const el = $('#pclock');
+    if (!hasPin) { el.onclick = () => unlock(); return; }
+    el.onclick = null;
+    el.querySelector('.plh').textContent = 'Type your PIN to unlock';
+    el.insertAdjacentHTML('beforeend', '<div class="plpin"><input type="password" inputmode="numeric" maxlength="4" autocomplete="off"><div class="plerr"></div></div>');
+    const inp = el.querySelector('.plpin input'), err = el.querySelector('.plerr');
+    setTimeout(() => inp.focus(), 100);
+    inp.onkeydown = e => {
+      e.stopPropagation();
+      if (e.key !== 'Enter' && inp.value.length < 3) return;
+      setTimeout(() => {
+        if (inp.value.length !== 4) return;
+        U.svc('accounts', { op: 'verify_pin', user: me, pin: inp.value }).then(r => {
+          if (r.ok) unlock();
+          else { err.textContent = r.locked_for ? 'Too many tries. Wait ' + r.locked_for + ' s' : 'Wrong PIN'; inp.value = ''; }
+        });
+      }, 0);
+    };
+  };
+  function unlock() { U.setLock(false); pcUnlock(); }
+  document.addEventListener('keydown', e => {
+    const el = $('#pclock');
+    if (el.classList.contains('on') && !hasPin) { e.preventDefault(); unlock(); }
+  }, true);
+
+  // Power menu (Start and Win+X): real sleep and sign out (restart and shut down are real already).
+  restEnter = () => { pcStartT(false); U.spawn('systemctl suspend'); };
+  switchUser = () => U.svc('session', { op: 'logout' });
+
+  // Quick settings tiles and sliders: brightness, night light, battery saver, airplane mode.
+  const seen = { br: S.br, night: pcNight, saver: pcSaver, plane: pcPlane };
+  st('power-get').then(r => { if (r.ok) { pcSaver = r.result.profile === 'power-saver'; seen.saver = pcSaver; } });
+  setInterval(() => {
+    if (S.br !== seen.br) { seen.br = S.br; clearTimeout(seen.bt); seen.bt = setTimeout(() => st('brightness', { pct: S.br }).then(r => { if (!r.ok) toast(r.error || 'Brightness is set on the monitor'); }), 250); }
+    if (pcNight !== seen.night) { seen.night = pcNight; st('nightlight', { on: pcNight }).then(r => { if (!r.ok) toast(r.error || 'Night light is not available'); }); }
+    if (pcSaver !== seen.saver) { seen.saver = pcSaver; st('power-set', { profile: pcSaver ? 'power-saver' : 'balanced' }).then(r => { if (!r.ok) toast(r.error); }); }
+    if (pcPlane !== seen.plane) { seen.plane = pcPlane; U.svc('netx', { op: 'airplane', on: pcPlane }); }
+  }, 400);
+
+  // No battery (desktop PC): no battery in the tray.
+  const _tray = pcTray;
+  pcTray = function () {
+    _tray.apply(this, arguments);
+    if (typeof hasBat !== 'undefined' && !hasBat) {
+      const b = document.querySelector('#pctray .pbt');
+      if (b) { const pct = b.nextElementSibling; b.remove(); if (pct && /%$/.test(pct.textContent)) pct.remove(); }
+    }
+  };
+
+  // Notification centre: a notification opens what it belongs to; Focus is the real Focus.
+  const _fly = pcFlyDraw;
+  pcFlyDraw = function () {
+    _fly.apply(this, arguments);
+    const el = $('#pcfly');
+    el.querySelectorAll('.pnn').forEach(n => n.onclick = () => { const h = nHist[+n.dataset.k]; pcFlyT(null); if (h && h.open) h.open(); });
+    const f = el.querySelector('[data-x=focus]');
+    if (f) f.onclick = e => { e.stopPropagation(); S.dnd = !S.dnd; desk(S.dnd ? 'focus-start' : 'focus-stop', { minutes: 60 }); pcFlyDraw(); };
+  };
+
+  // Files in Start: Recommended = recently opened files; search finds files in the home folder.
+  const node = e => ({ n: safe(e.n), t: e.dir ? 'dir' : ({ file: 'doc' }[e.kind] || e.kind), real: e.path, mod: e.mod,
+    par: { n: safe((e.where || e.path.replace(/\/[^/]+$/, '')).replace(/^\/var\/home\/[^/]+|^\/home\/[^/]+/, 'Home')), par: null } });
+  let RECENT = [];
+  const loadRecent = () => fsv('recent', { n: 6 }).then(r => { RECENT = r.ok ? r.result.map(node) : []; });
+  loadRecent(); setInterval(loadRecent, 60000);
+  pcRecent = () => RECENT;
+  const _fsOpen = fsOpen;
+  fsOpen = function (x) {
+    if (x && x.real) { if (x.t === 'dir') U.spawn('urax-shell --window files ' + "'" + x.real.replace(/'/g, "'\\''") + "'"); else fsv('open', { path: x.real }); return; }
+    return _fsOpen.apply(this, arguments);
+  };
+  let home = null;
+  fsv('places').then(r => { if (r.ok) home = r.result.home; });
+  const _startDraw = pcStartDraw;
+  let sq = '', sqT;
+  pcStartDraw = function (q) {
+    q = q || '';
+    if (q.trim() !== sq) { sq = q.trim(); FS_HOME.ch = []; }
+    _startDraw.call(this, q);
+    clearTimeout(sqT);
+    if (sq.length >= 2 && home && !FS_HOME.ch.length) sqT = setTimeout(() => {
+      const want = sq;
+      fsv('search', { path: home, q: want }).then(r => {
+        const i = $('#pcsq');
+        if (!r.ok || want !== sq || !pcStart || !i || i.value.trim() !== want) return;
+        FS_HOME.ch = r.result.slice(0, 8).map(node);
+        if (!FS_HOME.ch.length) return;
+        const pos = i.selectionStart;
+        _startDraw(i.value);
+        const n = $('#pcsq'); if (n) { n.focus(); n.setSelectionRange(pos, pos); }
+      });
+    }, 350);
+  };
+  pcRecent = () => RECENT;
+
+  // Win (alone), Win+L, Win+I, Win+A, Win+N, Win+S from the keyboard shortcuts.
+  const start = () => pcStartT();
+  const lock = () => { pcCloseAll(); pcLock(); };
+  const settings = () => U.spawn('urax-shell --window settings');
+  const qs = () => pcFlyT('qs');
+  const nc = () => pcFlyT('nc');
+  const search = () => { pcStartT(true); };
+
+  const CMDS = { clipboard, widgets, tools, run, voice, start, lock, settings, qs, nc, search };
   window.uxCommand = name => {
     if (kind === name) { hide(); return; }
     if (CMDS[name]) CMDS[name]();

@@ -16,7 +16,7 @@
   // (#boot, z-index 30) still covers the stage, so lift the dialog above it.
   document.head.insertAdjacentHTML('beforeend', '<style>#dg{z-index:40}' +
     // The profile screens on UraxOS's wallpaper (dimmed), like PC Mode, instead of plain black.
-    '#boot[data-s=users],#boot[data-s=new],#boot[data-s=pin],#boot[data-s=hi]{background:linear-gradient(rgba(0,0,0,.6),rgba(0,0,0,.6)),url("file:///usr/share/uraxos/wallpapers/urax-default.png") center/cover #000}' +
+    '#boot[data-s=users],#boot[data-s=new],#boot[data-s=pin],#boot[data-s=hi]{background:linear-gradient(rgba(0,0,0,.6),rgba(0,0,0,.6)),url("file:///usr/share/uraxos/wallpapers/urax-profiles.png") center/cover,url("file:///usr/share/uraxos/wallpapers/urax-default.png") center/cover #000}' +
     // Long names on two lines instead of "Sara Abdulra…".
     '.ui .un{white-space:normal;max-width:220px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.15}' +
     '</style>');

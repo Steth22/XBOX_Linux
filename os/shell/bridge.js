@@ -53,6 +53,7 @@
     showDesktop: on => call('showDesktop', [!!on]),
     setInput: rects => call('setInput', [JSON.stringify(rects)]),
     setExclusive: px => call('setExclusive', [Math.round(px)]),
+    setLock: on => call('setLock', [!!on]),
     onWindows: cb => { window.__uraxWin = cb; },
     svc
   };

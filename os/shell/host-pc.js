@@ -50,7 +50,8 @@
   // UraxOS app icons (usr/share/icons/hicolor/*/apps/uraxos-*.png) on the desktop, taskbar
   // and Start, instead of the design's flat glyph tiles.
   const UXICON = { files: 'files', settings: 'settings', taskmgr: 'taskmgr', store: 'store', brave: 'browser',
-    steam: 'steam', console: 'console', thispc: 'thispc', trashbin: 'trash' };
+    steam: 'steam', console: 'console', thispc: 'thispc', trashbin: 'trash',
+    term: 'terminal', notes: 'notes', calc: 'calc', photos: 'photos' };
   const iconUrl = n => 'file:///usr/share/icons/hicolor/256x256/apps/uraxos-' + n + '.png';
   document.head.insertAdjacentHTML('beforeend', '<style>.pai.uxi{background:none!important;box-shadow:none!important;border-radius:0;overflow:visible}.pai.uxi img{width:100%;height:100%;object-fit:contain}</style>');
   const _appIco = appIco;
@@ -423,6 +424,10 @@
     U.svc('session', { op: 'prefs-get' }).then(r => {
       const p = (r.ok && r.result) || {};
       if (p.theme && p.theme !== S.theme) { S.theme = p.theme; applyS(); }
+      // Taskbar alignment, 24-hour clock and Do not disturb follow the profile's settings.
+      let tray = false;
+      [['tbal', 'tbal'], ['t24', 't24'], ['dnd', 'dnd']].forEach(([k, s]) => { if (p[k] !== undefined && S[s] !== p[k]) { S[s] = p[k]; tray = true; } });
+      if (tray && SURF === 'bar') { pcTaskbar(); pcTray(); }
       const wp = p.wallpaper || DEFAULT_WALL;
       if (SURF !== 'desk' || wp === lastWall) return;
       lastWall = wp;

@@ -45,6 +45,7 @@ public slots:
   void showDesktop(bool on);
   void setInput(const QString &rectsJson);      // clickable areas of this surface (CSS px)
   void setExclusive(int px);                    // space reserved at the bottom (taskbar)
+  void setLock(bool on);                        // taskbar surface covers the screen above everything, keeps the keyboard
   // Generic, non-blocking call into a UraxOS service (/usr/libexec/urax/svc/<name>).
   // New features live in those services so this class stops growing; the answer
   // arrives as svcReply(id, json).

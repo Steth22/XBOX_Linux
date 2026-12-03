@@ -172,6 +172,7 @@ int main(int argc, char *argv[]) {
     addScript(page, "urax-i18n", readFile(uiDir + "/host-i18n.js"), QWebEngineScript::DocumentReady);
     addScript(page, "urax-host", readFile(uiDir + host), QWebEngineScript::DocumentReady);
     if (desktop) addScript(page, "urax-desk", readFile(uiDir + "/host-desk.js"), QWebEngineScript::DocumentReady);
+    if (desktop) addScript(page, "urax-deskicons", readFile(uiDir + "/host-deskicons.js"), QWebEngineScript::DocumentReady);
     if (appwin) {
       addScript(page, "urax-files", readFile(uiDir + "/host-files.js"), QWebEngineScript::DocumentReady);
       addScript(page, "urax-taskmgr", readFile(uiDir + "/host-taskmgr.js"), QWebEngineScript::DocumentReady);
@@ -194,7 +195,8 @@ int main(int argc, char *argv[]) {
       ls->setAnchors({LayerShellQt::Window::AnchorTop, LayerShellQt::Window::AnchorBottom,
                       LayerShellQt::Window::AnchorLeft, LayerShellQt::Window::AnchorRight});
       ls->setExclusiveZone(-1);
-      ls->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
+      // Keys for the desktop icons (Del, F2, Ctrl+C/V...) when the desktop is clicked.
+      ls->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityOnDemand);
       ls->setScope("uraxos-desk");
     }
     if (auto *ls = LayerShellQt::Window::get(bar->windowHandle())) {

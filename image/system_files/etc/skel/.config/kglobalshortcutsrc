@@ -1,5 +1,6 @@
 [org.kde.spectacle.desktop]
 _k_friendly_name=Spectacle
+FullScreenScreenShot=Print,Print,Capture Entire Desktop
 RectangularRegionScreenShot=Meta+Shift+S,Meta+Shift+Print,Capture Rectangular Region
 
 [org.kde.plasma.emojier.desktop]
@@ -7,7 +8,13 @@ _k_friendly_name=Emoji Selector
 _launch=Meta+.\tMeta+Ctrl+Alt+Shift+Space,Meta+.\tMeta+Ctrl+Alt+Shift+Space,Emoji Selector
 
 [services][org.kde.dolphin.desktop]
+_launch=none
+
+[services][uraxos-files.desktop]
 _launch=Meta+E
+
+[services][uraxos-settings.desktop]
+_launch=Meta+I
 
 [services][org.kde.plasma-systemmonitor.desktop]
 _launch=none
@@ -35,3 +42,23 @@ Overview=Meta+Tab,Meta+W,Toggle Overview
 
 [services][urax-ocr.desktop]
 _launch=Meta+Shift+T
+
+[services][urax-lock.desktop]
+_launch=Meta+L
+
+[services][urax-qs.desktop]
+_launch=Meta+A
+
+[services][urax-nc.desktop]
+_launch=Meta+N
+
+[services][urax-search.desktop]
+_launch=Meta+S
+
+[services][urax-start.desktop]
+# Alt+F1 like KDE; the Win key alone also opens Start (kwinrc ModifierOnlyShortcuts).
+_launch=Alt+F1
+
+[ksmserver]
+Lock Session=none,Meta+L	Screensaver,Lock Session
+

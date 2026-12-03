@@ -3,6 +3,6 @@ Type=Application
 Name=Calculator
 Comment=Do quick calculations
 Exec=/usr/bin/urax-shell --window calc
-Icon=accessories-calculator
+Icon=uraxos-calc
 Categories=Utility;Calculator;
 StartupWMClass=uraxos-calc

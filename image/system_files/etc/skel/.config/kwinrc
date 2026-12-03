@@ -10,3 +10,7 @@ library=org.kde.breeze
 theme=Breeze
 ButtonsOnLeft=
 ButtonsOnRight=IAX
+
+[ModifierOnlyShortcuts]
+# The Win key alone opens UraxOS Start (plasmashell, KDE's own launcher, is not used).
+Meta=org.kde.kglobalaccel,/component/urax_start_desktop,org.kde.kglobalaccel.Component,invokeShortcut,_launch

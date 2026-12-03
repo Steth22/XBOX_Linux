@@ -182,6 +182,27 @@ def gio(*args) -> None:
         raise RuntimeError((r.stderr or 'failed').strip().splitlines()[-1])
 
 
+CLIP = Path(os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}')) / 'urax-fileclip.json'
+ICON_ROOTS = ['/usr/share/icons/hicolor', str(HOME / '.local/share/icons/hicolor'), '/var/lib/flatpak/exports/share/icons/hicolor',
+              str(HOME / '.local/share/flatpak/exports/share/icons/hicolor'), '/usr/share/icons/breeze-dark', '/usr/share/icons/breeze']
+
+
+def icon_file(icon):
+    if not icon:
+        return None
+    if icon.startswith('/'):
+        return icon if os.path.exists(icon) else None
+    for root in ICON_ROOTS:
+        for size in ('256x256', '128x128', '96x96', '64x64', '48x48', 'scalable', 'apps/48', 'apps/64'):
+            for sub in ('apps', ''):
+                for ext in ('.png', '.svg'):
+                    f = Path(root) / size / sub / (icon + ext)
+                    if f.exists():
+                        return str(f)
+    pm = Path('/usr/share/pixmaps') / (icon + '.png')
+    return str(pm) if pm.exists() else None
+
+
 def main():
     r = json.load(sys.stdin)
     op = r.get('op')
@@ -445,6 +466,53 @@ def main():
         except subprocess.TimeoutExpired:
             pass
         return str(t) if t.exists() else None
+    if op == 'recent':
+        # Recently opened files (the freedesktop list every KDE/GTK app writes).
+        import xml.etree.ElementTree as ET
+        out = []
+        try:
+            root = ET.parse(HOME / '.local/share/recently-used.xbel').getroot()
+            items = sorted(root.findall('bookmark'), key=lambda b: b.get('modified') or b.get('visited') or '', reverse=True)
+            from urllib.parse import unquote, urlparse
+            for bm in items:
+                href = bm.get('href') or ''
+                if not href.startswith('file://'):
+                    continue
+                path = unquote(urlparse(href).path)
+                if os.path.isfile(path) and path not in [o['path'] for o in out]:
+                    e = entry(Path(path))
+                    if e:
+                        out.append(e)
+                if len(out) >= int(r.get('n', 6)):
+                    break
+        except (OSError, ET.ParseError):
+            pass
+        return out
+    if op == 'clip-set':
+        # One cut/copy clipboard of paths for the desktop and every Files window.
+        CLIP.parent.mkdir(parents=True, exist_ok=True)
+        CLIP.write_text(json.dumps({'mode': 'cut' if r.get('mode') == 'cut' else 'copy', 'paths': [str(x) for x in r.get('paths', [])]}))
+        return {}
+    if op == 'clip-get':
+        try:
+            c = json.loads(CLIP.read_text())
+        except (OSError, ValueError):
+            return None
+        c['paths'] = [x for x in c.get('paths', []) if os.path.lexists(x)]
+        return c if c['paths'] else None
+    if op == 'clip-clear':
+        CLIP.unlink(missing_ok=True)
+        return {}
+    if op == 'launcher':
+        # Name and icon picture of a .desktop shortcut (for desktop icons).
+        p = Path(r['path'])
+        name, icon = p.stem, ''
+        for line in p.read_text(errors='replace').splitlines():
+            if line.startswith('Name=') and name == p.stem:
+                name = line[5:].strip() or name
+            elif line.startswith('Icon=') and not icon:
+                icon = line[5:].strip()
+        return {'n': name, 'icon': icon_file(icon)}
     if op == 'images':
         p = Path(r['path'])
         d = p if p.is_dir() else p.parent

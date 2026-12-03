@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Quick settings
+Exec=urax-shell-ctl qs
+NoDisplay=true
+X-KDE-GlobalAccel-CommandShortcut=true

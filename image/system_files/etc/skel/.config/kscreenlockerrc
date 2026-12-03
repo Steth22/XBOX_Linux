@@ -3,3 +3,11 @@
 # password that UraxOS profiles do not have, and shows another distro's wallpaper.
 Autolock=false
 LockOnResume=false
+
+[Greeter]
+WallpaperPlugin=org.kde.image
+
+[Greeter][Wallpaper][org.kde.image][General]
+# If KDE's own lock ever shows, it shows our picture, not another distro's.
+Image=file:///usr/share/uraxos/wallpapers/urax-lock.png
+PreviewImage=file:///usr/share/uraxos/wallpapers/urax-lock.png

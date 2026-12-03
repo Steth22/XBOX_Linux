@@ -29,7 +29,7 @@ ARG URAX_VERSION=0.0.0-dev
 
 COPY --from=builder /out/usr/bin/urax-shell /usr/bin/urax-shell
 COPY design/console-mockup-v5-latest.html /usr/share/uraxos/ui/index.html
-COPY os/shell/bridge.js os/shell/host.js os/shell/host-pc.js os/shell/host-greeter.js os/shell/host-common.js os/shell/host-i18n.js os/shell/host-desk.js os/shell/host-win.js os/shell/host-files.js os/shell/host-taskmgr.js os/shell/host-store.js os/shell/host-apps.js /usr/share/uraxos/ui/
+COPY os/shell/bridge.js os/shell/host.js os/shell/host-pc.js os/shell/host-greeter.js os/shell/host-common.js os/shell/host-i18n.js os/shell/host-desk.js os/shell/host-deskicons.js os/shell/host-win.js os/shell/host-files.js os/shell/host-taskmgr.js os/shell/host-store.js os/shell/host-apps.js /usr/share/uraxos/ui/
 COPY os/rootfs/files/wallpaper.png /usr/share/uraxos/wallpaper.png
 COPY os/rootfs/files/Urax.colors /usr/share/color-schemes/Urax.colors
 COPY image/system_files/ /

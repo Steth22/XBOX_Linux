@@ -453,6 +453,18 @@ void Bridge::setInput(const QString &rectsJson) {
   w->setMask(r);
 }
 
+void Bridge::setLock(bool on) {
+  auto *w = m_window->windowHandle();
+  if (!w) return;
+  if (auto *ls = LayerShellQt::Window::get(w)) {
+    ls->setLayer(on ? LayerShellQt::Window::LayerOverlay : LayerShellQt::Window::LayerTop);
+    ls->setKeyboardInteractivity(on ? LayerShellQt::Window::KeyboardInteractivityExclusive
+                                    : LayerShellQt::Window::KeyboardInteractivityOnDemand);
+  }
+  if (on) w->setMask(QRegion());  // the whole surface takes input while locked
+  m_window->activateWindow();
+}
+
 void Bridge::setExclusive(int px) {
   if (auto *w = m_window->windowHandle())
     if (auto *ls = LayerShellQt::Window::get(w)) ls->setExclusiveZone(px);

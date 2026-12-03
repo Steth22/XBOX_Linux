@@ -75,7 +75,7 @@
       pcTitle(w, title() + ' — Files');
       const side = [['Home', PLACES.home, 'home']].concat(PLACES.folders.map(f => [f.n, f.path, { Desktop: 'desk', Documents: 'doc', Downloads: 'dl', Pictures: 'img', Music: 'mus', Videos: 'vid' }[f.n] || 'folder']),
         [null, ['This PC', 'pc', 'pc']], PLACES.drives.filter(d => d.removable).map(d => [d.n, d.path, 'usb']), [['Trash', 'trash:///', 'trash']]);
-      const canPaste = clip && st.loc !== 'pc' && !inTrash();
+      const canPaste = st.loc !== 'pc' && !inTrash();
       B.innerHTML = '<div class="fxb"><div class="fxn"><button data-x="back"' + (st.back.length ? '' : ' disabled') + '>' + PSV(PI.back) + '</button><button data-x="fwd"' + (st.fwd.length ? '' : ' disabled') + '>' + PSV(PI.fwd) + '</button><button data-x="up"' + (st.loc !== 'pc' && !inTrash() && parent(st.loc) ? '' : ' disabled') + '>' + PSV(PI.up) + '</button><button data-x="ref">' + PSV(PI.refresh) + '</button></div>'
         + '<div class="fxa">' + path.map((p, k) => '<span data-p="' + k + '">' + esc(p[0]) + '</span>').join('<i>›</i>') + '</div>'
         + '<div class="fxs">' + PSV(PI.search) + '<input placeholder="Search ' + esc(title()) + '" value="' + esc(st.q) + '"></div></div>'
@@ -154,6 +154,8 @@
           d.ondragstart = e => {
             if (!st.sel.has(x.path)) { st.sel.clear(); st.sel.add(x.path); }
             e.dataTransfer.setData('text/x-urax-paths', JSON.stringify([...st.sel]));
+            // file:// links too, so the desktop and other apps accept the drop.
+            e.dataTransfer.setData('text/uri-list', [...st.sel].map(p => fileUrl(p)).join(String.fromCharCode(13, 10)));
             e.dataTransfer.effectAllowed = 'copyMove';
           };
           if (x.dir) dropOn(d, x.path);
@@ -230,8 +232,16 @@
       else if (a === 'up') { const p = parent(st.loc); if (p && st.loc !== 'pc' && !inTrash()) go(p); }
       else if (a === 'ref') load();
       else if (a === 'new' || a === 'newt') fsv(a === 'new' ? 'mkdir' : 'touch', { dir: st.loc }).then(r => { if (!r.ok) { toast(r.error); return; } st.sel.clear(); st.sel.add(r.result); st.ren = r.result; load(); });
-      else if (a === 'cut' || a === 'copy') { if (!paths.length || inTrash()) return; clip = { mode: a, paths }; toast(paths.length + ' item(s) ' + (a === 'cut' ? 'cut' : 'copied')); draw(); }
-      else if (a === 'paste') { if (!clip || st.loc === 'pc' || inTrash()) return; const c = clip; pasteInto(st.loc, c.mode, c.paths, () => { if (c.mode === 'cut') clip = null; }); }
+      else if (a === 'cut' || a === 'copy') { if (!paths.length || inTrash()) return; clip = { mode: a, paths }; fsv('clip-set', clip); toast(paths.length + ' item(s) ' + (a === 'cut' ? 'cut' : 'copied')); draw(); }
+      else if (a === 'paste') {
+        if (st.loc === 'pc' || inTrash()) return;
+        // The clipboard is shared with the desktop and the other Files windows.
+        fsv('clip-get').then(r => {
+          const c = (r.ok && r.result) || clip;
+          if (!c) { toast('Nothing to paste'); return; }
+          pasteInto(st.loc, c.mode, c.paths, () => { if (c.mode === 'cut') { clip = null; fsv('clip-clear'); } });
+        });
+      }
       else if (a === 'zip') { if (!s.length || inTrash()) return; toast('Compressing…'); fsv('compress', { paths, dir: st.loc }).then(r => { if (r.ok) { toast('Created ' + base(r.result)); st.sel.clear(); st.sel.add(r.result); } done(r); }); }
       else if (a === 'unzip') { if (s.length !== 1) return; toast('Extracting…'); fsv('extract', { path: s[0].path }).then(r => { if (r.ok) toast('Extracted to ' + base(r.result)); done(r); }); }
       else if (a === 'ren') { if (s.length === 1 && !inTrash()) { st.ren = s[0].path; draw(); } }
