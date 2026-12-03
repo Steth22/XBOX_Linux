@@ -268,6 +268,7 @@
     const n = selFiles().length;
     pcCtx(e, [{ t: 'Open', f: () => open(i) },
       ...(i.f.kind === 'zip' ? [{ t: 'Extract here', ic: 'zip', f: () => fsv('extract', { path: i.f.path }).then(done) }] : []),
+      ...(n === 1 && !i.f.dir ? [{ t: 'Check Installer', ic: 'store', f: () => uraxCommon.checkInstaller(i.f.path) }] : []),
       { sep: 1 },
       { t: 'Cut', ic: 'cut', k: 'Ctrl+X', f: () => clipSet('cut') }, { t: 'Copy', ic: 'copy', k: 'Ctrl+C', f: () => clipSet('copy') },
       { t: 'Compress to ZIP', ic: 'zip', f: () => fsv('compress', { paths: selFiles(), dir: st.desk }).then(done) },

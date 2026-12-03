@@ -1,0 +1,513 @@
+#!/usr/bin/python3
+"""svc/installer: "Check Installer" in Files and on the desktop (runs as the signed-in user).
+
+UraxOS is an image-based system: packages are not unpacked into /usr. A downloaded app is
+installed for this profile instead, straight from the file when it carries its own program
+(fast, no download), or from Flathub when the file is only a pointer or misses libraries.
+
+Ops:
+  check {path}    -> {ok, name, how, why}   fast (reads only the package header / listing)
+                     how: flatpakref | bundle | appimage | unpack | flathub
+  install {path}  -> starts the install in the background -> {job}
+  status {job}    -> {done, ok, name, error, pct}
+
+Kinds handled:
+  .flatpakref / .flatpakrepo  -> flatpak install --from
+  .flatpak (bundle)           -> flatpak install --bundle
+  AppImage                    -> copied to ~/Applications, made runnable, menu entry
+  .deb / .rpm / .tar.*        -> unpacked to ~/.local/share/urax-apps/<name>, menu entry;
+                                 when the program misses libraries, Flathub's build instead
+Windows programs (.exe, .msi) and plain archives are reported as not installable.
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from pathlib import Path
+
+HOME = Path.home()
+APPS = HOME / '.local/share/urax-apps'
+MENU = HOME / '.local/share/applications'
+APPIMAGES = HOME / 'Applications'
+RUN = Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp')) / 'urax-installer'
+APPID = re.compile(r'^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+){2,}$')
+
+# Package names whose Flathub build is the right one when the file cannot run as it is.
+FLATHUB = {
+    'discord': 'com.discordapp.Discord', 'discord-ptb': 'com.discordapp.DiscordPTB', 'discord-canary': 'com.discordapp.DiscordCanary',
+    'google-chrome': 'com.google.Chrome', 'google-chrome-stable': 'com.google.Chrome', 'brave-browser': 'com.brave.Browser',
+    'code': 'com.visualstudio.code', 'spotify': 'com.spotify.Client', 'spotify-client': 'com.spotify.Client',
+    'slack': 'com.slack.Slack', 'slack-desktop': 'com.slack.Slack', 'zoom': 'us.zoom.Zoom', 'teams': 'com.github.IsmaelMartinez.teams_for_linux',
+    'telegram-desktop': 'org.telegram.desktop', 'telegram': 'org.telegram.desktop', 'obs-studio': 'com.obsproject.Studio',
+    'steam': 'com.valvesoftware.Steam', 'steam-launcher': 'com.valvesoftware.Steam', 'heroic': 'com.heroicgameslauncher.hgl',
+    'lutris': 'net.lutris.Lutris', 'vlc': 'org.videolan.VLC', 'gimp': 'org.gimp.GIMP', 'blender': 'org.blender.Blender',
+    'minecraft-launcher': 'com.mojang.Minecraft', 'prismlauncher': 'org.prismlauncher.PrismLauncher',
+    'whatsapp': 'com.github.eneshecan.WhatsAppForLinux', 'signal-desktop': 'org.signal.Signal', 'skypeforlinux': 'com.skype.Client',
+    'vesktop': 'dev.vencord.Vesktop', 'microsoft-edge-stable': 'com.microsoft.Edge', 'opera-stable': 'com.opera.Opera',
+    'anydesk': 'com.anydesk.Anydesk', 'teamviewer': 'com.teamviewer.TeamViewer', 'parsec': 'com.parsecgaming.parsec',
+}
+NOT_APPS = ('exe', 'msi', 'msix', 'appx', 'apk', 'dmg', 'pkg', 'bat', 'cmd')
+TAR_EXT = re.compile(r'\.(tar|tar\.gz|tgz|tar\.xz|txz|tar\.bz2|tbz2|tar\.zst)$', re.I)
+
+
+class NotInstallable(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- reading packages
+def head(p: Path, n=64) -> bytes:
+    with open(p, 'rb') as f:
+        return f.read(n)
+
+
+def ar_members(p: Path):
+    """Members of a Debian package (an 'ar' archive): [(name, offset, size)]."""
+    out = []
+    with open(p, 'rb') as f:
+        if f.read(8) != b'!<arch>\n':
+            raise NotInstallable('Not a Debian package')
+        while True:
+            h = f.read(60)
+            if len(h) < 60:
+                break
+            name = h[:16].decode('ascii', 'replace').strip().rstrip('/')
+            size = int(h[48:58].decode('ascii').strip() or 0)
+            out.append((name, f.tell(), size))
+            f.seek(size + (size & 1), 1)
+    return out
+
+
+def deb_control(p: Path) -> dict:
+    for name, off, size in ar_members(p):
+        if name.startswith('control.tar'):
+            with open(p, 'rb') as f:
+                f.seek(off)
+                blob = f.read(size)
+            with tempfile.TemporaryDirectory() as t:
+                cf = Path(t) / name
+                cf.write_bytes(blob)
+                # GNU tar finds the compression (gz, xz, zst) by itself.
+                r = subprocess.run(['tar', '-xOf', str(cf), './control'], capture_output=True, timeout=20)
+                if r.returncode:
+                    r = subprocess.run(['tar', '-xOf', str(cf), 'control'], capture_output=True, timeout=20)
+            fields = {}
+            for line in r.stdout.decode('utf-8', 'replace').splitlines():
+                m = re.match(r'^([A-Za-z-]+):\s*(.*)$', line)
+                if m:
+                    fields[m.group(1).lower()] = m.group(2).strip()
+            return fields
+    raise NotInstallable('Not a Debian package')
+
+
+def rpm_name(p: Path) -> dict:
+    r = subprocess.run(['rpm', '-qp', '--nosignature', '--nodigest', '--qf', '%{NAME}\t%{ARCH}\t%{SUMMARY}', str(p)],
+                       capture_output=True, text=True, timeout=20)
+    if r.returncode or '\t' not in r.stdout:
+        raise NotInstallable('Not an RPM package')
+    name, arch, summary = (r.stdout.split('\t') + ['', ''])[:3]
+    return {'package': name, 'architecture': arch, 'description': summary}
+
+
+def is_appimage(p: Path) -> bool:
+    h = head(p, 12)
+    return h[:4] == b'\x7fELF' and h[8:11] in (b'AI\x01', b'AI\x02')
+
+
+def pretty(pkg: str) -> str:
+    n = re.sub(r'[-_](stable|desktop|client|launcher|bin)$', '', pkg or '', flags=re.I)
+    return ' '.join(w.capitalize() for w in re.split(r'[-_]+', n) if w) or 'App'
+
+
+def slug(s: str) -> str:
+    return re.sub(r'[^a-z0-9]+', '-', (s or 'app').lower()).strip('-') or 'app'
+
+
+def tar_check(p: Path):
+    """A tarball is an app when it holds a program (a .desktop entry or a runnable ELF near the top)."""
+    try:
+        with tarfile.open(p) as t:
+            names, elf = [], False
+            for i, m in enumerate(t):
+                if i > 4000:
+                    break
+                names.append(m.name)
+                if m.isfile() and m.mode & 0o111 and m.name.count('/') <= 2 and not elf:
+                    f = t.extractfile(m)
+                    elf = bool(f and f.read(4) == b'\x7fELF')
+    except (tarfile.TarError, OSError, EOFError):
+        # .tar.zst on an older Python: let GNU tar list it.
+        r = subprocess.run(['tar', '-tf', str(p)], capture_output=True, text=True, timeout=30)
+        if r.returncode:
+            raise NotInstallable('Broken archive')
+        names, elf = r.stdout.splitlines()[:4000], False
+    desktop = any(n.endswith('.desktop') for n in names)
+    return desktop or elf
+
+
+def check(p: Path) -> dict:
+    if not p.is_file():
+        raise NotInstallable('Not a file')
+    low, ext = p.name.lower(), p.suffix.lower().lstrip('.')
+    if ext in NOT_APPS:
+        raise NotInstallable('Windows and phone programs cannot be installed here')
+    if ext in ('flatpakref', 'flatpakrepo'):
+        txt = p.read_text(errors='replace')
+        name = (re.search(r'^Title=(.*)$', txt, re.M) or re.search(r'^Name=(.*)$', txt, re.M))
+        if '[Flatpak Ref]' not in txt and '[Flatpak Repo]' not in txt:
+            raise NotInstallable('Broken Flatpak file')
+        return {'how': 'flatpakref', 'name': name.group(1).strip() if name else p.stem}
+    if ext == 'flatpak':
+        if head(p, 8)[:8] != b'flatpak\x00' and b'ostree' not in head(p, 4096):
+            raise NotInstallable('Broken Flatpak file')
+        return {'how': 'bundle', 'name': pretty(p.stem.split('_')[0])}
+    if ext == 'appimage' or is_appimage(p):
+        if not is_appimage(p) and head(p, 4) != b'\x7fELF':
+            raise NotInstallable('Broken AppImage')
+        return {'how': 'appimage', 'name': pretty(re.split(r'[-_ ]\d', p.stem)[0])}
+    if ext == 'deb':
+        c = deb_control(p)
+        arch = c.get('architecture', '')
+        if arch not in ('amd64', 'all', 'x86_64', ''):
+            raise NotInstallable(f'This package is for another processor ({arch})')
+        pkg = c.get('package', '')
+        if not pkg or (pkg.startswith('lib') and pkg not in FLATHUB) or c.get('section', '').startswith('libs'):
+            raise NotInstallable('This is a library, not an app')
+        return {'how': 'unpack', 'name': pretty(pkg), 'pkg': pkg}
+    if ext == 'rpm':
+        c = rpm_name(p)
+        if c['architecture'] not in ('x86_64', 'noarch'):
+            raise NotInstallable(f'This package is for another processor ({c["architecture"]})')
+        if c['package'].startswith('lib') and c['package'] not in FLATHUB:
+            raise NotInstallable('This is a library, not an app')
+        return {'how': 'unpack', 'name': pretty(c['package']), 'pkg': c['package']}
+    if TAR_EXT.search(low):
+        if not tar_check(p):
+            raise NotInstallable('This archive holds no app')
+        pkg = slug(re.split(r'[-_ ]\d', TAR_EXT.sub('', p.name))[0])
+        return {'how': 'unpack', 'name': pretty(pkg), 'pkg': pkg}
+    if head(p, 4) == b'\x7fELF' or head(p, 2) == b'#!':
+        raise NotInstallable('This is a program, not an installer. Open it to run it')
+    raise NotInstallable('This file is not an app installer')
+
+
+# ---------------------------------------------------------------- installing
+def log(job: Path, **kw):
+    s = json.loads(job.read_text()) if job.exists() else {}
+    s.update(kw)
+    tmp = job.with_suffix('.tmp')
+    tmp.write_text(json.dumps(s))
+    os.replace(tmp, job)
+
+
+def flatpak(job: Path, args, name):
+    """flatpak install, system-wide when this profile may, else for this profile only."""
+    for scope in ('--system', '--user'):
+        if scope == '--user':
+            subprocess.run(['flatpak', 'remote-add', '--user', '--if-not-exists', 'flathub',
+                            'https://dl.flathub.org/repo/flathub.flatpakrepo'], capture_output=True, timeout=60)
+        pr = subprocess.Popen(['flatpak', 'install', '-y', '--noninteractive', scope, *args],
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        last = ''
+        for line in pr.stdout:
+            m = re.findall(r'(\d{1,3})%', line)
+            if m:
+                log(job, pct=int(m[-1]))
+            if line.strip():
+                last = line.strip()
+        if pr.wait() == 0 or 'already installed' in last.lower():
+            return
+    raise RuntimeError(last[:200] or 'Flatpak could not install it')
+
+
+def flathub_id(pkg: str, name: str) -> str:
+    if pkg in FLATHUB:
+        return FLATHUB[pkg]
+    try:
+        r = subprocess.run(['flatpak', 'search', '--columns=application,name', name or pkg], capture_output=True, text=True, timeout=25)
+    except subprocess.TimeoutExpired:
+        return ''
+    for line in r.stdout.splitlines():
+        a = line.split('\t')
+        if len(a) >= 2 and APPID.match(a[0]) and a[1].strip().lower() in (name.lower(), pkg.lower()):
+            return a[0]
+    return ''
+
+
+def unpack(p: Path, dest: Path):
+    dest.mkdir(parents=True)
+    low = p.name.lower()
+    if low.endswith('.deb'):
+        for name, off, size in ar_members(p):
+            if name.startswith('data.tar'):
+                tmp = dest.parent / ('.' + dest.name + '-' + name)
+                with open(p, 'rb') as f, open(tmp, 'wb') as o:
+                    f.seek(off)
+                    left = size
+                    while left:
+                        b = f.read(min(left, 4 << 20))
+                        if not b:
+                            break
+                        o.write(b)
+                        left -= len(b)
+                r = subprocess.run(['tar', '-xf', str(tmp), '-C', str(dest), '--no-same-owner', '--no-same-permissions'],
+                                   capture_output=True, text=True)
+                tmp.unlink(missing_ok=True)
+                if r.returncode:
+                    raise RuntimeError('Could not unpack the package')
+                return
+        raise RuntimeError('The package has no files')
+    if low.endswith('.rpm'):
+        if shutil.which('bsdtar'):
+            r = subprocess.run(['bsdtar', '-xf', str(p), '-C', str(dest)], capture_output=True, text=True)
+        else:
+            r = subprocess.run(['sh', '-c', 'rpm2cpio "$1" | (cd "$2" && cpio -idm --quiet)', 'sh', str(p), str(dest)],
+                               capture_output=True, text=True)
+        if r.returncode:
+            raise RuntimeError('Could not unpack the package')
+        return
+    r = subprocess.run(['tar', '-xf', str(p), '-C', str(dest), '--no-same-owner'], capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError('Could not unpack the archive')
+
+
+def inside(dest: Path, target: str):
+    """A path from the package (absolute, like /usr/share/discord/Discord) inside the unpacked folder."""
+    q = dest / target.lstrip('/')
+    for _ in range(8):
+        if q.is_symlink():
+            t = os.readlink(q)
+            q = dest / t.lstrip('/') if t.startswith('/') else (q.parent / t)
+        else:
+            break
+    return q if q.exists() else None
+
+
+def is_runnable(f: Path) -> bool:
+    try:
+        if not f.is_file() or f.is_symlink() and not f.resolve().is_file():
+            return False
+        h = head(f, 4)
+        return h == b'\x7fELF' or h[:2] == b'#!'
+    except OSError:
+        return False
+
+
+def find_program(dest: Path, exec_line: str):
+    tok = (exec_line.split() or [''])[0].strip('"')
+    if tok == 'env':
+        rest = [w for w in exec_line.split()[1:] if '=' not in w]
+        tok = rest[0] if rest else ''
+    if tok.startswith('/'):
+        q = inside(dest, tok)
+        if q and is_runnable(q):
+            return q
+    base = os.path.basename(tok)
+    hits = [f for f in dest.rglob(base) if is_runnable(f)] if base else []
+    return min(hits, key=lambda f: len(f.parts)) if hits else None
+
+
+def missing_libs(prog: Path) -> list:
+    if head(prog, 4) != b'\x7fELF':
+        return []
+    env = dict(os.environ, LD_LIBRARY_PATH=':'.join(str(d) for d in {prog.parent, prog.parent / 'lib', prog.parent / 'libs'}))
+    r = subprocess.run(['ldd', str(prog)], capture_output=True, text=True, env=env, timeout=30)
+    return [l.split('=>')[0].strip() for l in r.stdout.splitlines() if 'not found' in l]
+
+
+def find_icon(dest: Path, icon: str):
+    if not icon:
+        return None
+    if icon.startswith('/'):
+        q = inside(dest, icon)
+        return q if q else None
+    best, size = None, -1
+    for f in dest.rglob(icon + '.*'):
+        if f.suffix.lower() not in ('.png', '.svg', '.xpm'):
+            continue
+        m = re.search(r'/(\d+)x\d+/', str(f))
+        s = 10000 if f.suffix.lower() == '.svg' else int(m.group(1)) if m else 0
+        if s > size:
+            best, size = f, s
+    return best
+
+
+def write_entry(key: str, name: str, exec_cmd: str, icon, comment='', categories='', path_dir=''):
+    MENU.mkdir(parents=True, exist_ok=True)
+    lines = ['[Desktop Entry]', 'Type=Application', f'Name={name}', f'Exec={exec_cmd}', f'Icon={icon or "application-x-executable"}',
+             f'Comment={comment}', f'Categories={categories or "Utility;"}', 'Terminal=false', f'X-Urax-Installed={key}']
+    if path_dir:
+        lines.append(f'Path={path_dir}')
+    f = MENU / f'urax-app-{key}.desktop'
+    f.write_text('\n'.join(lines) + '\n')
+    subprocess.run(['update-desktop-database', str(MENU)], capture_output=True)
+    return f
+
+
+def qarg(s: str) -> str:
+    return '"' + str(s).replace('\\', '\\\\').replace('"', '\\"').replace('`', '\\`').replace('$', '\\$') + '"'
+
+
+def install_unpack(job: Path, p: Path, info: dict):
+    key = slug(info.get('pkg') or info['name'])
+    dest = APPS / key
+    stage = APPS / ('.' + key + '-new')
+    shutil.rmtree(stage, ignore_errors=True)
+    APPS.mkdir(parents=True, exist_ok=True)
+    log(job, pct=10)
+    unpack(p, stage)
+    log(job, pct=60)
+    # The package's own menu entry tells which program to run and its icon.
+    entries = sorted(stage.rglob('*.desktop'), key=lambda f: ('/applications/' not in str(f), len(str(f))))
+    prog, name, icon, comment, cats = None, info['name'], None, '', ''
+    for e in entries:
+        t = e.read_text(errors='replace')
+        if re.search(r'^NoDisplay=true', t, re.M) or not re.search(r'^Type=Application', t, re.M):
+            continue
+        ex = re.search(r'^Exec=(.*)$', t, re.M)
+        prog = find_program(stage, ex.group(1)) if ex else None
+        if prog:
+            g = lambda k: (re.search(rf'^{k}=(.*)$', t, re.M) or [None, ''])[1].strip()
+            name, comment, cats = g('Name') or name, g('Comment'), g('Categories')
+            icon = find_icon(stage, g('Icon'))
+            break
+    if not prog:
+        # No menu entry: a runnable program near the top named like the package.
+        cands = [f for f in stage.rglob('*') if f.is_file() and len(f.relative_to(stage).parts) <= 4 and is_runnable(f)
+                 and head(f, 4) == b'\x7fELF' and not f.name.endswith('.so') and '.so.' not in f.name and 'sandbox' not in f.name]
+        k = key.replace('-', '')
+        cands.sort(key=lambda f: (k not in f.name.lower().replace('-', '').replace('_', ''), len(f.parts)))
+        prog = cands[0] if cands else None
+        icon = icon or next(iter(sorted(stage.rglob('*.png'), key=lambda f: -f.stat().st_size)), None)
+    if not prog:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise NotInstallable('This file is not an app installer')
+    missing = missing_libs(prog)
+    if missing:
+        shutil.rmtree(stage, ignore_errors=True)
+        return 'flathub', missing
+    log(job, pct=85)
+    # Swap in the new version (an update keeps the same place and menu entry).
+    shutil.rmtree(dest, ignore_errors=True)
+    os.replace(stage, dest)
+    prog = dest / prog.relative_to(stage)
+    os.chmod(prog, os.stat(prog).st_mode | 0o755)
+    icon =(dest / icon.relative_to(stage)) if icon else None
+    # Electron apps (Discord, VS Code, ...) bring a sandbox helper that needs root; without it
+    # they use the kernel's own sandbox, which needs nothing.
+    flags = ' --no-sandbox' if (prog.parent / 'chrome-sandbox').exists() and not os.stat(prog.parent / 'chrome-sandbox').st_mode & stat.S_ISUID else ''
+    write_entry(key, name, qarg(prog) + flags + ' %U', icon, comment, cats, str(prog.parent))
+    return 'done', name
+
+
+def install_appimage(job: Path, p: Path, info: dict):
+    APPIMAGES.mkdir(parents=True, exist_ok=True)
+    key = slug(info['name'])
+    dst = APPIMAGES / (key + '.AppImage')
+    tmp = APPIMAGES / ('.' + key + '.part')
+    shutil.copyfile(p, tmp)
+    os.chmod(tmp, 0o755)
+    os.replace(tmp, dst)
+    log(job, pct=70)
+    # The AppImage's own icon, when it can be pulled out quickly.
+    icon = None
+    with tempfile.TemporaryDirectory() as t:
+        try:
+            subprocess.run([str(dst), '--appimage-extract', '*.png'], cwd=t, capture_output=True, timeout=20)
+            subprocess.run([str(dst), '--appimage-extract', '*.desktop'], cwd=t, capture_output=True, timeout=20)
+        except (subprocess.TimeoutExpired, OSError):
+            pass
+        root = Path(t) / 'squashfs-root'
+        name = info['name']
+        for d in root.glob('*.desktop') if root.is_dir() else []:
+            m = re.search(r'^Name=(.*)$', d.read_text(errors='replace'), re.M)
+            if m:
+                name = m.group(1).strip()
+        pngs = sorted(root.glob('*.png'), key=lambda f: -f.stat().st_size) if root.is_dir() else []
+        if pngs:
+            ic = HOME / '.local/share/icons' / (key + '.png')
+            ic.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(pngs[0].resolve(), ic)
+            icon = ic
+    # Runs without FUSE too.
+    write_entry(key, name, 'env APPIMAGE_EXTRACT_AND_RUN=1 ' + qarg(dst) + ' %U', icon)
+    return name
+
+
+def run_job(job: Path, path: str):
+    p = Path(path)
+    try:
+        info = check(p)
+        log(job, name=info['name'], pct=5)
+        how = info['how']
+        if how == 'flatpakref':
+            flatpak(job, ['--from', str(p)], info['name'])
+        elif how == 'bundle':
+            flatpak(job, ['--bundle', str(p)], info['name'])
+        elif how == 'appimage':
+            log(job, name=install_appimage(job, p, info))
+        else:
+            res, extra = install_unpack(job, p, info)
+            if res == 'done':
+                log(job, name=extra)
+            else:
+                # The program needs libraries UraxOS does not carry: use Flathub's build.
+                app = flathub_id(info.get('pkg', ''), info['name'])
+                if not app:
+                    raise NotInstallable('This app needs parts UraxOS does not have, and Flathub has no version of it')
+                log(job, how='flathub', pct=10)
+                flatpak(job, ['flathub', app], info['name'])
+        log(job, done=True, ok=True, pct=100)
+        subprocess.run(['notify-send', '-a', 'Installer', '-i', 'system-software-install', info['name'] + ' is installed',
+                        'Find it in Start and in your library.'], capture_output=True)
+    except NotInstallable as e:
+        log(job, done=True, ok=False, error=str(e), notapp=True)
+    except Exception as e:  # noqa: BLE001  any failure must reach the page
+        log(job, done=True, ok=False, error=str(e)[:200] or 'Install failed')
+
+
+def main():
+    r = json.load(sys.stdin)
+    op = r.get('op')
+    if op == 'check':
+        t = time.time()
+        try:
+            info = check(Path(r.get('path') or ''))
+            return {'ok': True, 'name': info['name'], 'how': info['how'], 'ms': int((time.time() - t) * 1000)}
+        except NotInstallable as e:
+            return {'ok': False, 'why': str(e)}
+    if op == 'install':
+        path = r.get('path') or ''
+        RUN.mkdir(parents=True, exist_ok=True)
+        jid = hashlib.sha1((path + str(time.time())).encode()).hexdigest()[:12]
+        job = RUN / (jid + '.json')
+        log(job, done=False, ok=False, pct=0, name='', error='')
+        # Detached: the install goes on even if the window closes.
+        subprocess.Popen([sys.executable, __file__, '--job', str(job), path], start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+        return {'job': jid}
+    if op == 'status':
+        jid = r.get('job') or ''
+        if not re.fullmatch(r'[0-9a-f]{12}', jid):
+            raise ValueError('Unknown job')
+        job = RUN / (jid + '.json')
+        return json.loads(job.read_text()) if job.exists() else {'done': True, 'ok': False, 'error': 'Unknown job'}
+    raise ValueError('unknown op')
+
+
+if __name__ == '__main__':
+    if len(sys.argv) == 4 and sys.argv[1] == '--job':
+        run_job(Path(sys.argv[2]), sys.argv[3])
+        raise SystemExit(0)
+    try:
+        print(json.dumps({'ok': True, 'result': main()}))
+    except ValueError as e:
+        print(json.dumps({'ok': False, 'error': str(e)}))
+    except OSError as e:
+        print(json.dumps({'ok': False, 'error': e.strerror or 'Something went wrong'}))

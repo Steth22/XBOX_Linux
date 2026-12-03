@@ -177,6 +177,7 @@
           pcCtx(e, inTrash() ? [{ t: 'Restore', ic: 'restore', f: () => act('restore') }, { t: 'Delete permanently', ic: 'trash', f: () => act('del') }]
             : [{ t: 'Open', f: () => open(x) }, ...(st.found && x.where ? [{ t: 'Open file location', ic: 'folder', f: () => go(x.where) }] : []), { sep: 1 }, { t: 'Cut', ic: 'cut', k: 'Ctrl+X', f: () => act('cut') }, { t: 'Copy', ic: 'copy', k: 'Ctrl+C', f: () => act('copy') },
               { t: 'Compress to ZIP', ic: 'zip', f: () => act('zip') }, ...(x.kind === 'zip' ? [{ t: 'Extract here', ic: 'zip', f: () => act('unzip') }] : []),
+              ...(!x.dir && st.sel.size === 1 ? [{ t: 'Check Installer', ic: 'store', f: () => uraxCommon.checkInstaller(x.path) }] : []),
               { t: 'Rename', ic: 'rename', k: 'F2', f: () => act('ren') }, { t: 'Delete', ic: 'trash', k: 'Del', f: () => act('del') }, { sep: 1 }, { t: 'Properties', ic: 'info', f: () => props(x) }]);
         };
       });

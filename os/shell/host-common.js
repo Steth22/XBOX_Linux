@@ -177,5 +177,26 @@
     el.classList.remove('uxbounce'); void el.offsetWidth; el.classList.add('uxbounce');
   }
 
-  window.uraxCommon = { notifications, privacy, nsvc, esc, safe, wrong };
+  // "Check Installer" (Files and desktop right-click): a fast check of the file, then the
+  // install starts right away in the background; the finished app shows up in Start.
+  function checkInstaller(path) {
+    const isv = (op, x) => U.svc('installer', Object.assign({ op }, x || {}));
+    isv('check', { path }).then(r => {
+      const c = r.ok && r.result;
+      if (!c || !c.ok) { toast("This file can't be installed"); return; }
+      toast('Installing ' + c.name + '…');
+      isv('install', { path }).then(j => {
+        if (!j.ok) { toast(j.error || 'Install failed'); return; }
+        const poll = () => isv('status', { job: j.result.job }).then(s => {
+          const x = (s.ok && s.result) || {};
+          if (!x.done) { setTimeout(poll, 1000); return; }
+          if (x.ok) { toast((x.name || c.name) + ' installed'); if (typeof U.rescan === 'function') U.rescan(); }
+          else toast(x.notapp ? "This file can't be installed" : (x.error || 'Install failed'));
+        });
+        setTimeout(poll, 800);
+      });
+    });
+  }
+
+  window.uraxCommon = { notifications, privacy, nsvc, esc, safe, wrong, checkInstaller };
 })();

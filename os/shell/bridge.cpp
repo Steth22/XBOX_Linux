@@ -367,6 +367,22 @@ QString Bridge::apps() {
       list.append(o);
     }
   }
+  // Apps installed from a downloaded file ("Check Installer": svc/installer).
+  {
+    QDir dir(QDir::homePath() + "/.local/share/applications");
+    static const QRegularExpression codes(" %[fFuUdDnNickvm]");
+    for (const auto &fi : dir.entryInfoList({"urax-app-*.desktop"}, QDir::Files)) {
+      QFile f(fi.absoluteFilePath());
+      if (!f.open(QIODevice::ReadOnly)) continue;
+      QString name, exec;
+      for (const QString &line : QString::fromUtf8(f.readAll()).split('\n')) {
+        if (line.startsWith("Name=") && name.isEmpty()) name = line.mid(5).trimmed();
+        else if (line.startsWith("Exec=") && exec.isEmpty()) exec = line.mid(5).trimmed().remove(codes);
+      }
+      if (name.isEmpty() || exec.isEmpty()) continue;
+      list.append(QJsonObject{{"n", name}, {"k", "app"}, {"src", "local"}, {"exec", exec}});
+    }
+  }
   // Steam games from every library folder's appmanifest_*.acf.
   QStringList steamApps = {QDir::homePath() + "/.local/share/Steam/steamapps", QDir::homePath() + "/.steam/steam/steamapps",
                             "/var/lib/urax/games/steamapps"};
