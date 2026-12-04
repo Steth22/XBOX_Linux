@@ -218,7 +218,10 @@
 
   // A guest left over from a previous visit keeps nothing (plan 2.2).
   U.svc('accounts', { op: 'guest_end' });
-  const ready = loadProfiles();
+  let profilePasswordRequired = false;
+  const ready = Promise.all([loadProfiles(), U.svc('accounts', { op: 'setup_info' }).then(r => {
+    profilePasswordRequired = !!(r.ok && r.result && r.result.password_required);
+  }, () => {})]);
 
   // Power on by itself, then the design shows the boot animation and the profile picker.
   // A fresh install (no profiles yet) goes through first-time setup instead.
@@ -479,19 +482,39 @@
   };
 
   // New user: same checks as the design, then a real Linux profile.
+  let creatingProfile = false;
   createUser = function () {
+    if (creatingProfile) return;
     const n = $('#nn').value.trim(), pn = $('#np').value.trim();
     if (!n) { $('#nm').textContent = 'Type a user name'; return; }
     if (pn && !/^\d{4}$/.test(pn)) { $('#nm').textContent = 'PIN must be 4 digits'; return; }
-    $('#nm').textContent = 'Creating…';
-    U.svc('accounts', { op: 'create', name: n, color: ncol, pin: pn || null }).then(r => {
-      if (!r.ok) { $('#nm').textContent = r.error || 'Could not create the profile'; return; }
-      loadProfiles().then(() => {
+    const fields = { op: 'create', name: n, color: ncol, pin: pn || null };
+    const submit = async (password) => {
+      creatingProfile = true;
+      $('#nm').textContent = 'Creating…';
+      try {
+        const r = await U.svc('accounts', { ...fields, password });
+        if (!r.ok) throw new Error(r.error || 'Could not create the profile');
+        await loadProfiles();
         us = Math.max(0, users.findIndex(u => u.user === r.result.user));
+        if (WINLOOK) wsel = us;
         document.activeElement && document.activeElement.blur();
         _showUsers();
-      });
-    });
+      } catch (error) {
+        $('#nm').textContent = error.message || 'Could not create the profile';
+      } finally {
+        creatingProfile = false;
+      }
+    };
+    if (!profilePasswordRequired) { submit(); return; }
+    dgOpen({ t: 'Set a Linux password', x: 'Use at least 8 characters. You will need this password to sign in and install updates.',
+      input: { ph: 'Linux password', pw: 1 }, btns: [
+        { t: 'Create profile', f() {
+          const password = $('#dgin').value;
+          if (password.length < 8) { dgC.err = 'Use at least 8 characters.'; dgDraw(); return; }
+          dgClose(); submit(password);
+        } }, { t: 'Back', dn: 1, f: dgClose }
+      ] });
   };
 
   // Login: keep the design's welcome, then hand over to the user's session.

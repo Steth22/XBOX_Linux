@@ -70,6 +70,9 @@ jobs:
       - name: Make it a PS4 root filesystem
         run: sudo bash image/ps4/prepare-rootfs.sh /mnt/rootfs
 
+      - name: Verify PS4 profile authentication
+        run: sudo unshare --mount --propagation private bash image/ps4/check-greetd-auth.sh /mnt/rootfs image/ps4/check-greetd-auth.py
+
       - name: Pack and split
         run: |
           mkdir -p out

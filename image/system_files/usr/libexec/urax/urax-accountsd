@@ -240,6 +240,23 @@ def op_list(uid, req):
     return profiles()
 
 
+def ps4_profiles_use_passwords() -> bool:
+    try:
+        return Path('/etc/uraxos/platform').read_text().strip() == 'ps4'
+    except FileNotFoundError:
+        return False
+
+
+def op_setup_info(uid, req):
+    return {'password_required': ps4_profiles_use_passwords()}
+
+
+def profile_password(value):
+    if not isinstance(value, str) or not 8 <= len(value) or len(value.encode()) > 128 or any(c in value for c in '\0\r\n'):
+        raise RequestError('Use a Linux password of at least 8 characters')
+    return value
+
+
 def op_create(uid, req):
     require_admin_or_greeter(uid)
     name = clean_name(req.get('name'))
@@ -248,14 +265,28 @@ def op_create(uid, req):
     meta = {'name': name, 'color': color, 'created': int(time.time())}
     if pin is not None:
         meta['pin'] = _hasher.hash(clean_pin(pin))
+    password = profile_password(req.get('password')) if ps4_profiles_use_passwords() else None
     user = username_for(name)
     groups = list(PROFILE_GROUPS)
     if not has_admin_profile():
         groups.append(ADMIN_GROUP)  # the first profile on a fresh system administers it
     ensure_groups(groups)
     run('useradd', '-m', '-c', name, '-G', ','.join(groups), '-s', '/bin/bash', user)
-    run('passwd', '-d', user)  # profile picker + PIN is the lock; no Linux password
-    save_meta(user, meta)
+    try:
+        if password is None:
+            run('passwd', '-d', user)
+        else:
+            result = subprocess.run(['chpasswd'], input=f'{user}:{password}\n', text=True,
+                                    capture_output=True, timeout=20)
+            if result.returncode:
+                raise RequestError('Linux could not set the profile password')
+        save_meta(user, meta)
+    except (OSError, subprocess.TimeoutExpired, RequestError):
+        try:
+            run('userdel', '-r', user)
+        except RequestError:
+            pass
+        raise
     return {'user': user}
 
 
@@ -427,6 +458,7 @@ OPS = {
     'limits_get': op_limits_get,
     'limits_set': op_limits_set,
     'list': op_list,
+    'setup_info': op_setup_info,
     'create': op_create,
     'delete': op_delete,
     'set_pin': op_set_pin,
