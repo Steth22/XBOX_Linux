@@ -28,6 +28,17 @@ systemctl enable greetd.service
 # own system kwinrc rather than replacing it).
 if command -v kwriteconfig6 >/dev/null; then kwriteconfig6 --file /etc/xdg/kwinrc --group Plugins --key shakecursorEnabled false
 else printf '\n[Plugins]\nshakecursorEnabled=false\n' >> /etc/xdg/kwinrc; fi
+# Install legacy Xcursor names and set the default for new and existing Plasma profiles.
+# KDE still honors an explicit per-user theme choice.
+cursor_dir=/usr/share/icons/Urax/cursors
+while read -r target aliases; do
+  read -r -a cursor_names <<< "$aliases"
+  for alias in "${cursor_names[@]}"; do
+    ln -s "$target" "$cursor_dir/$alias"
+  done
+done < /tmp/urax-cursor-aliases.txt
+rm -f /tmp/urax-cursor-aliases.txt
+kwriteconfig6 --file /etc/xdg/kcminputrc --group Mouse --key cursorTheme Urax
 chmod 755 /usr/libexec/urax/svc/* /usr/libexec/urax/urax-notifyd
 # Our notification server replaces Plasma's (plasmashell is masked below).
 systemctl --global enable urax-notifyd.service

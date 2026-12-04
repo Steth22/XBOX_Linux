@@ -4,7 +4,7 @@
 # once with wlroots' software (pixman) renderer and software GL for the web view.
 # A visible pointer: our cursor theme, and a software cursor (the hardware cursor plane is
 # invisible on several virtual GPUs, e.g. VirtualBox VMSVGA).
-export XCURSOR_THEME=breeze_cursors XCURSOR_SIZE=24 WLR_NO_HARDWARE_CURSORS=1
+export XCURSOR_THEME=Urax XCURSOR_SIZE=24 WLR_NO_HARDWARE_CURSORS=1
 START=$(date +%s)
 cage -s -d -- /usr/bin/urax-shell --greeter
 RC=$?
