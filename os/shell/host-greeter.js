@@ -520,8 +520,7 @@
   $('#ncr').onclick = createUser;
   $('#nn')._enter = $('#np')._enter = createUser;
 
-  // Login: keep the design's welcome, then hand over to the user's session.
-  const _login = login;
+  // greetd replaces this greeter with the signed-in user's session.
   let signingIn = false;
   login = async function (u, password) {
     if (signingIn) return;
@@ -542,12 +541,16 @@
       }
       const result = await U.svc('session', { op: 'login', user: name, password: password || '' });
       if (!result.ok) throw new Error(result.error || 'Try signing in again.');
-      _login(u);
+      // The real session shows the welcome. Keep the greeter in its boot layer
+      // until greetd closes it, without starting the simulator's Home screen.
+      $('#hit').textContent = 'Signing in…';
+      $('#hav').textContent = ini(u);
+      $('#hav').style.background = avBg(u.c || AVC[0]);
+      setS('hi');
     } catch (error) {
+      signingIn = false;
       showUsers();
       dgOpen({ t: 'Could not sign in', x: esc2(error.message || 'Try signing in again.'), btns: [{ t: 'Back', f: dgClose }] });
-    } finally {
-      signingIn = false;
     }
   };
 })();
