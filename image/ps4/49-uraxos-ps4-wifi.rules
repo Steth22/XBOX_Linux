@@ -1,0 +1,14 @@
+// The PS4 session can lack an active seat. Use membership in the UraxOS profile group
+// for connection operations without changing policy for other NetworkManager actions.
+polkit.addRule(function (action, subject) {
+  var connectionActions = [
+    "org.freedesktop.NetworkManager.enable-disable-wifi",
+    "org.freedesktop.NetworkManager.wifi.scan",
+    "org.freedesktop.NetworkManager.network-control",
+    "org.freedesktop.NetworkManager.settings.modify.own",
+    "org.freedesktop.NetworkManager.settings.modify.system"
+  ];
+  if (connectionActions.indexOf(action.id) !== -1 && subject.isInGroup("urax-games")) {
+    return polkit.Result.YES;
+  }
+});

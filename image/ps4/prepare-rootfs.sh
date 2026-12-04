@@ -24,6 +24,8 @@ fi
 # --- A marker the shell and services read ----------------------------------------------
 mkdir -p "$R/etc/uraxos"
 echo "ps4" > "$R/etc/uraxos/platform"
+install -D -m 0644 "$(dirname -- "$0")/49-uraxos-ps4-wifi.rules" \
+    "$R/etc/polkit-1/rules.d/49-uraxos-ps4-wifi.rules"
 
 # --- Not an ostree/bootc system on the PS4 ---------------------------------------------
 # /home and friends are symlinks into /var on bootc; tmpfiles creates the targets, but make
