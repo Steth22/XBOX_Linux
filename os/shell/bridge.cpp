@@ -262,15 +262,25 @@ void Bridge::call(int id, const QString &op, const QString &a, const QString &b)
   if (op == "wifi") {
     // The password goes in on stdin (--ask), never on the command line where every
     // profile could read it with ps.
-    runAsync("nmcli", {"--ask", "device", "wifi", "connect", a}, 45000, [this, id](int code, const QString &out, const QString &err, bool timedOut) {
+    // Open networks get no --ask: nothing to type, and nmcli's own prompt text ("Password
+    // (802-11-wireless-security.psk):") must never be read as an answer.
+    QStringList args{"device", "wifi", "connect", a};
+    if (!b.isEmpty()) args.prepend("--ask");
+    runAsync("nmcli", args, 45000, [this, id](int code, const QString &, const QString &err, bool timedOut) {
       if (timedOut) { emit reply(id, "Took too long to connect"); return; }
-      const QString e = (err + " " + out).toLower();
+      const QString e = err.toLower();
       if (code == 0 && !e.contains("error")) { emit reply(id, "ok"); return; }
-      if (e.contains("secrets were required") || e.contains("802-11-wireless-security") || e.contains("psk") || e.contains("password"))
+      // Only the errors that really mean a refused key (nmcli exit code 4 alone means any
+      // activation failure: a driver, DHCP or radio problem must not say "Wrong password").
+      if (e.contains("secrets were required") || e.contains("no secrets") || e.contains("4-way handshake") || e.contains("wrong key"))
         emit reply(id, "Wrong password");
       else if (e.contains("no network with ssid")) emit reply(id, "That network is out of range");
-      else emit reply(id, "Could not connect");
-    }, (b + "\n").toUtf8());
+      else if (e.contains("dhcp") || e.contains("ip configuration")) emit reply(id, "Connected, but the network gave no address");
+      else {
+        const QString line = err.trimmed().section('\n', -1).remove(QRegularExpression("^Error:\\s*"));
+        emit reply(id, line.isEmpty() ? QString("Could not connect") : "Could not connect: " + line.left(120));
+      }
+    }, b.isEmpty() ? QByteArray() : (b + "\n").toUtf8());
     return;
   }
   if (op == "shot") {
