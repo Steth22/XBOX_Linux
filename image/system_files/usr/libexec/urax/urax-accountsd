@@ -219,7 +219,8 @@ def username_for(display: str) -> str:
     base = re.sub(r'[^a-z0-9]', '', display.lower())[:20] or 'user'
     if base[0].isdigit():
         base = 'u' + base
-    taken = {p.pw_name for p in pwd.getpwall()}
+    # useradd also creates a private group with the Linux login name.
+    taken = {p.pw_name for p in pwd.getpwall()} | {g.gr_name for g in grp.getgrall()}
     if base not in taken and base != 'user':
         return base
     n = 1
@@ -266,11 +267,11 @@ def op_create(uid, req):
     if pin is not None:
         meta['pin'] = _hasher.hash(clean_pin(pin))
     password = profile_password(req.get('password')) if ps4_profiles_use_passwords() else None
-    user = username_for(name)
     groups = list(PROFILE_GROUPS)
     if not has_admin_profile():
         groups.append(ADMIN_GROUP)  # the first profile on a fresh system administers it
     ensure_groups(groups)
+    user = username_for(name)
     run('useradd', '-m', '-c', name, '-G', ','.join(groups), '-s', '/bin/bash', user)
     try:
         if password is None:
