@@ -516,6 +516,9 @@
         } }, { t: 'Back', dn: 1, f: dgClose }
       ] });
   };
+  // Replace the simulator's button handler, which captured its original createUser.
+  $('#ncr').onclick = createUser;
+  $('#nn')._enter = $('#np')._enter = createUser;
 
   // Login: keep the design's welcome, then hand over to the user's session.
   const _login = login;
