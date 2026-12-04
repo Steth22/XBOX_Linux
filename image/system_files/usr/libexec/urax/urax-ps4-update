@@ -1,0 +1,218 @@
+#!/usr/bin/python3
+"""Install the changed UraxOS files from the PS4 release on the existing root filesystem."""
+import contextlib
+import gzip
+import hashlib
+import io
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import urllib.parse
+import urllib.request
+
+
+ROOT = Path('/')
+STATE = Path('/var/lib/urax/ps4-updates')
+RELEASE = 'https://github.com/Steth22/XBOX_Linux/releases/download/ps4-latest/'
+MANIFEST = 'uraxos-ps4-update.json'
+LIMIT = 32 * 1024 * 1024
+PREFIXES = ('usr/libexec/urax/', 'usr/share/uraxos/ui/', 'usr/share/icons/Urax/')
+FILES = ('usr/bin/urax-shell', 'usr/share/uraxos/image.env',
+         'etc/polkit-1/rules.d/49-uraxos-ps4-wifi.rules')
+
+
+def managed(path):
+    if not isinstance(path, str) or not re.fullmatch(r'[A-Za-z0-9_./+-]+', path):
+        return False
+    relative = PurePosixPath(path)
+    return (not relative.is_absolute() and '..' not in relative.parts and path == relative.as_posix()
+            and (path in FILES or path.startswith(PREFIXES)))
+
+
+class HttpsRelease(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        url = urllib.parse.urlsplit(newurl)
+        if url.scheme != 'https' or url.hostname not in (
+                'github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'):
+            raise ValueError('Unexpected update download host')
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def fetch(name, limit, offset=None, total=None):
+    headers = {'User-Agent': 'UraxOS-PS4-Update/1', 'Accept-Encoding': 'identity'}
+    if offset is not None:
+        end = offset + limit - 1
+        headers['Range'] = f'bytes={offset}-{end}'
+    request = urllib.request.Request(RELEASE + name, headers=headers)
+    with urllib.request.build_opener(HttpsRelease()).open(request, timeout=45) as response:
+        if offset is not None and (response.status != 206 or response.headers.get('Content-Range') !=
+                                   f'bytes {offset}-{end}/{total}'):
+            raise ValueError('The server did not return the requested update range')
+        data = response.read(limit + 1)
+    if len(data) > limit or (offset is not None and len(data) != limit):
+        raise ValueError('Wrong download length')
+    return data
+
+
+def manifest():
+    data = json.loads(fetch(MANIFEST, 1024 * 1024))
+    if data.get('format') != 1 or type(data.get('pack_size')) is not int or not 0 < data['pack_size'] <= 512 * 1024 * 1024:
+        raise ValueError('Unsupported update manifest')
+    version = data.get('version')
+    if not isinstance(version, str) or not re.fullmatch(r'[0-9a-f]{40}', version) or \
+            not isinstance(data.get('files'), list) or not data['files']:
+        raise ValueError('Incomplete update manifest')
+    offset = 0
+    seen = set()
+    for record in data['files']:
+        path = record['path']
+        size, compressed = record['size'], record['compressed']
+        if (not managed(path) or path in seen or record['offset'] != offset or
+                type(size) is not int or type(compressed) is not int or
+                not 0 <= size <= LIMIT or not 0 < compressed <= LIMIT or
+                record['mode'] not in (0o644, 0o755) or len(record['sha256']) != 64):
+            raise ValueError('Invalid update file')
+        seen.add(path)
+        offset += compressed
+    if offset != data['pack_size']:
+        raise ValueError('Update manifest and package disagree')
+    return data
+
+
+def target(relative):
+    if not managed(relative):
+        raise ValueError(f'Invalid update path: {relative}')
+    path = ROOT / relative
+    base = ROOT.resolve() / relative.split('/', 1)[0]
+    if path.is_symlink() or not path.parent.resolve().is_relative_to(base):
+        raise ValueError(f'Unexpected installed path: {relative}')
+    if path.exists() and not path.is_file():
+        raise ValueError(f'Unexpected installed file: {relative}')
+    return path
+
+
+def matches(path, record):
+    if not path.is_file() or path.stat().st_size != record['size'] or stat.S_IMODE(path.stat().st_mode) != record['mode']:
+        return False
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest() == record['sha256']
+
+
+def replace_file(source, path, mode):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, pending = tempfile.mkstemp(prefix='.urax-update-', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'wb') as output, source.open('rb') as incoming:
+            shutil.copyfileobj(incoming, output)
+            os.fchmod(output.fileno(), mode)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(pending, path)
+    finally:
+        Path(pending).unlink(missing_ok=True)
+
+
+def store_json(path, data):
+    temp = path.with_suffix('.new')
+    with temp.open('w') as stream:
+        json.dump(data, stream)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temp, path)
+
+
+def recover():
+    journal = STATE / 'journal.json'
+    if not journal.exists():
+        return
+    items = json.loads(journal.read_text())
+    for index, entry in reversed(list(enumerate(items))):
+        path = target(entry['path'])
+        if entry['old_mode'] is None:
+            path.unlink(missing_ok=True)
+        else:
+            replace_file(STATE / f'old-{index}', path, entry['old_mode'])
+    os.sync()
+    journal.unlink()
+    os.sync()
+
+
+def apply(data, changed):
+    with tempfile.TemporaryDirectory(dir=STATE, prefix='incoming-') as name:
+        stage = Path(name)
+        records = []
+        for index, entry in enumerate(changed):
+            payload = fetch(f"uraxos-ps4-update-{data['version']}.pack", entry['compressed'], entry['offset'], data['pack_size'])
+            with gzip.GzipFile(fileobj=io.BytesIO(payload)) as stream:
+                content = stream.read(entry['size'] + 1)
+            path = stage / str(index)
+            path.write_bytes(content)
+            if len(content) != entry['size'] or hashlib.sha256(content).hexdigest() != entry['sha256']:
+                raise ValueError('An update file did not match its checksum')
+            live = target(entry['path'])
+            previous = stat.S_IMODE(live.stat().st_mode) if live.is_file() else None
+            records.append({'path': entry['path'], 'old_mode': previous})
+            if previous is not None:
+                shutil.copyfile(live, STATE / f'old-{index}')
+        store_json(STATE / 'journal.json', records)
+        os.sync()
+        try:
+            for index, entry in enumerate(changed):
+                replace_file(stage / str(index), target(entry['path']), entry['mode'])
+            os.sync()
+        except Exception:
+            recover()
+            raise
+        (STATE / 'journal.json').unlink()
+        os.sync()
+        for index in range(len(changed)):
+            (STATE / f'old-{index}').unlink(missing_ok=True)
+
+
+def main(action):
+    if (ROOT / 'etc/uraxos/platform').read_text().strip() != 'ps4':
+        raise ValueError('This updater works on the PS4 version of UraxOS')
+    if action not in ('check', 'apply', 'restart', 'recover'):
+        raise ValueError('Unsupported update action')
+    with contextlib.ExitStack() as stack:
+        if action != 'check':
+            import fcntl
+
+            if os.geteuid() != 0:
+                raise PermissionError('Use an administrator account')
+            STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+            lock = stack.enter_context((STATE / 'lock').open('a'))
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            recover()
+        if action == 'recover':
+            return {}
+        if action == 'restart':
+            result = subprocess.run(['systemctl', 'show', '--property=LoadState', '--value', 'soft-reboot.target'],
+                                    capture_output=True, text=True, timeout=10, check=True)
+            if result.stdout.strip() != 'loaded':
+                raise ValueError('Restart inside UraxOS is unavailable on this installation')
+            subprocess.run(['systemctl', 'soft-reboot'], timeout=15, check=True)
+            return {}
+        data = manifest()
+        changed = [item for item in data['files'] if not matches(target(item['path']), item)]
+        if action == 'apply' and changed:
+            apply(data, changed)
+        return {'available': bool(changed), 'files': len(changed), 'bytes': sum(item['compressed'] for item in changed),
+                'version': data['version']}
+
+
+if __name__ == '__main__':
+    try:
+        print(json.dumps({'ok': True, 'result': main(sys.argv[1])}))
+    except (OSError, ValueError, KeyError, TypeError, IndexError, subprocess.SubprocessError) as error:
+        print(json.dumps({'ok': False, 'error': str(error)}))
+        sys.exit(1)

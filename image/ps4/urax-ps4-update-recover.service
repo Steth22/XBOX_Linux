@@ -1,0 +1,8 @@
+[Unit]
+Description=Recover an interrupted UraxOS PS4 update
+ConditionPathExists=/var/lib/urax/ps4-updates/journal.json
+Before=greetd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/urax/urax-ps4-update recover

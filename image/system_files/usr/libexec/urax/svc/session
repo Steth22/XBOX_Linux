@@ -21,34 +21,56 @@ SESSION_CMD = ['/usr/bin/startplasma-wayland']
 PREFS = Path.home() / '.config' / 'uraxos' / 'prefs.json'
 
 
+def read_exact(stream: socket.socket, length: int) -> bytes:
+    data = bytearray()
+    while len(data) < length:
+        chunk = stream.recv(length - len(data))
+        if not chunk:
+            raise ConnectionError('The sign-in service closed the connection')
+        data.extend(chunk)
+    return bytes(data)
+
+
 def greetd(msg: dict) -> dict:
     """greetd IPC: 4-byte native-endian length + JSON, both ways."""
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(15)
         s.connect(os.environ['GREETD_SOCK'])
         data = json.dumps(msg).encode()
         s.sendall(struct.pack('=I', len(data)) + data)
-        n = struct.unpack('=I', s.recv(4))[0]
-        buf = b''
-        while len(buf) < n:
-            buf += s.recv(n - len(buf))
-        return json.loads(buf)
+        n = struct.unpack('=I', read_exact(s, 4))[0]
+        if not 0 < n <= 65536:
+            raise ValueError('Invalid reply from the sign-in service')
+        return json.loads(read_exact(s, n))
+
+
+def cancel_login() -> None:
+    try:
+        greetd({'type': 'cancel_session'})
+    except (OSError, ValueError):
+        pass  # Keep the error that caused the sign-in to fail.
 
 
 def login(user: str, password: str = '') -> dict:
     if 'GREETD_SOCK' not in os.environ:
         return {'ok': False, 'error': 'not running as the greeter'}
-    r = greetd({'type': 'create_session', 'username': user})
-    # UraxOS profiles have no Linux password: answer the prompt empty. Accounts made by an
-    # installer have one: the picker asked for it and passes it here.
-    while r.get('type') == 'auth_message':
-        secret = r.get('auth_message_type') in ('secret', 'visible')
-        r = greetd({'type': 'post_auth_message_response', 'response': password if secret else None})
-    if r.get('type') != 'success':
-        greetd({'type': 'cancel_session'})
-        return {'ok': False, 'error': r.get('description', 'login failed')}
-    r = greetd({'type': 'start_session', 'cmd': SESSION_CMD, 'env': []})
-    if r.get('type') != 'success':
-        return {'ok': False, 'error': r.get('description', 'could not start session')}
+    try:
+        r = greetd({'type': 'create_session', 'username': user})
+        # UraxOS profiles use an empty Linux password. A profile created by an installer
+        # can supply its Linux password from the picker.
+        while r.get('type') == 'auth_message':
+            prompt = r.get('auth_message_type') in ('secret', 'visible')
+            r = greetd({'type': 'post_auth_message_response', 'response': password if prompt else None})
+        if r.get('type') != 'success':
+            cancel_login()
+            return {'ok': False, 'error': r.get('description', 'login failed')}
+        r = greetd({'type': 'start_session', 'cmd': SESSION_CMD, 'env': []})
+        if r.get('type') != 'success':
+            cancel_login()
+            return {'ok': False, 'error': r.get('description', 'could not start session')}
+    except (OSError, ValueError):
+        cancel_login()
+        return {'ok': False, 'error': 'Could not reach the sign-in service. Try again.'}
     return {'ok': True}  # greetd ends the greeter; the session starts
 
 

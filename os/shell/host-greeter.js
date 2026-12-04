@@ -212,7 +212,7 @@
     return U.svc('accounts', { op: 'list' }).then(r => {
       if (!r.ok) { toast('Profiles unavailable'); return; }
       accounts = r.result.filter(a => !a.guest);
-      users.splice(0, users.length, ...accounts.map(a => ({ n: a.name, c: AVC[a.color % AVC.length], pin: a.has_pin ? '****' : '', user: a.user, password: a.password, photo: a.photo, fingerprint: a.fingerprint })));
+      users.splice(0, users.length, ...accounts.map(a => ({ n: a.name, c: AVC[a.color % AVC.length], pin: a.has_pin ? '****' : '', user: a.user, password: a.password, photo: a.photo, fingerprint: a.fingerprint, admin: a.admin })));
     });
   }
 
@@ -246,7 +246,8 @@
   function firstRun() {
     setS('users');
     dgOpen({ t: 'Welcome to UraxOS', x: "Let's get you set up. It takes a minute.", btns: [
-      { t: 'Start', f() { dgClose(); setTimeout(netStep, 250); } }] });
+      { t: 'Create administrator profile', f() { dgClose(); setTimeout(openNew, 220); } },
+      { t: 'Set up network', f() { dgClose(); setTimeout(netStep, 250); } }] });
   }
   function netStep(rescan) {
     U.net(o => {
@@ -296,6 +297,13 @@
   const _uDraw = uDraw;
   uDraw = function () {
     _uDraw();
+    document.querySelectorAll('#ul .ui').forEach((card, i) => {
+      if (users[i] && users[i].admin) {
+        const label = document.createElement('small');
+        label.textContent = 'Administrator';
+        card.appendChild(label);
+      }
+    });
     document.querySelectorAll('#ul .ui .ua').forEach((el, i) => {
       const u = users[i];
       if (u && u.photo) { el.style.background = photoUrl(u.photo); el.textContent = ''; }
@@ -367,6 +375,7 @@
     const pinUser = it.k === 'u' && it.u.pin;
     w.innerHTML = '<div class="wc"><div class="wa" style="' + avStyle(it.k === 'u' ? it.u : null) + '">' + (it.k === 'u' && !it.u.photo ? esc2(ini(it.u)) : it.k === 'n' ? '+' : '') + '</div>'
       + '<div class="wn">' + esc2(name) + '</div>'
+      + (it.k === 'u' && it.u.admin ? '<div>Administrator</div>' : '')
       + (pinUser ? '<div class="wp"><input id="wpin" type="password" inputmode="numeric" maxlength="4" placeholder="PIN" autocomplete="off"></div>'
         : '<button class="wb" id="wgo">' + (it.k === 'n' ? 'Create' : 'Sign in') + '</button>')
       + '<div class="wm" id="wmsg"></div></div>'
@@ -384,21 +393,24 @@
     const pin = document.getElementById('wpin');
     if (pin) {
       setTimeout(() => pin.focus(), 30);
+      let pending = false;
+      const verify = async () => {
+        if (pending || !/^\d{4}$/.test(pin.value) || !pin.isConnected) return;
+        pending = pin.readOnly = true;
+        const result = await checkPin(it.u.user, pin.value);
+        if (!pin.isConnected || !WINLOOK || $('#boot').dataset.s !== 'users') return;
+        if (result.ok) { login(it.u); return; }
+        pending = pin.readOnly = false;
+        const message = document.getElementById('wmsg');
+        message.textContent = result.message;
+        message.classList.remove('uxbounce'); void message.offsetWidth; message.classList.add('uxbounce');
+        pin.value = '';
+      };
+      pin.oninput = () => { pin.value = pin.value.replace(/\D/g, ''); verify(); };
       pin.onkeydown = e => {
         e.stopPropagation();
-        if (e.key === 'Escape') { pin.value = ''; return; }
-        setTimeout(() => {
-          if (pin.value.length !== 4) return;
-          const v = pin.value;
-          U.svc('accounts', { op: 'verify_pin', user: it.u.user, pin: v }).then(r => {
-            const res = (r.ok && r.result) || {};
-            if (res.ok) { login(it.u); return; }
-            const m = document.getElementById('wmsg');
-            m.textContent = res.locked_for > 0 ? 'Too many tries. Wait ' + res.locked_for + ' s' : 'Wrong PIN';
-            m.classList.remove('uxbounce'); void m.offsetWidth; m.classList.add('uxbounce');
-            pin.value = '';
-          });
-        }, 0);
+        if (e.key === 'Escape' && !pending) pin.value = '';
+        if (e.key === 'Enter') { e.preventDefault(); verify(); }
       };
     }
     document.getElementById('wpwr').onclick = e => {
@@ -420,6 +432,7 @@
   // Fingerprint: on the PIN screen, a finger on the reader signs in too.
   const _uOk = uOk;
   uOk = function () {
+    pinRequest = null;
     _uOk();
     const it = items()[us];
     if (!it || it.k !== 'u') return;
@@ -432,20 +445,37 @@
   };
 
   // PIN: checked by the service (argon2id + lockout), never in the page.
-  pDigit = function (d) {
-    if (pbuf.length >= 4) return;
+  let pinRequest = null;
+  async function checkPin(user, pin) {
+    try {
+      const reply = await U.svc('accounts', { op: 'verify_pin', user, pin });
+      if (reply.ok && reply.result) {
+        const result = reply.result;
+        return { ok: result.ok, message: result.locked_for > 0 ? 'Too many tries. Wait ' + result.locked_for + ' s' : 'Wrong PIN' };
+      }
+    } catch (_) {
+      // A service error and a rejected PIN are separate outcomes.
+    }
+    return { ok: false, message: 'Could not check the PIN. Try again.' };
+  }
+  pDigit = async function (d) {
+    if (pbuf.length >= 4 || pinRequest || !/^\d$/.test(d)) return;
     pbuf += d;
     pDraw();
     if (pbuf.length < 4) return;
-    U.svc('accounts', { op: 'verify_pin', user: pfor.user, pin: pbuf }).then(r => {
-      const res = r.ok ? r.result : { ok: false, locked_for: 0 };
-      if (res.ok) { login(pfor); return; }
-      const pm = $('#pm');
-      pm.textContent = res.locked_for > 0 ? 'Too many tries. Wait ' + res.locked_for + ' s' : 'Wrong PIN';
-      pm.classList.remove('uxbounce'); void pm.offsetWidth; pm.classList.add('uxbounce');
-      $('#pd').classList.remove('shk'); void $('#pd').offsetWidth; $('#pd').classList.add('shk');
-      pbuf = ''; setTimeout(pDraw, 350);
-    });
+    const request = { profile: pfor, pin: pbuf };
+    pinRequest = request;
+    const result = await checkPin(request.profile.user, request.pin);
+    if (pinRequest !== request) return;
+    pinRequest = null;
+    if ($('#boot').dataset.s !== 'pin' || pfor !== request.profile) return;
+    if (pbuf !== request.pin) return;
+    if (result.ok) { login(request.profile); return; }
+    const pm = $('#pm');
+    pm.textContent = result.message;
+    pm.classList.remove('uxbounce'); void pm.offsetWidth; pm.classList.add('uxbounce');
+    $('#pd').classList.remove('shk'); void $('#pd').offsetWidth; $('#pd').classList.add('shk');
+    pbuf = ''; setTimeout(pDraw, 350);
   };
 
   // New user: same checks as the design, then a real Linux profile.
@@ -466,7 +496,9 @@
 
   // Login: keep the design's welcome, then hand over to the user's session.
   const _login = login;
+  let signingIn = false;
   login = async function (u, password) {
+    if (signingIn) return;
     // Accounts made by an installer have a Linux password: ask for it first.
     if (u.password && password == null) {
       dgOpen({ t: u.n, x: 'Enter the password for this account', input: { ph: 'Password', pw: 1 }, btns: [
@@ -474,14 +506,22 @@
         { t: 'Back', dn: 1, f() { dgClose(); } }] });
       return;
     }
-    let name = u.user;
-    if (u.guest) {
-      const r = await U.svc('accounts', { op: 'guest_start' });
-      if (!r.ok) { toast('Guest is unavailable'); return; }
-      name = r.result.user;
+    signingIn = true;
+    try {
+      let name = u.user;
+      if (u.guest) {
+        const guest = await U.svc('accounts', { op: 'guest_start' });
+        if (!guest.ok) throw new Error(guest.error || 'Guest is unavailable');
+        name = guest.result.user;
+      }
+      const result = await U.svc('session', { op: 'login', user: name, password: password || '' });
+      if (!result.ok) throw new Error(result.error || 'Try signing in again.');
+      _login(u);
+    } catch (error) {
+      showUsers();
+      dgOpen({ t: 'Could not sign in', x: esc2(error.message || 'Try signing in again.'), btns: [{ t: 'Back', f: dgClose }] });
+    } finally {
+      signingIn = false;
     }
-    _login(u);
-    const r = await U.svc('session', { op: 'login', user: name, password: password || '' });
-    if (!r.ok) { toast('Could not sign in: ' + (r.error || 'unknown error')); setTimeout(switchUser, 1500); }
   };
 })();

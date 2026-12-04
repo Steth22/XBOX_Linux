@@ -142,17 +142,25 @@ def profiles() -> list:
             'photo': next((str(p) for p in Path('/var/lib/urax/avatars').glob(f'{pw.pw_name}.*')), None),
             'fingerprint': any(Path('/var/lib/fprint', pw.pw_name).glob('*')) if Path('/var/lib/fprint', pw.pw_name).exists() else False,
             'guest': pw.pw_name == GUEST_USER,
+            'admin': pw.pw_name != GUEST_USER and in_admin_group(pw),
         })
     return out
 
 
 # ---------- permission helpers ----------
 
+def in_admin_group(account) -> bool:
+    try:
+        group = grp.getgrnam(ADMIN_GROUP)
+    except KeyError:
+        return False
+    return account.pw_gid == group.gr_gid or account.pw_name in group.gr_mem
+
+
 def is_admin(uid: int) -> bool:
     if uid == 0:
         return True
-    name = pwd.getpwuid(uid).pw_name
-    return name in grp.getgrnam(ADMIN_GROUP).gr_mem
+    return in_admin_group(pwd.getpwuid(uid))
 
 
 def require_admin(uid: int) -> None:
@@ -174,8 +182,7 @@ def require_admin_or_greeter(uid: int) -> None:
 
 
 def has_admin_profile() -> bool:
-    admins = set(grp.getgrnam(ADMIN_GROUP).gr_mem)
-    return any(p['user'] in admins for p in profiles() if not p['guest'])
+    return any(p['admin'] for p in profiles())
 
 
 def require_self_or_admin(uid: int, user: str) -> None:
@@ -238,6 +245,9 @@ def op_create(uid, req):
     name = clean_name(req.get('name'))
     color = int(req.get('color', 0)) % COLOR_COUNT
     pin = req.get('pin')
+    meta = {'name': name, 'color': color, 'created': int(time.time())}
+    if pin is not None:
+        meta['pin'] = _hasher.hash(clean_pin(pin))
     user = username_for(name)
     groups = list(PROFILE_GROUPS)
     if not has_admin_profile():
@@ -245,9 +255,6 @@ def op_create(uid, req):
     ensure_groups(groups)
     run('useradd', '-m', '-c', name, '-G', ','.join(groups), '-s', '/bin/bash', user)
     run('passwd', '-d', user)  # profile picker + PIN is the lock; no Linux password
-    meta = {'name': name, 'color': color, 'created': int(time.time())}
-    if pin is not None:
-        meta['pin'] = _hasher.hash(clean_pin(pin))
     save_meta(user, meta)
     return {'user': user}
 

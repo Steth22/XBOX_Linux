@@ -26,6 +26,14 @@ mkdir -p "$R/etc/uraxos"
 echo "ps4" > "$R/etc/uraxos/platform"
 install -D -m 0644 "$(dirname -- "$0")/49-uraxos-ps4-wifi.rules" \
     "$R/etc/polkit-1/rules.d/49-uraxos-ps4-wifi.rules"
+install -D -m 0644 "$(dirname -- "$0")/49-uraxos-ps4-update.rules" \
+    "$R/etc/polkit-1/rules.d/49-uraxos-ps4-update.rules"
+chmod 0755 "$R/usr/libexec/urax/urax-ps4-update"
+install -D -m 0644 "$(dirname -- "$0")/urax-ps4-update-recover.service" \
+    "$R/usr/lib/systemd/system/urax-ps4-update-recover.service"
+install -d "$R/etc/systemd/system/greetd.service.requires"
+ln -sfn /usr/lib/systemd/system/urax-ps4-update-recover.service \
+    "$R/etc/systemd/system/greetd.service.requires/urax-ps4-update-recover.service"
 
 # --- Not an ostree/bootc system on the PS4 ---------------------------------------------
 # /home and friends are symlinks into /var on bootc; tmpfiles creates the targets, but make

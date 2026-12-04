@@ -1,0 +1,7 @@
+// The PS4 greeter does not always have a logind seat. Use the existing administrator group.
+polkit.addRule(function (action, subject) {
+  if (action.id === "org.freedesktop.policykit.exec" &&
+      action.lookup("program") === "/usr/libexec/urax/urax-ps4-update") {
+    return subject.isInGroup("wheel") ? polkit.Result.YES : polkit.Result.NO;
+  }
+});

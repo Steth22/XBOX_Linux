@@ -468,9 +468,49 @@
 
   // Updates: version, check, download, channel, roll back (administrator profile only).
   let UPD = null;
-  st('update-status').then(r => { if (r.ok) { UPD = r.result; put({ chan: UPD.channel === 'beta' ? 'Beta' : 'Release', autoupd: UPD.auto }); redraw(); } });
+  const readUpdateStatus = () => st('update-status').then(r => {
+    if (r.ok) { UPD = r.result; put({ chan: UPD.channel === 'beta' ? 'Beta' : 'Release', autoupd: UPD.auto }); redraw(); }
+  });
+  readUpdateStatus();
   const upd = (action, value, msg) => { toast(msg); return st('update', { action, value }); };
-  cat('Updates').r = () => [inf('Version', 'UraxOS ' + (UPD ? UPD.version : '…')),
+  let ps4Update = null, ps4UpdateBusy = false, ps4RestartReady = false;
+  async function ps4UpdateAction(action) {
+    if (ps4UpdateBusy) return;
+    ps4UpdateBusy = true;
+    redraw();
+    try {
+      const reply = await upd(action, null, action === 'apply' ? 'Installing changed files…' : action === 'restart' ? 'Restarting UraxOS…' : 'Checking for updates…');
+      if (!reply.ok) { toast(reply.error || 'Update failed'); return; }
+      if (action === 'check') {
+        ps4Update = reply.result;
+        toast(ps4Update.available ? 'An update is available' : 'UraxOS is up to date');
+      } else if (action === 'apply') {
+        ps4RestartReady = reply.result.files > 0;
+        ps4Update = null;
+        toast(ps4RestartReady ? 'Update installed. Restart UraxOS to finish.' : 'UraxOS is up to date');
+        readUpdateStatus();
+      }
+    } catch (_) {
+      toast('The PS4 update service did not respond');
+    } finally {
+      ps4UpdateBusy = false;
+      redraw();
+    }
+  }
+  function ps4UpdateRows() {
+    const rows = [inf('Version', 'UraxOS ' + UPD.version)];
+    if (ps4UpdateBusy) return rows.concat([inf('Update', 'Working…')]);
+    rows.push(ac('Check for updates', () => ps4UpdateAction('check')));
+    if (ps4Update && ps4Update.available) {
+      const amount = ps4Update.bytes < 1048576 ? Math.ceil(ps4Update.bytes / 1024) + ' KB' : (ps4Update.bytes / 1048576).toFixed(1) + ' MB';
+      rows.push(inf('Download size', amount), ac('Download and install update', () => ps4UpdateAction('apply')));
+    }
+    if (ps4RestartReady) rows.push(ac('Restart UraxOS', () => dgOpen({ t: 'Restart UraxOS?', x: 'Open apps and games will close.', btns: [
+      { t: 'Restart', f() { dgClose(); ps4UpdateAction('restart'); } }, { t: 'Cancel', dn: 1, f: dgClose }
+    ] })));
+    return rows;
+  }
+  cat('Updates').r = () => !UPD ? [inf('Version', 'Reading update information…')] : UPD.ps4 ? ps4UpdateRows() : [inf('Version', 'UraxOS ' + UPD.version),
     ac('Check for updates', () => upd('check', null, 'Checking…').then(r => toast(!r.ok ? (r.error || 'Could not check for updates') : r.result && r.result.available ? 'An update is available' : 'UraxOS is up to date'))),
     ac('Download update now', () => upd('apply', null, 'Downloading the update…').then(r => toast(r.ok ? 'Update ready. It is used after a restart' : 'Only the administrator profile can update'))),
     tg('Auto update', 'autoupd'), se('Update channel', 'chan', ['Release', 'Beta']),

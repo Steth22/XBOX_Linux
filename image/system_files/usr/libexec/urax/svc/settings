@@ -171,6 +171,14 @@ def storage():
 # ---------- updates (urax-update; admins only, see polkit rule) ----------
 
 UPDATE_JSON = Path('/run/uraxos/update.json')
+PS4_UPDATER = '/usr/libexec/urax/urax-ps4-update'
+
+
+def is_ps4():
+    try:
+        return Path('/etc/uraxos/platform').read_text().strip() == 'ps4'
+    except FileNotFoundError:
+        return False
 
 
 def last_check():
@@ -185,10 +193,19 @@ def update_status():
     # bootc needs root; the channel comes from the last root check (urax-update-check.service).
     chan = last_check().get('channel') or env.get('URAX_DEFAULT_CHANNEL', 'release')
     auto = Path('/etc/uraxos/auto-update').exists()
-    return ok({'version': env.get('URAX_VERSION', '?'), 'channel': chan, 'auto': auto})
+    return ok({'version': env.get('URAX_VERSION', '?'), 'channel': chan, 'auto': auto, 'ps4': is_ps4()})
 
 
 def update(action, value):
+    if is_ps4():
+        if action not in ('check', 'apply', 'restart'):
+            return {'ok': False, 'error': 'This update action is unavailable on PS4'}
+        command = [PS4_UPDATER, action] if action == 'check' else ['pkexec', PS4_UPDATER, action]
+        code, out = sh(*command, timeout=1800 if action == 'apply' else 60)
+        try:
+            return json.loads(out)
+        except (ValueError, TypeError):
+            return {'ok': False, 'error': 'An administrator is required' if code in (126, 127) else 'The update service did not respond'}
     if action not in ('check', 'apply', 'rollback', 'channel', 'auto'):
         return {'ok': False, 'error': 'bad action'}
     if action == 'check':
