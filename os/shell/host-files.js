@@ -247,9 +247,9 @@
         if (st.loc === 'pc' || inTrash()) return;
         // The clipboard is shared with the desktop and the other Files windows.
         fsv('clip-get').then(r => {
-          const c = (r.ok && r.result) || clip;
+          const c = r.ok ? r.result : null;
           if (!c) { toast('Nothing to paste'); return; }
-          pasteInto(st.loc, c.mode, c.paths, () => { if (c.mode === 'cut') { clip = null; fsv('clip-clear'); } });
+          pasteInto(st.loc, c.mode, c.paths, () => { if (c.mode === 'cut') { clip = null; fsv('clip-clear', { token: c.token }); } });
         });
       }
       else if (a === 'zip') { if (!s.length || inTrash()) return; toast('Compressing…'); fsv('compress', { paths, dir: st.loc }).then(r => { if (r.ok) { toast('Created ' + base(r.result)); st.sel.clear(); st.sel.add(r.result); } done(r); }); }
@@ -271,13 +271,15 @@
     }
     // Windows-style keys inside the window.
     addEventListener('keydown', e => {
-      if (!w || dgOn || (e.target.closest && e.target.closest('input,textarea'))) return;
+      if (!w || dgOn || e.defaultPrevented || e.isComposing ||
+          (e.target.closest && e.target.closest('input,textarea,[contenteditable]:not([contenteditable="false"])'))) return;
       const k = e.key.toLowerCase(), c = e.ctrlKey || e.metaKey;
       const m = c && k === 'c' ? 'copy' : c && k === 'x' ? 'cut' : c && k === 'v' ? 'paste' : c && k === 'a' ? 'selall'
         : k === 'delete' ? 'del' : k === 'f2' ? 'ren' : k === 'f5' ? 'ref' : k === 'enter' ? 'open' : k === 'backspace' ? 'back' : e.altKey && k === 'arrowup' ? 'up'
         : e.altKey && k === 'arrowleft' ? 'back' : e.altKey && k === 'arrowright' ? 'fwd' : null;
       if (!m) return;
-      e.preventDefault(); e.stopPropagation(); act(m);
+      e.preventDefault(); e.stopPropagation();
+      if (!e.repeat) act(m);
     }, true);
     return w;
   };

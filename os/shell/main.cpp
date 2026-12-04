@@ -4,9 +4,11 @@
 //   urax-shell --desktop  PC Mode desktop: wallpaper/icons below windows, taskbar above (layer-shell)
 //   urax-shell --dev      run in a window and quit instead of powering off (for development)
 #include "bridge.h"
+#include "desktoppad.h"
 #include "windows.h"
 #include <LayerShellQt/Window>
 #include <QScreen>
+#include <QShortcut>
 #include <QRegion>
 #include <QWindow>
 #include <QApplication>
@@ -188,6 +190,14 @@ int main(int argc, char *argv[]) {
   if (desktop) {
     const QSize scr = app.primaryScreen()->size();
     auto *desk = makeView("desk"), *bar = makeView("bar");
+    auto *pad = new DesktopPad(tracker, bar);
+    bar->bridge->setDesktopPad(pad);
+    QObject::connect(pad, &DesktopPad::startMenuRequested, bar, [bar] {
+      if (!bar->isVisible()) return;
+      bar->activateWindow();
+      bar->setFocus();
+      bar->page()->runJavaScript("window.uxCommand && window.uxCommand('start')");
+    });
     desk->winId();
     bar->winId();
     if (auto *ls = LayerShellQt::Window::get(desk->windowHandle())) {
@@ -220,11 +230,11 @@ int main(int argc, char *argv[]) {
       bar->windowHandle()->setMask(QRegion(0, size.height() - 48, size.width(), 48));
     };
     QObject::connect(app.primaryScreen(), &QScreen::geometryChanged, bar, [fitToScreen](const QRect &g) { fitToScreen(g.size()); });
-    // Console Mode is a fullscreen window; the taskbar (top layer) must not float over it.
+    // Keep the taskbar out of fullscreen applications and Console Mode.
     QObject::connect(tracker, &WindowTracker::changed, bar, [tracker, bar, fitToScreen] {
-      const bool console = tracker->hasVisible("uraxos-shell");
-      if (console == bar->isHidden()) return;
-      if (console) bar->hide();
+      const bool hideBar = tracker->hasVisible("uraxos-shell") || tracker->hasActiveFullscreen();
+      if (hideBar == bar->isHidden()) return;
+      if (hideBar) bar->hide();
       else {
         fitToScreen(qApp->primaryScreen()->size());
         bar->show();
@@ -239,6 +249,11 @@ int main(int argc, char *argv[]) {
     static const QHash<QString, QString> titles = {{"settings", "Settings"}, {"files", "Files"}, {"taskmgr", "Task Manager"}, {"store", "Urax Store"},
                                                    {"calc", "Calculator"}, {"notes", "Text Editor"}, {"photos", "Photos"}};
     view->setWindowTitle(titles.value(winName, "UraxOS"));
+    auto *fullscreen = new QShortcut(QKeySequence(Qt::Key_F11), view);
+    fullscreen->setAutoRepeat(false);
+    QObject::connect(fullscreen, &QShortcut::activated, view, [view] {
+      view->setWindowState(view->windowState() ^ Qt::WindowFullScreen);
+    });
     static const QHash<QString, QSize> sizes = {{"calc", QSize(400, 600)}, {"notes", QSize(900, 640)}, {"photos", QSize(1100, 720)}};
     view->resize(sizes.value(winName, QSize(1280, 760)));
     view->show();

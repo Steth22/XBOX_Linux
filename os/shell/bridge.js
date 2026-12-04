@@ -49,7 +49,12 @@
     winToggle: id => call('winToggle', [id]),
     winActivate: id => call('winActivate', [id]),
     winMinimize: id => call('winMinimize', [id]),
+    winMaximize: id => call('winMaximize', [id]),
+    winFullscreen: id => call('winFullscreen', [id]),
     winClose: id => call('winClose', [id]),
+    controllerStatus: cb => call('controllerStatus', [], cb),
+    setController: enabled => call('setController', [!!enabled]),
+    onController: cb => { window.__uraxController = cb; },
     showDesktop: on => call('showDesktop', [!!on]),
     setInput: rects => call('setInput', [JSON.stringify(rects)]),
     setExclusive: px => call('setExclusive', [Math.round(px)]),
@@ -63,6 +68,7 @@
       api = ch.objects.sys;
       api.altF4.connect(() => window.__uraxAltF4 && window.__uraxAltF4());
       if (api.windowsChanged) api.windowsChanged.connect(() => window.__uraxWin && window.__uraxWin());
+      if (api.controllerChanged) api.controllerChanged.connect(status => window.__uraxController?.(status));
       if (api.reply) api.reply.connect((id, text) => {
         const cb = waiting.get(id);
         if (!cb) return;

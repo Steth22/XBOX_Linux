@@ -73,10 +73,18 @@ jobs:
       - name: Verify PS4 profile authentication
         run: sudo unshare --mount --propagation private bash image/ps4/check-greetd-auth.sh /mnt/rootfs image/ps4/check-greetd-auth.py
 
-      - name: Pack and split
+      - name: Publish the incremental update
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p out
           sudo python3 image/ps4/build-update.py /mnt/rootfs "$GITHUB_WORKSPACE/out" "$GITHUB_SHA"
+          gh release view ps4-latest >/dev/null 2>&1 || gh release create ps4-latest --prerelease --title "UraxOS for PS4 (latest)" --notes "PS4 root filesystem"
+          gh release upload ps4-latest "out/uraxos-ps4-update-$GITHUB_SHA.pack" --clobber
+          gh release upload ps4-latest out/uraxos-ps4-update.json --clobber
+
+      - name: Pack and split
+        run: |
           cd /mnt/rootfs
           sudo tar --numeric-owner --xattrs --acls -cf - . | xz -T0 -6 > "$GITHUB_WORKSPACE/out/uraxos-ps4-rootfs.tar.xz"
           cd "$GITHUB_WORKSPACE/out"
@@ -89,11 +97,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view ps4-latest >/dev/null 2>&1 || gh release create ps4-latest --prerelease --title "UraxOS for PS4 (latest)" --notes "PS4 root filesystem"
           gh release upload ps4-latest out/uraxos-ps4-rootfs.tar.xz.* --clobber
           for a in $(gh release view ps4-latest --json assets --jq '.assets[].name | select(test("^uraxos-ps4-rootfs[.]tar[.]xz[.]part[0-9]+$"))'); do
             [ -f "out/$a" ] || gh release delete-asset ps4-latest "$a" -y
           done
-          gh release upload ps4-latest "out/uraxos-ps4-update-$GITHUB_SHA.pack" --clobber
-          gh release upload ps4-latest out/uraxos-ps4-update.json --clobber
           gh release edit ps4-latest --notes "Built from ${{ github.sha }} (${{ inputs.channel || 'beta' }} image). Join the parts: UraxOS-PS4.ps1 does it."

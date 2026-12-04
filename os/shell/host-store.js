@@ -69,7 +69,8 @@
       i.onkeydown = e => e.stopPropagation();
       w.body.querySelectorAll('[data-k]').forEach(b => b.onclick = () => {
         const id = b.dataset.k, on = !!inst[id];
-        const go = () => sv(on ? 'remove' : 'install', { id }).then(r => { if (!r.ok) { toast(r.error); return; } jobs[id] = { pct: 0 }; draw(); });
+        const name = L.find(s => s.id === id)?.n;
+        const go = () => sv(on ? 'remove' : 'install', { id, name }).then(r => { if (!r.ok) { toast(r.error); return; } jobs[id] = { pct: 0 }; draw(); });
         if (on) dgOpen({ t: 'Uninstall?', x: 'Remove this app? Its settings stay in your profile.', btns: [{ t: 'Uninstall', f() { dgClose(); go(); } }, { t: 'Cancel', dn: 1, f() { dgClose(); } }] });
         else go();
       });

@@ -8,12 +8,14 @@
 
 class QWidget;
 class WindowTracker;
+class DesktopPad;
 
 class Bridge : public QObject {
   Q_OBJECT
 public:
   explicit Bridge(QWidget *window, QObject *parent = nullptr);
   void setTracker(WindowTracker *t);
+  void setDesktopPad(DesktopPad *pad);
   static QJsonObject systemInfo();
 
 public slots:
@@ -41,7 +43,11 @@ public slots:
   void winToggle(const QString &id);
   void winActivate(const QString &id);
   void winMinimize(const QString &id);
+  void winMaximize(const QString &id);
+  void winFullscreen(const QString &id);
   void winClose(const QString &id);
+  QString controllerStatus() const;
+  void setController(bool enabled);
   void showDesktop(bool on);
   void setInput(const QString &rectsJson);      // clickable areas of this surface (CSS px)
   void setExclusive(int px);                    // space reserved at the bottom (taskbar)
@@ -54,6 +60,7 @@ public slots:
 signals:
   void altF4();
   void windowsChanged();
+  void controllerChanged(const QString &status);
   void svcReply(int id, const QString &json);
   void reply(int id, const QString &text);
   void launchFailed(const QString &why);
@@ -61,6 +68,7 @@ signals:
 private:
   QWidget *m_window;
   WindowTracker *m_tracker = nullptr;
+  DesktopPad *m_desktopPad = nullptr;
   QString run(const QString &program, const QStringList &args, int timeoutMs = 8000);
   // Run a program without blocking; done(exitCode, stdout, stderr, timedOut).
   void runAsync(const QString &program, const QStringList &args, int timeoutMs,

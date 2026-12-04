@@ -207,7 +207,7 @@
     fsv('clip-get').then(r => {
       const c = r.ok && r.result;
       if (!c) { toast('Nothing to paste'); return; }
-      pasteInto(st.desk, c.mode, c.paths, () => { if (c.mode === 'cut') fsv('clip-clear'); });
+      pasteInto(st.desk, c.mode, c.paths, () => { if (c.mode === 'cut') fsv('clip-clear', { token: c.token }); });
     });
   }
   function emptyTrash() {
@@ -368,10 +368,22 @@
 
   // ---- keyboard (the desk surface takes keys when it is clicked) ----
   addEventListener('keydown', e => {
-    if (dgOn || st.ren || (e.target.closest && e.target.closest('input,textarea'))) return;
+    if (dgOn || st.ren || e.defaultPrevented || e.isComposing ||
+        (e.target.closest && e.target.closest('input,textarea,[contenteditable]:not([contenteditable="false"])'))) return;
     const k = e.key.toLowerCase(), c = e.ctrlKey || e.metaKey;
+    if (e.repeat && ((c && 'acvx'.includes(k) && k.length === 1) || ['delete', 'enter', 'f2'].includes(k))) {
+      e.preventDefault();
+      return;
+    }
     const one = st.sel.size === 1 ? byKey([...st.sel][0]) : null;
-    if (k === 'delete') trash(selFiles());
+    if (!c && !e.altKey && ['arrowleft', 'arrowright', 'arrowup', 'arrowdown'].includes(k)) {
+      const items = sorted(all());
+      const now = items.findIndex(item => st.sel.has(item.key));
+      const step = ['arrowleft', 'arrowup'].includes(k) ? -1 : 1;
+      const next = now < 0 ? 0 : Math.max(0, Math.min(items.length - 1, now + step));
+      if (items[next]) { st.sel = new Set([items[next].key]); pcIcons(); }
+    }
+    else if (k === 'delete') trash(selFiles());
     else if (k === 'f2' && one && one.f) { st.ren = one.key; pcIcons(); }
     else if (k === 'enter') [...st.sel].forEach(x => open(byKey(x)));
     else if (c && k === 'a') { st.sel = new Set(all().map(i => i.key)); pcIcons(); }

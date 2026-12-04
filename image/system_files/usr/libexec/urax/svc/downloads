@@ -3,18 +3,25 @@
 
 Sources:
   - Steam: appmanifest_*.acf with BytesToDownload > BytesDownloaded (all library folders)
-  - browsers: unfinished files in ~/Downloads (.part, .crdownload, .download, .partial)
-  - Flatpak: running `flatpak install/update` processes
+  - Chromium browsers: active jobs from the current profile's download metadata
+  - browsers without metadata: unfinished files in the user's Downloads folder
+  - Flatpak: Urax Store transfer logs and running external Flatpak processes
 Op: list -> [{"n", "src", "done", "total", "pct"}]
 """
 import json
 import re
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
 
 HOME = Path.home()
 PARTIAL = ('.part', '.crdownload', '.download', '.partial')
+CHROMIUM = (
+    ('Brave', 'BraveSoftware/Brave-Browser', 'com.brave.Browser'),
+    ('Chromium', 'chromium', 'org.chromium.Chromium'),
+    ('Chrome', 'google-chrome', 'com.google.Chrome'),
+)
 
 
 def steam_libraries() -> list:
@@ -35,35 +42,109 @@ def steam() -> list:
     out = []
     for lib in steam_libraries():
         for acf in lib.glob('appmanifest_*.acf'):
-            t = acf.read_text(errors='ignore')
-            get = lambda k: (re.search(rf'"{k}"\s+"([^"]*)"', t) or [None, ''])[1]
-            total, done = int(get('BytesToDownload') or 0), int(get('BytesDownloaded') or 0)
-            if total and done < total:
-                out.append({'n': get('name') or acf.stem, 'src': 'Steam', 'done': done, 'total': total})
+            try:
+                fields = dict(re.findall(r'"([^"]+)"\s+"((?:\\.|[^"\\])*)"', acf.read_text(errors='replace')))
+                total = int(fields.get('BytesToDownload', 0))
+                done = max(0, int(fields.get('BytesDownloaded', 0)))
+            except (OSError, ValueError):
+                continue
+            if total > done:
+                name = re.sub(r'\\(["\\])', r'\1', fields.get('name', ''))
+                out.append({'n': name or 'Steam app ' + acf.stem.removeprefix('appmanifest_'),
+                            'src': 'Steam', 'done': done, 'total': total})
     return out
+
+
+def chromium():
+    query = '''SELECT target_path, current_path, received_bytes, total_bytes
+               FROM downloads WHERE state = 0 ORDER BY start_time DESC LIMIT 50'''
+    out, known = [], set()
+    for browser_name, relative, flatpak_id in CHROMIUM:
+        roots = [HOME / '.config' / relative, HOME / '.var/app' / flatpak_id / 'config' / relative]
+        for root in roots:
+            for history in root.glob('*/History'):
+                try:
+                    with sqlite3.connect(history.as_uri() + '?mode=ro', uri=True, timeout=0.15) as db:
+                        rows = db.execute(query).fetchall()
+                except sqlite3.Error:
+                    continue
+                for target, current, done, total in rows:
+                    if current:
+                        known.add(Path(current))
+                    if target:
+                        known.add(Path(target))
+                        known.add(Path(target + '.crdownload'))
+                    name = Path(target or current or '').name
+                    if name and not name.startswith('Unconfirmed '):
+                        name = name.removesuffix('.crdownload') if not target else name
+                    else:
+                        name = 'Browser download'
+                    out.append({'n': name, 'src': browser_name, 'done': max(0, done or 0), 'total': max(0, total or 0)})
+    return out, known
 
 
 def browser() -> list:
-    out = []
-    d = HOME / 'Downloads'
-    if d.exists():
-        for f in d.iterdir():
-            if f.suffix in PARTIAL and f.is_file():
-                name = f.name[: -len(f.suffix)]
+    out, known = chromium()
+    folder = HOME / 'Downloads'
+    try:
+        configured = subprocess.run(['xdg-user-dir', 'DOWNLOAD'], capture_output=True, text=True, timeout=1).stdout.strip()
+        if configured and Path(configured).is_absolute() and Path(configured) != HOME:
+            folder = Path(configured)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    try:
+        candidates = list(folder.iterdir())
+    except OSError:
+        return out
+    for f in candidates:
+        if f in known or f.suffix.lower() not in PARTIAL:
+            continue
+        try:
+            if f.is_file():
+                name = f.name[:-len(f.suffix)]
+                if not name or name.startswith('Unconfirmed '):
+                    name = 'Browser download'
                 out.append({'n': name, 'src': 'Browser', 'done': f.stat().st_size, 'total': 0})
+        except OSError:
+            continue
     return out
 
 
-def flatpak() -> list:
+def store():
+    try:
+        result = subprocess.run([str(Path(__file__).with_name('store'))],
+                                input='{"op":"progress"}', text=True, capture_output=True, timeout=2)
+        reply = json.loads(result.stdout)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return [], set()
+    out = []
+    ids = set()
+    if reply.get('ok'):
+        for app_id, job in reply['result'].items():
+            if job['done'] or job['action'] != 'install':
+                continue
+            ids.add(app_id)
+            out.append({'n': job.get('name') or app_id, 'src': 'Store', 'done': 0,
+                        'total': 0, 'pct': job.get('download_pct')})
+    return out, ids
+
+
+def flatpak(known) -> list:
     try:
         ps = subprocess.run(['pgrep', '-a', 'flatpak'], capture_output=True, text=True, timeout=3).stdout
     except (subprocess.TimeoutExpired, FileNotFoundError):
         return []
     out = []
     for line in ps.splitlines():
-        m = re.search(r'flatpak (install|update)\b.*?([\w.-]+\.[\w.-]+)?\s*$', line)
+        m = re.search(r'\bflatpak\s+(install|update)\b', line)
         if m:
-            out.append({'n': m.group(2) or 'App update', 'src': 'Store', 'done': 0, 'total': 0})
+            apps = re.findall(r'(?<![\w./-])(?:[\w-]+\.){2,}[\w-]+(?![\w.-])', line[m.end():])
+            if any(app in known for app in apps):
+                continue
+            item = {'n': ', '.join(apps) or ('App update' if m[1] == 'update' else 'App install'),
+                    'src': 'Flatpak', 'done': 0, 'total': 0}
+            if item not in out:
+                out.append(item)
     return out
 
 
@@ -72,9 +153,13 @@ def main():
     if req.get('op') != 'list':
         print(json.dumps({'ok': False, 'error': 'unknown op'}))
         return
-    items = steam() + browser() + flatpak()
+    store_jobs, store_ids = store()
+    items = steam() + browser() + store_jobs + flatpak(store_ids)
     for i in items:
-        i['pct'] = round(100 * i['done'] / i['total']) if i['total'] else None
+        if i['total']:
+            i['pct'] = min(100, 100 * i['done'] // i['total'])
+        else:
+            i.setdefault('pct', None)
     print(json.dumps({'ok': True, 'result': items}))
 
 

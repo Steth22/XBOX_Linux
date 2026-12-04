@@ -5,6 +5,79 @@
 (function () {
   if (!window.urax || window.urax.mode() !== 'desktop') return;
   const U = window.urax, SURF = U.surface();
+  const esc = value => window.uraxCommon.esc(value);
+  const normalizeApp = value => String(value || '').replace(/\.desktop$/i, '').toLowerCase();
+
+  if (SURF === 'bar') {
+    const menu = $('#pcctx');
+    menu.setAttribute('role', 'menu');
+    const showContext = pcCtx;
+    pcCtx = function (event, items) {
+      const anchor = document.activeElement;
+      const bounds = anchor && anchor.getBoundingClientRect();
+      const position = bounds && !event.clientX && !event.clientY
+        ? { clientX: bounds.left, clientY: bounds.top } : event;
+      showContext(position, items);
+      const enabled = [...menu.querySelectorAll('.pcci:not(.dis)')];
+      menu.querySelectorAll('.pcci').forEach(row => row.setAttribute('role', 'menuitem'));
+      enabled.forEach(row => { row.tabIndex = -1; });
+      enabled[0]?.focus();
+      menu.onkeydown = e => {
+        if (!['ArrowDown', 'ArrowUp', 'Enter', ' ', 'Escape'].includes(e.key)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const i = enabled.indexOf(document.activeElement);
+        if (e.key === 'Escape') { menu.style.display = 'none'; anchor?.focus(); }
+        else if (e.key === 'Enter' || e.key === ' ') enabled[i]?.click();
+        else if (enabled.length) enabled[(i + (e.key === 'ArrowDown' ? 1 : enabled.length - 1)) % enabled.length].focus();
+      };
+    };
+
+    let padStatus = 'off';
+    const padMessages = {
+      off: 'Desktop controller is off.',
+      permission: 'Allow keyboard and pointer control in the system prompt.',
+      waiting: 'Connect a controller to use desktop controls.',
+      on: 'Desktop controller is on.',
+      declined: 'Controller access was declined.',
+      unavailable: 'Desktop controller is unavailable on this session.'
+    };
+    let padDialog = false;
+    function controllerDialog() {
+      const enabled = ['permission', 'waiting', 'on'].includes(padStatus);
+      dgOpen({ t: 'Desktop controller',
+        x: padMessages[padStatus] || padMessages.unavailable,
+        html: () => '<div style="padding:12px;text-align:start;line-height:1.5">' +
+          'Left stick moves the pointer. Right stick scrolls. Cross clicks, Square right-clicks, Circle goes back, and Triangle presses Enter. ' +
+          'D-pad moves focus, R1 tabs, and Options opens Start. Hold L1 and press Cross to copy, Square to paste, Triangle for full screen, or Options to switch apps.</div>',
+        onClose() { padDialog = false; },
+        btns: [{ t: enabled ? 'Turn off' : 'Turn on', f() { U.setController(!enabled); } },
+          { t: 'Close', dn: 1, f() { padDialog = false; dgClose(); } }] });
+    }
+    U.controllerStatus(status => { padStatus = status; });
+    U.onController(status => {
+      padStatus = status;
+      if (padDialog && typeof dgOn !== 'undefined' && dgOn) controllerDialog();
+    });
+    $('#pctbc').addEventListener('keydown', e => {
+      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+      const buttons = [...$('#pctbc').querySelectorAll('.ptb')];
+      const selected = buttons.indexOf(document.activeElement);
+      if (selected < 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const step = ['ArrowRight', 'ArrowDown'].includes(e.key) ? 1 : -1;
+      buttons[(selected + step + buttons.length) % buttons.length].focus();
+    });
+    const taskbarContext = $('#pctb').oncontextmenu;
+    $('#pctb').oncontextmenu = e => {
+      if (e.target.closest('.ptb,.ptr')) return taskbarContext?.call($('#pctb'), e);
+      e.preventDefault();
+      pcCtx(e, [{ t: 'Desktop controller', f() { padDialog = true; controllerDialog(); } },
+        { t: 'Task Manager', f: () => pcTaskMgr() },
+        { t: 'Taskbar settings', f: () => pcSettings('Personalization') }]);
+    };
+  }
 
   // ---- look: only PC Mode, no console layers, no boot screen ----
   const css = document.createElement('style');
@@ -145,13 +218,15 @@
   setInterval(() => U.apps(applyFlat), 30000);  // apps installed later (first-boot Flathub apps)
 
   // Extra installed apps (flatpak, desktop files) appear in Start too.
+  const taskApps = new Map();
   U.apps(list => {
     (list || []).filter(x => x.src !== 'steam').forEach(x => {
       const cmd = x.exec.split(' ')[0];
       // Compare whole commands too: Flatpak apps all start with "flatpak".
       if (Object.values(REAL).some(r => r.exec && (r.exec === x.exec || r.exec === cmd))) return;
       const k = 'x:' + x.n;
-      PAPPS[k] = { n: x.n, c: ['#2A3A55', '#121B2E'], i: 'app', open: () => { pcStartT(false); U.spawn(x.exec); } };
+      PAPPS[k] = { n: x.n, exec: x.exec, c: ['#2A3A55', '#121B2E'], i: 'app', open: () => { pcStartT(false); U.spawn(x.exec); } };
+      if (x.id) taskApps.set(normalizeApp(x.id), k);
       if (!PSTART.includes(k)) PSTART.push(k);
     });
   });
@@ -159,12 +234,23 @@
   // ---- real windows on the taskbar ----
   let WINS = [];
   const keyOf = w => {
-    for (const k in REAL) if (REAL[k].app === w.app || REAL[k].exec === w.app) return k;
-    const k = 'w:' + w.app;
-    if (!PAPPS[k]) PAPPS[k] = { n: w.title || w.app, c: ['#2A3A55', '#121B2E'], i: 'app', img: () => w.icon, open: () => U.winActivate(w.id) };
+    const app = normalizeApp(w.app);
+    for (const k in REAL) if (normalizeApp(REAL[k].app) === app || normalizeApp(REAL[k].exec) === app) return k;
+    if (taskApps.has(app)) return taskApps.get(app);
+    const k = 'w:' + encodeURIComponent(app || w.id);
+    if (!PAPPS[k]) PAPPS[k] = { n: w.title || w.app || 'Window', c: ['#2A3A55', '#121B2E'], i: 'app',
+      img: () => WINS.find(curr => keyOf(curr) === k && curr.icon)?.icon,
+      open: () => { const found = WINS.find(curr => keyOf(curr) === k); if (found) U.winActivate(found.id); } };
     return k;
   };
-  function refresh() { U.windows(list => { WINS = Array.isArray(list) ? list : []; if (SURF === 'bar') pcTaskbar(); }); }
+  function refresh() {
+    U.windows(list => {
+      const next = Array.isArray(list) ? list : [];
+      if (JSON.stringify(next) === JSON.stringify(WINS)) return;
+      WINS = next;
+      if (SURF === 'bar') pcTaskbar();
+    });
+  }
   U.onWindows(() => { clearTimeout(refresh.t); refresh.t = setTimeout(refresh, 80); });
 
   // Pinned taskbar apps are kept per profile (Pin to taskbar / Unpin from taskbar).
@@ -192,8 +278,13 @@
 
   pcTbApp = function (a) {
     const ws = WINS.filter(w => keyOf(w) === a);
-    if (!ws.length) { PAPPS[a].open(); return; }
-    if (ws.length === 1) { U.winToggle(ws[0].id); return; }
+    if (!ws.length) { PAPPS[a]?.open(); return; }
+    if (ws.length === 1) {
+      const w = ws[0];
+      if (w.active && !w.min && w.canMin) U.winMinimize(w.id);
+      else U.winActivate(w.id);
+      return;
+    }
     const i = ws.findIndex(w => w.active);
     U.winActivate(ws[(i + 1) % ws.length].id);
   };
@@ -204,19 +295,36 @@
     pcWins.splice(0, pcWins.length, ...WINS.map(w => ({ app: keyOf(w), desk: pcDesk, min: w.min, real: w })));
     const act = WINS.find(w => w.active);
     pcAct = act ? pcWins.find(x => x.real === act) : null;
+    const focus = document.activeElement;
+    const key = focus?.closest('#pctbc .ptb') ? [focus.dataset.a, focus.dataset.x] : null;
     _tb();
     pcWins.splice(0, pcWins.length, ...save);
     pcAct = saveAct;
+    if (key) [...document.querySelectorAll('#pctbc .ptb')]
+      .find(b => b.dataset.a === key[0] && b.dataset.x === key[1])?.focus({ preventScroll: true });
     document.querySelectorAll('#pctbc .ptb.app').forEach(b => {
       const a = b.dataset.a;
       b.oncontextmenu = e => {
         e.preventDefault(); e.stopPropagation();
         const ws = WINS.filter(w => keyOf(w) === a);
-        const appId = REAL[a] ? REAL[a].app : (a.startsWith('w:') ? a.slice(2) : (ws[0] && ws[0].app));
+        const appId = REAL[a] ? REAL[a].app : ws[0]?.app;
         const as = op => U.svc('appsettings', { op, app: appId });
+        const win = ws.find(w => w.active) || ws[0];
+        const actions = [];
+        if (win) {
+          if (win.min || win.canMin) actions.push({ t: win.min ? 'Restore window' : 'Minimize window',
+            f: () => win.min ? U.winActivate(win.id) : U.winMinimize(win.id) });
+          if (win.canMax && !win.full) actions.push({ t: win.max ? 'Restore window size' : 'Maximize window',
+            f: () => U.winMaximize(win.id) });
+          if (win.canFull) actions.push({ t: win.full ? 'Exit full screen' : 'Full screen', f: () => U.winFullscreen(win.id) });
+          if (ws.length > 1) actions.push(...ws.map(w => ({ t: esc(w.title || w.app), f: () => U.winActivate(w.id) })));
+        }
         // Windows-style menu: open, pin, Quick Settings, Properties, file location, End task, close.
-        pcCtx(e, [{ t: PAPPS[a].n, ic: 'app', f: () => PAPPS[a].open ? (REAL[a] ? U.spawn(REAL[a].exec) : PAPPS[a].open()) : 0 },
-          { t: PIN.includes(a) ? 'Unpin from taskbar' : 'Pin to taskbar', f: () => { PIN.includes(a) ? PIN = PIN.filter(x => x !== a) : PIN.push(a); savePins(); pcTaskbar(); } }]
+        const start = [{ t: esc(PAPPS[a].n), ic: 'app', f: () => PAPPS[a].open() }];
+        if (PIN.includes(a) || REAL[a]?.exec || PAPPS[a].exec) start.push(
+          { t: PIN.includes(a) ? 'Unpin from taskbar' : 'Pin to taskbar', f: () => { PIN.includes(a) ? PIN = PIN.filter(x => x !== a) : PIN.push(a); savePins(); pcTaskbar(); } });
+        pcCtx(e, start
+          .concat(actions.length ? [{ sep: 1 }, ...actions] : [])
           .concat(appId && window.uxQuickSettings ? [{ t: 'Quick Settings', f: () => window.uxQuickSettings(appId, PAPPS[a].n) },
             { t: 'Properties', f: () => as('info').then(r => r.ok && showProps(PAPPS[a].n, r.result)) },
             { t: 'Open file location', f: () => as('open-location').then(r => { if (!r.ok) toast('No file location for this app'); }) }] : [])
@@ -278,24 +386,55 @@
       other: '<rect x="7" y="2.5" width="10" height="19" rx="2"/>'
     };
     const ico = (ty, s) => '<svg viewBox="0 0 24 24" width="' + (s || 20) + '" height="' + (s || 20) + '" fill="none" stroke="#E8F1FB" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + (ICON[ty] || ICON.other) + '</svg>';
-    const gb = b => (b / 1073741824).toFixed(b > 1e10 ? 0 : 1) + ' GB';
-
     let DL = [], BATS = [];
+    let downloadPoll = false;
     const dev = (op, x) => U.svc('devices', Object.assign({ op }, x || {}));
-    function poll() {
-      U.svc('downloads', { op: 'list' }).then(r => { DL = (r.ok && r.result) || []; pcTray(); if (flyKind === 'dl') dlFly(); });
+    async function pollDownloads() {
+      if (downloadPoll) return;
+      downloadPoll = true;
+      try {
+        const r = await U.svc('downloads', { op: 'list' });
+        if (r.ok && Array.isArray(r.result)) {
+          DL = r.result;
+          pcTray();
+          if (flyKind === 'dl') dlFly();
+        }
+      } finally {
+        downloadPoll = false;
+      }
+    }
+    function pollBatteries() {
       dev('batteries').then(r => { BATS = (r.ok && r.result) || []; pcTray(); if (flyKind === 'bat') batList(); });
     }
-    setInterval(poll, 15000);
-    setTimeout(poll, 1500);
+    setInterval(() => { if (flyKind === 'dl' || DL.length) pollDownloads(); }, 2500);
+    setInterval(() => { if (flyKind !== 'dl' && !DL.length) pollDownloads(); }, 15000);
+    setInterval(pollBatteries, 15000);
+    setTimeout(() => { pollDownloads(); pollBatteries(); }, 1500);
+
+    const bytes = value => {
+      const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+      const n = Math.max(0, Number(value) || 0);
+      const level = n ? Math.min(units.length - 1, Math.floor(Math.log(n) / Math.log(1024))) : 0;
+      return new Intl.NumberFormat(undefined, { maximumFractionDigits: level > 0 ? 1 : 0 }).format(n / 1024 ** level) + ' ' + units[level];
+    };
 
     function dlFly() {
       const E = window.uraxCommon.esc;
-      const rows = DL.length ? DL.map(d => '<div class="uxrow" style="display:block"><div style="display:flex;justify-content:space-between;gap:12px"><b class="uxgrow" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + E(d.n) + '</b><span class="uxsub">' + E(d.src) + '</span></div>' +
-        '<div class="uxbar" style="margin:8px 0 4px"><i style="width:' + (d.pct == null ? 100 : d.pct) + '%;' + (d.pct == null ? 'opacity:.4' : '') + '"></i></div>' +
-        '<span class="uxsub">' + (d.total ? gb(d.done) + ' of ' + gb(d.total) + ' • ' + d.pct + '%' : (d.done ? gb(d.done) + ' so far' : 'In progress')) + '</span></div>').join('')
-        : '<div class="uxsub">Nothing is downloading</div>';
+      const rows = DL.length ? DL.map(d => {
+        const pct = Number.isFinite(d.pct) ? Math.round(Math.max(0, Math.min(100, d.pct))) : null;
+        const name = E(d.n || 'Download');
+        const amount = d.total ? bytes(d.done) + ' / ' + bytes(d.total) : d.done ? bytes(d.done) : 'In progress';
+        const progress = pct === null ? '<progress aria-label="' + name + '"></progress>'
+          : '<progress aria-label="' + name + '" max="100" value="' + pct + '"></progress>';
+        return '<div class="uxrow" style="display:block"><div style="display:flex;justify-content:space-between;gap:12px">' +
+          '<b class="uxgrow" title="' + name + '" dir="auto" style="overflow-wrap:anywhere;min-width:0">' + name + '</b>' +
+          '<span class="uxsub">' + E(d.src) + '</span></div>' +
+          progress + '<div class="uxsub" style="display:flex;justify-content:space-between"><span>' + amount +
+          '</span>' + (pct === null ? '' : '<b>' + pct + '%</b>') + '</div></div>';
+      }).join('') : '<div class="uxsub">Nothing is downloading</div>';
+      const scroll = flyKind === 'dl' ? fly.scrollTop : 0;
       flyShow('dl', '<div class="uxh">Downloads</div>' + rows);
+      fly.scrollTop = scroll;
     }
 
     // Battery panel for one device: name, %, time left, link, last 12 h + next 12 h.
@@ -392,7 +531,11 @@
       dl.className = 'ptr uxtb';
       dl.title = 'Downloads';
       dl.innerHTML = ICON.dl + (DL.length ? '<i class="pdot">' + DL.length + '</i>' : '');
-      dl.onclick = e => { e.stopPropagation(); flyKind === 'dl' ? flyHide() : dlFly(); };
+      dl.onclick = e => {
+        e.stopPropagation();
+        if (flyKind === 'dl') flyHide();
+        else { dlFly(); pollDownloads(); }
+      };
       wrap.appendChild(dl);
       if (BATS.length) {
         const b = document.createElement('button');

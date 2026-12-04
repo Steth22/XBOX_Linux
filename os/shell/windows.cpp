@@ -27,7 +27,9 @@ WindowTracker::WindowTracker(QObject *parent) : QObject(parent) {
 
 void WindowTracker::add(PlasmaWindow *w) {
   for (auto sig : {&PlasmaWindow::titleChanged, &PlasmaWindow::appIdChanged, &PlasmaWindow::activeChanged,
-                   &PlasmaWindow::minimizedChanged, &PlasmaWindow::iconChanged, &PlasmaWindow::skipTaskbarChanged})
+                   &PlasmaWindow::minimizedChanged, &PlasmaWindow::maximizedChanged, &PlasmaWindow::fullscreenChanged,
+                   &PlasmaWindow::minimizeableChanged, &PlasmaWindow::maximizeableChanged, &PlasmaWindow::fullscreenableChanged,
+                   &PlasmaWindow::iconChanged, &PlasmaWindow::skipTaskbarChanged})
     connect(w, sig, this, &WindowTracker::changed);
   connect(w, &PlasmaWindow::unmapped, this, [this] { QTimer::singleShot(0, this, &WindowTracker::changed); });
   connect(w, &QObject::destroyed, this, &WindowTracker::changed);
@@ -43,15 +45,16 @@ void WindowTracker::add(PlasmaWindow *w) {
   emit changed();
 }
 
-static bool isOurs(const QString &appId) {
-  return appId.startsWith("uraxos") || appId.startsWith("urax-shell") || appId == "org.kde.plasmashell";
+static bool isDesktopSurface(const QString &appId) {
+  return appId == "uraxos-shell" || appId == "uraxos-desktop" || appId == "uraxos-greeter"
+      || appId == "urax-shell" || appId == "org.kde.plasmashell";
 }
 
 QString WindowTracker::json() const {
   QJsonArray list;
   if (!m_pwm) return "[]";
   for (auto *w : m_pwm->windows()) {
-    if (!w->isValid() || w->skipTaskbar() || isOurs(w->appId())) continue;
+    if (!w->isValid() || w->skipTaskbar() || isDesktopSurface(w->appId())) continue;
     QString icon = m_iconCache.value(w->appId());
     if (icon.isEmpty() && !w->icon().isNull()) {
       QByteArray png;
@@ -62,7 +65,9 @@ QString WindowTracker::json() const {
       m_iconCache.insert(w->appId(), icon);
     }
     list.append(QJsonObject{{"id", QString::fromLatin1(w->uuid())}, {"title", w->title()}, {"app", w->appId()},
-                            {"active", w->isActive()}, {"min", w->isMinimized()}, {"icon", icon}});
+                            {"active", w->isActive()}, {"min", w->isMinimized()}, {"max", w->isMaximized()},
+                            {"full", w->isFullscreen()}, {"canMin", w->isMinimizeable()},
+                            {"canMax", w->isMaximizeable()}, {"canFull", w->isFullscreenable()}, {"icon", icon}});
   }
   return QString::fromUtf8(QJsonDocument(list).toJson(QJsonDocument::Compact));
 }
@@ -70,7 +75,7 @@ QString WindowTracker::json() const {
 PlasmaWindow *WindowTracker::find(const QString &id) const {
   if (!m_pwm) return nullptr;
   for (auto *w : m_pwm->windows())
-    if (QString::fromLatin1(w->uuid()) == id) return w;
+    if (w->isValid() && !isDesktopSurface(w->appId()) && QString::fromLatin1(w->uuid()) == id) return w;
   return nullptr;
 }
 
@@ -80,11 +85,29 @@ void WindowTracker::activate(const QString &id) {
 void WindowTracker::toggle(const QString &id) {
   auto *w = find(id);
   if (!w) return;
-  if (w->isActive() && !w->isMinimized()) w->requestToggleMinimized();
+  if (w->isActive() && !w->isMinimized() && w->isMinimizeable()) w->requestToggleMinimized();
   else w->requestActivate();
 }
 void WindowTracker::minimize(const QString &id) {
-  if (auto *w = find(id); w && !w->isMinimized()) w->requestToggleMinimized();
+  if (auto *w = find(id); w && w->isMinimizeable() && !w->isMinimized()) w->requestToggleMinimized();
+}
+void WindowTracker::maximize(const QString &id) {
+  if (auto *w = find(id); w && w->isMaximizeable()) {
+    if (w->isMinimized()) w->requestActivate();
+    w->requestToggleMaximized();
+  }
+}
+void WindowTracker::fullscreen(const QString &id) {
+  if (auto *w = find(id); w && w->isFullscreenable()) {
+    if (!w->isActive()) w->requestActivate();
+    w->requestToggleFullscreen();
+  }
+}
+bool WindowTracker::toggleActiveFullscreen() {
+  auto *w = m_pwm ? m_pwm->activeWindow() : nullptr;
+  if (!w || !w->isValid() || isDesktopSurface(w->appId()) || !w->isFullscreenable()) return false;
+  w->requestToggleFullscreen();
+  return true;
 }
 void WindowTracker::close(const QString &id) {
   if (auto *w = find(id)) w->requestClose();
@@ -97,7 +120,8 @@ int WindowTracker::appWindows() const {
   int n = 0;
   if (!m_pwm) return 0;
   for (auto *w : m_pwm->windows())
-    if (w->isValid() && !w->skipTaskbar() && !isOurs(w->appId())) ++n;
+    if (w->isValid() && !w->skipTaskbar() && !isDesktopSurface(w->appId())
+        && !w->appId().startsWith("uraxos") && !w->appId().startsWith("urax-shell")) ++n;
   return n;
 }
 
@@ -106,4 +130,9 @@ bool WindowTracker::hasVisible(const QString &appId) const {
   for (auto *w : m_pwm->windows())
     if (w->isValid() && w->appId() == appId && !w->isMinimized()) return true;
   return false;
+}
+bool WindowTracker::hasActiveFullscreen() const {
+  if (!m_pwm) return false;
+  auto *w = m_pwm->activeWindow();
+  return w && w->isValid() && !isDesktopSurface(w->appId()) && w->isFullscreen() && !w->isMinimized();
 }

@@ -1,4 +1,5 @@
 #include "bridge.h"
+#include "desktoppad.h"
 #include "windows.h"
 #include <LayerShellQt/Window>
 #include <QRegion>
@@ -359,7 +360,8 @@ QString Bridge::apps() {
   for (const auto &a : known) {
     for (const auto &d : dirs) {
       if (QFile::exists(d + "/" + a.desktop)) {
-        QJsonObject o{{"n", a.name}, {"k", a.kind}, {"exec", a.exec}, {"src", "local"}};
+        QJsonObject o{{"n", a.name}, {"k", a.kind}, {"exec", a.exec}, {"src", "local"},
+                      {"id", QFileInfo(a.desktop).completeBaseName()}};
         list.append(o);
         break;
       }
@@ -373,7 +375,8 @@ QString Bridge::apps() {
       s.beginGroup("Desktop Entry");
       const QString name = s.value("Name").toString();
       if (name.isEmpty()) continue;
-      QJsonObject o{{"n", name}, {"k", "app"}, {"src", "local"}, {"exec", "flatpak run " + fi.completeBaseName()}};
+      QJsonObject o{{"n", name}, {"k", "app"}, {"src", "local"}, {"exec", "flatpak run " + fi.completeBaseName()},
+                    {"id", fi.completeBaseName()}};
       list.append(o);
     }
   }
@@ -390,7 +393,7 @@ QString Bridge::apps() {
         else if (line.startsWith("Exec=") && exec.isEmpty()) exec = line.mid(5).trimmed().remove(codes);
       }
       if (name.isEmpty() || exec.isEmpty()) continue;
-      list.append(QJsonObject{{"n", name}, {"k", "app"}, {"src", "local"}, {"exec", exec}});
+      list.append(QJsonObject{{"n", name}, {"k", "app"}, {"src", "local"}, {"exec", exec}, {"id", fi.completeBaseName()}});
     }
   }
   // Steam games from every library folder's appmanifest_*.acf.
@@ -468,7 +471,15 @@ QString Bridge::windows() { return m_tracker ? m_tracker->json() : QStringLitera
 void Bridge::winToggle(const QString &id) { if (m_tracker) m_tracker->toggle(id); }
 void Bridge::winActivate(const QString &id) { if (m_tracker) m_tracker->activate(id); }
 void Bridge::winMinimize(const QString &id) { if (m_tracker) m_tracker->minimize(id); }
+void Bridge::winMaximize(const QString &id) { if (m_tracker) m_tracker->maximize(id); }
+void Bridge::winFullscreen(const QString &id) { if (m_tracker) m_tracker->fullscreen(id); }
 void Bridge::winClose(const QString &id) { if (m_tracker) m_tracker->close(id); }
+void Bridge::setDesktopPad(DesktopPad *pad) {
+  m_desktopPad = pad;
+  connect(pad, &DesktopPad::statusChanged, this, &Bridge::controllerChanged);
+}
+QString Bridge::controllerStatus() const { return m_desktopPad ? m_desktopPad->status() : "unavailable"; }
+void Bridge::setController(bool enabled) { if (m_desktopPad) m_desktopPad->setEnabled(enabled); }
 void Bridge::showDesktop(bool on) { if (m_tracker) m_tracker->showDesktop(on); }
 
 void Bridge::setInput(const QString &rectsJson) {
