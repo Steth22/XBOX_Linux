@@ -283,6 +283,36 @@ def load_history():
         next_id = max(i['id'] for i in items) + 1
 
 
+def storage_notice():
+    from urax_storage_growth import DIRECTORY, read_json
+
+    global next_id
+    job = read_json(DIRECTORY / 'status.json')
+    if job.get('uid') != os.getuid() or job.get('state') not in ('done', 'failed'):
+        return True
+    token = job.get('id')
+    if not isinstance(token, str) or len(token) != 32:
+        return True
+    marker = HISTORY.with_name('last-storage-notice')
+    try:
+        with cond:
+            if marker.exists() and marker.read_text() == token:
+                return True
+            if not any(item.get('storage_job') == token for item in items):
+                success = job['state'] == 'done'
+                items.append({'id': next_id, 'app': 'System', 't': 'Storage added' if success else 'Storage expansion failed',
+                              'x': f"{job['gb']} GB was added to UraxOS." if success else job.get('message', ''),
+                              'ty': 'sys', 'src': 'app', 'storage_job': token, 'actions': {}, 'at': int(time.time() * 1000),
+                              'quiet': focus_on()})
+                next_id += 1
+                trim_history()
+                changed()
+            marker.write_text(token)
+    except OSError:
+        pass
+    return True
+
+
 def main():
     global bus
     load_history()
@@ -292,6 +322,7 @@ def main():
     Gio.bus_own_name_on_connection(bus, 'org.freedesktop.Notifications',
                                    Gio.BusNameOwnerFlags.REPLACE, None, None)
     threading.Thread(target=serve_socket, daemon=True).start()
+    GLib.timeout_add_seconds(4, storage_notice)
     GLib.MainLoop().run()
 
 

@@ -357,9 +357,20 @@ def change_brave_installation(action):
     return brave_status()
 
 
-def main(action):
+def main(action, argument=None):
     if (ROOT / 'etc/uraxos/platform').read_text().strip() != 'ps4':
         raise ValueError('This updater works on the PS4 version of UraxOS')
+    if action in ('storage-add', 'storage-finish'):
+        if os.geteuid() != 0:
+            raise PermissionError('Use an administrator account')
+        from urax_storage_growth import finish_growth, queue_growth
+
+        if action == 'storage-add':
+            if not argument or not re.fullmatch(r'[0-9]{1,6}', argument):
+                raise ValueError('Enter a positive whole number of gigabytes')
+            return queue_growth(int(argument), int(os.environ.get('PKEXEC_UID', os.getuid())))
+        finish_growth()
+        return {}
     if action == 'brave-status':
         return brave_status()
     firewall_actions = {'developer-firewall-open-ftp': ('ftp', True), 'developer-firewall-close-ftp': ('ftp', False),
@@ -395,6 +406,10 @@ def main(action):
         if action == 'recover':
             with contextlib.suppress(OSError):
                 prepare_quiet_console()
+            from urax_storage_growth import start_finisher
+
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                start_finisher()
             return {}
         if action == 'restart':
             result = subprocess.run(['systemctl', 'show', '--property=LoadState', '--value', 'soft-reboot.target'],
@@ -423,7 +438,7 @@ def main(action):
 
 if __name__ == '__main__':
     try:
-        print(json.dumps({'ok': True, 'result': main(sys.argv[1])}))
+        print(json.dumps({'ok': True, 'result': main(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None)}))
     except (OSError, ValueError, KeyError, TypeError, IndexError, subprocess.SubprocessError) as error:
         print(json.dumps({'ok': False, 'error': str(error)}))
         sys.exit(1)

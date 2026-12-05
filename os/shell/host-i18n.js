@@ -103,6 +103,8 @@
     'Pause download': 'إيقاف التحميل مؤقتًا', 'Resume download': 'استئناف التحميل',
     'Cancel download': 'إلغاء التحميل', 'Update download canceled': 'أُلغي تنزيل التحديث',
     'Launching…': 'جارٍ التشغيل…', 'Restarting…': 'جارٍ إعادة التشغيل…',
+    'Add Storage': 'إضافة مساحة تخزين', 'Additional GB': 'الغيغابايت الإضافية', 'Storage expansion': 'توسعة التخزين',
+    'Restart to add storage': 'إعادة التشغيل لإضافة المساحة', 'Storage added': 'تمت إضافة المساحة', 'Storage expansion failed': 'تعذّرت توسعة التخزين',
     'Shutting down…': 'جارٍ إيقاف التشغيل…', 'Updating…': 'جارٍ التحديث…',
     'Screenshot saved to Gallery': 'حُفظت لقطة الشاشة في المعرض', 'Recording saved to Gallery': 'حُفظ التسجيل في المعرض',
     'You are on Home': 'أنت في الرئيسية', 'Switching to PC Mode': 'جارٍ التبديل إلى وضع الكمبيوتر', 'Signing out…': 'جارٍ تسجيل الخروج…',

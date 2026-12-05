@@ -19,6 +19,36 @@
   const me = (U.sys() || {}).user;
   // urax-shell --window (e.g. Settings as its own PC Mode window): same wiring, no console screens.
   const WIN = U.mode() === 'window';
+  let profileBadge;
+  if (!WIN) {
+    profileBadge = document.createElement('div');
+    profileBadge.id = 'ux-home-profile';
+    $('#status').prepend($('#clock'));
+    stage.append(profileBadge);
+    document.head.insertAdjacentHTML('beforeend', '<style>' +
+      '#status #clock{position:static;opacity:1;font-variant-numeric:tabular-nums;margin-inline-end:4px}' +
+      '#ux-home-profile{position:absolute;top:36px;left:56px;display:flex;align-items:center;gap:12px;color:var(--mist);font-size:27px;font-weight:700;max-width:36%;opacity:0;pointer-events:none;transition:opacity .25s}' +
+      '.ready #ux-home-profile:not(:empty){opacity:1}#ux-home-profile .ux-home-avatar{width:42px;height:42px;border-radius:50%;flex:none;display:grid;place-items:center;overflow:hidden;font-size:20px;background:#38516a}' +
+      '#ux-home-profile img{width:100%;height:100%;object-fit:cover}#ux-home-profile b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}</style>');
+  }
+  function showHomeProfile(name, photo, color) {
+    if (!profileBadge || !name) return;
+    const avatar = document.createElement('span');
+    avatar.className = 'ux-home-avatar';
+    avatar.style.background = avBg(color || AVC[0]);
+    const initials = () => { avatar.textContent = ini({ n: name }); };
+    if (typeof photo === 'string' && photo.startsWith('/')) {
+      const image = document.createElement('img');
+      image.alt = '';
+      image.onerror = initials;
+      image.src = fileUrl(photo);
+      avatar.append(image);
+    } else initials();
+    const label = document.createElement('b');
+    label.dir = 'auto';
+    label.textContent = name;
+    profileBadge.replaceChildren(avatar, label);
+  }
   const startupPrefs = U.svc('session', { op: 'prefs-get' }).then(r => (r.ok && r.result) || {}, () => ({}));
   const startupAccounts = U.svc('accounts', { op: 'list' }).catch(() => ({ ok: false }));
   const launchScreen = window.uraxCommon.splash;
@@ -38,6 +68,7 @@
     users.splice(0, users.length, u);
     if (p.bootMode) S.bootMode = p.bootMode;
     if (WIN) { cu = u; return; }  // no welcome animation inside an app window
+    showHomeProfile(u.n, a?.photo, u.c);
     login(u);
     if (S.bootMode === 'PC Mode' || (S.bootMode === 'Last used' && p.lastMode === 'pc')) U.pcMode();
   });
@@ -653,7 +684,43 @@
 
   // Storage: real space.
   let STO = null;
-  st('storage').then(r => { if (r.ok) { STO = r.result; redraw(); } });
+  const readStorage = () => st('storage').then(r => { if (r.ok) { STO = r.result; redraw(); } });
+  readStorage();
+  setInterval(() => {
+    if (setOpen && SC[sci]?.n === 'Storage and games') readStorage();
+  }, 5000);
+  function openAddStorage() {
+    const info = STO?.ps4Growth;
+    if (!info?.internal || !info.supported) {
+      dgOpen({ t: 'Add Storage', x: info?.internal ? 'Start UraxOS with the storage-enabled Multiboot first.' :
+        'Add Storage requires UraxOS on the internal PS4 drive.', btns: [{ t: 'OK', f: dgClose }] });
+      return;
+    }
+    if (info.job?.state === 'queued' || info.job?.state === 'finishing') {
+      dgOpen({ t: 'Add Storage', x: 'An expansion is already in progress or waiting for a Multiboot restart.', btns: [{ t: 'OK', f: dgClose }] });
+      return;
+    }
+    if (!info.maxGB) { toast('There is no space available to add'); return; }
+    let submitting = false;
+    dgOpen({ t: 'Add Storage', x: 'Enter a whole number from 1 to ' + info.maxGB + ' GB. The space is added on the next Multiboot start.',
+      input: { ph: 'Additional GB' }, btns: [{ t: 'OK', async f() {
+        if (submitting) return;
+        const value = $('#dgin').value.trim(), gib = Number(value);
+        if (!/^\d{1,6}$/.test(value) || !Number.isInteger(gib) || gib < 1 || gib > info.maxGB) {
+          toast('Enter a whole number from 1 to ' + info.maxGB + ' GB');
+          return;
+        }
+        submitting = true;
+        try {
+          const reply = await st('storage-add', { gb: gib });
+          if (!reply.ok) { toast(reply.error || 'Could not queue the storage expansion'); return; }
+          dgClose();
+          toast('Space requested. Restart from PS4 Multiboot to add it.');
+          readStorage();
+        } finally { submitting = false; }
+      } }, { t: 'Cancel', dn: 1, f: dgClose }] });
+    $('#dgin')?.setAttribute('inputmode', 'numeric');
+  }
   const _sto = cat('Storage and games').r;
   cat('Storage and games').r = () => {
     const rows = _sto();
@@ -663,6 +730,14 @@
       const g = b => Math.round(b / 1e9), p = Math.round(100 * STO.used / STO.total);
       rows[0] = inf('Storage', g(STO.used) + ' / ' + g(STO.total) + ' GB <span class="sb" style="display:inline-block;width:220px;vertical-align:middle;margin-inline-start:14px"><i style="width:' + p + '%"></i></span>');
       rows[1] = inf('Game library', 'Shared by all profiles');
+    }
+    if (STO?.ps4Growth) {
+      rows.splice(1, 0, ac('Add Storage', openAddStorage));
+      const job = STO.ps4Growth.job;
+      if (job?.state === 'queued') rows.splice(2, 0, inf('Storage expansion', job.gb + ' GB · waiting for Multiboot restart'),
+        ac('Restart to add storage', () => window.uraxCommon.power.reboot()));
+      else if (job?.state === 'finishing') rows.splice(2, 0, inf('Storage expansion', job.message || 'Finishing filesystem expansion…'));
+      else if (job?.state === 'failed') rows.splice(2, 0, inf('Storage expansion', job.message || 'The expansion could not finish'));
     }
     return rows;
   };
@@ -1421,6 +1496,7 @@
     DEFS = d.ok ? d.result : null;
     if (t.ok) put({ spell: t.result.spell, autocorrect: t.result.autocorrect });
     MYACC = l.ok ? l.result.find(a => a.user === me) : null;
+    if (MYACC) showHomeProfile(MYACC.name, MYACC.photo, AVC[MYACC.color % AVC.length]);
     Object.entries(DEFS || {}).forEach(([k, v]) => { const o = v.options.find(x => x.desktop === v.current); if (o) put({ ['def_' + k]: o.n }); });
     redraw();
   });

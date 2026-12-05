@@ -165,7 +165,23 @@ def power_set(p):
 def storage():
     u = shutil.disk_usage('/var')
     games = Path('/var/lib/urax/games')
-    return ok({'used': u.used, 'total': u.total, 'free': u.free, 'games': str(games)})
+    result = {'used': u.used, 'total': u.total, 'free': u.free, 'games': str(games)}
+    if is_ps4():
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from urax_storage_growth import status
+
+        result['ps4Growth'] = status()
+    return ok(result)
+
+
+def add_storage(value):
+    if not is_ps4() or type(value) is not int or not 1 <= value <= 999999:
+        return {'ok': False, 'error': 'Enter a positive whole number of gigabytes on a PS4 installation'}
+    _, output = sh('pkexec', PS4_UPDATER, 'storage-add', str(value), timeout=60)
+    try:
+        return json.loads(output)
+    except ValueError:
+        return {'ok': False, 'error': 'An administrator is required to add storage'}
 
 
 # ---------- updates (urax-update; admins only, see polkit rule) ----------
@@ -308,6 +324,7 @@ def main():
         'power-get': lambda: power_get(),
         'power-set': lambda: power_set(r.get('profile')),
         'storage': lambda: storage(),
+        'storage-add': lambda: add_storage(r.get('gb')),
         'update-status': lambda: update_status(),
         'update': lambda: update(r.get('action'), r.get('value')),
         'time-get': lambda: time_get(),
