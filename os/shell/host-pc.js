@@ -9,6 +9,21 @@
   const normalizeApp = value => String(value || '').replace(/\.desktop$/i, '').toLowerCase();
 
   if (SURF === 'bar') {
+    const user = (U.sys() || {}).user;
+    if (user) cu = { n: user === 'guest' ? 'Guest' : user, user, guest: user === 'guest' };
+    U.svc('session', { op: 'identity' }).then(r => {
+      if (!r.ok) return;
+      cu = { n: r.result.name, user: r.result.user, guest: r.result.guest, admin: r.result.admin };
+      const account = $('#pcstart .psu');
+      if (account) {
+        account.querySelector('.pav').textContent = cu.n[0] || '';
+        account.querySelector('b').textContent = cu.n;
+        account.title = cu.admin ? 'Administrator' : cu.guest ? 'Guest' : 'Local account';
+      }
+    });
+  }
+
+  if (SURF === 'bar') {
     const menu = $('#pcctx');
     menu.setAttribute('role', 'menu');
     const showContext = pcCtx;

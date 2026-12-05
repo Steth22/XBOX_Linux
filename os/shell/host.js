@@ -21,8 +21,9 @@
   const WIN = U.mode() === 'window';
   U.svc('accounts', { op: 'list' }).then(r => {
     const a = r.ok && r.result.find(x => x.user === me);
-    if (!a) { const pw = document.getElementById('pw'); if (pw && !WIN) pw.click(); return; }
-    const u = { n: a.name, c: AVC[a.color % AVC.length], pin: a.has_pin ? '****' : '', user: a.user, guest: a.guest ? 1 : 0 };
+    if (!a && !me) return;
+    const u = a ? { n: a.name, c: AVC[a.color % AVC.length], pin: a.has_pin ? '****' : '', user: a.user,
+      guest: !!a.guest, admin: !!a.admin } : { n: me === 'guest' ? 'Guest' : me, c: AVC[0], user: me, guest: me === 'guest' };
     users.splice(0, users.length, u);
     if (WIN) { cu = u; return; }  // no welcome animation inside an app window
     login(u);
@@ -48,7 +49,7 @@
   // decision: PS4-style switching, not fast user switching).
   switchUser = function () {
     dgOpen({ t: 'Switch user', x: 'Open apps and games will close.', btns: [
-      { t: 'Switch user', f() { dgClose(); toast('Signing out…'); U.svc('session', { op: 'logout' }); } },
+      { t: 'Switch user', f() { dgClose(); window.uraxCommon.power.signOut(); } },
       { t: 'Cancel', dn: 1, f() { dgClose(); } }] });
   };
 
@@ -90,7 +91,15 @@
   const _libGlyph = libGlyph;
   libGlyph = it => it.sid ? '' : _libGlyph(it);
 
-  // 3) Restart: the design calls urax.reboot() itself.
+  const power = window.uraxCommon.power;
+  const quickPower = QRALL.find(item => item.t === 'Power');
+  Object.defineProperty(quickPower, 's', { get: () => [
+    { n: 'Rest mode', f() { restEnter(); } },
+    { n: 'Switch user', f() { switchUser(); } },
+    { n: power.ps4 ? 'Restart UraxOS' : 'Restart', f() { qpClose(); power.restart(); } },
+    { n: 'Shut down', f() { U.quit(); } },
+    ...(power.ps4 ? [{ n: 'Reboot', cls: 'ux-reboot', f() { qpClose(); power.reboot(); } }] : [])
+  ] });
 
   // 4) Home tiles and Library from the installed apps and Steam games.
   const PAL = [['#4FB3F6', '#1d3a6a'], ['#e8503a', '#3a0f14'], ['#7cc86a', '#2b6a3a'], ['#e86aa8', '#5a2a7a'], ['#ffb04f', '#3a2a1a']];
@@ -219,8 +228,9 @@
     if (typeof pcOn !== 'undefined' && pcOn && pcAct) { pcCloseWin(pcAct); return; }
     dgOpen({ t: 'Power', x: 'What do you want to do?', list: true, btns: [
       { t: 'Rest mode', f() { dgClose(); restEnter(); } },
-      { t: 'Restart', f() { dgClose(); shut(1); setTimeout(() => $('#pw').click(), 1000); } },
-      { t: 'Shut down', f() { dgClose(); shut(); } },
+      { t: power.ps4 ? 'Restart UraxOS' : 'Restart', f() { dgClose(); power.restart(); } },
+      { t: 'Shut down', f() { dgClose(); U.quit(); } },
+      ...(power.ps4 ? [{ t: 'Reboot', danger: true, f() { dgClose(); power.reboot(); } }] : []),
       { t: 'Cancel', dn: 1, f() { dgClose(); } }] });
   });
   // An app or game that could not start says so (the Console used to come back silently).

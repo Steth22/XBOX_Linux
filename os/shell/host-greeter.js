@@ -136,10 +136,11 @@
   function qmOpen() {
     qmItems = [
       WINLOOK ? { t: 'Switch to Console', i: 'console', f() { setLook(false); } } : { t: 'Switch to PC', i: 'pc', f() { setLook(true); } },
-      { t: 'Restart', i: 'restart', f() { U.reboot(); } },
-      { t: 'Turn off', i: 'off', f() { U.quit(); } }];
+      { t: 'Shut down', i: 'off', f() { U.quit(); } },
+      { t: profilePasswordRequired ? 'Reboot' : 'Restart', i: 'restart', danger: profilePasswordRequired, f() { U.reboot(); } }];
     qmAt = 0;
-    qm.innerHTML = qmItems.map((x, i) => '<b data-i="' + i + '"><svg viewBox="0 0 24 24">' + ICO[x.i] + '</svg>' + x.t + '</b>').join('');
+    qm.innerHTML = qmItems.map((x, i) => '<b data-i="' + i + '" class="' + (x.danger ? 'ux-reboot' : '') +
+      '"><svg viewBox="0 0 24 24">' + ICO[x.i] + '</svg>' + x.t + '</b>').join('');
     qm.querySelectorAll('b').forEach(b => b.onclick = e => { e.stopPropagation(); const x = qmItems[+b.dataset.i]; qmClose(); x.f(); });
     qm.classList.add('on'); qmDraw();
   }
@@ -278,8 +279,9 @@
     dgOpen({ t: 'Create your profile', x: (net ? net + '. ' : '') + 'The first profile is the administrator: it can install updates and manage other profiles.', btns: [
       { t: 'Continue', f() { dgClose(); setTimeout(openNew, 220); } }] });
   }
-  const pw = document.getElementById('pw');
-  if (pw) setTimeout(() => pw.click(), 300);
+  // A real greeter starts at the profile picker on every sign-out.
+  setS('users');
+  showUsers();
 
   // Profile pictures on the picker and the PIN screen.
   const photoUrl = p => "center/cover no-repeat url('file://" + p.split('/').map(encodeURIComponent).join('/') + "')";
@@ -418,7 +420,11 @@
     }
     document.getElementById('wpwr').onclick = e => {
       e.stopPropagation();
-      dgOpen({ t: 'Power', list: true, btns: [{ t: 'Switch to Console', f() { dgClose(); setLook(false); } }, { t: 'Restart', f() { dgClose(); U.reboot(); } }, { t: 'Shut down', f() { dgClose(); U.quit(); } }, { t: 'Cancel', dn: 1, f() { dgClose(); } }] });
+      dgOpen({ t: 'Power', list: true, btns: [
+        { t: 'Switch to Console', f() { dgClose(); setLook(false); } },
+        { t: 'Shut down', f() { dgClose(); U.quit(); } },
+        { t: profilePasswordRequired ? 'Reboot' : 'Restart', danger: profilePasswordRequired, f() { dgClose(); U.reboot(); } },
+        { t: 'Cancel', dn: 1, f() { dgClose(); } }] });
     };
     document.getElementById('wnet').onclick = e => { e.stopPropagation(); netStep(); };
   }

@@ -198,5 +198,32 @@
     });
   }
 
-  window.uraxCommon = { notifications, privacy, nsvc, esc, safe, wrong, checkInstaller };
+  const power = {
+    ps4: false,
+    async restart() {
+      const state = await U.svc('settings', { op: 'update-status' });
+      if (!state.ok) { toast('Could not determine how to restart this device'); return; }
+      if (!state.result.ps4) { U.reboot(); return; }
+      toast('Restarting UraxOS…');
+      const result = await U.svc('settings', { op: 'update', action: 'restart' });
+      if (!result.ok) toast(result.error || 'Could not restart UraxOS');
+    },
+    reboot() {
+      dgOpen({ t: 'Reboot to PS4?', x: 'Open apps and games will close.', list: true, btns: [
+        { t: 'Cancel', dn: 1, f() { dgClose(); } },
+        { t: 'Reboot', danger: true, f() { dgClose(); U.reboot(); } }] });
+    },
+    async signOut() {
+      if (power.leaving) return;
+      power.leaving = true;
+      toast('Signing out…');
+      const result = await U.svc('session', { op: 'logout' });
+      if (!result.ok) toast(result.error || 'Could not sign out');
+      setTimeout(() => { power.leaving = false; }, 4000);
+    }
+  };
+  if (U.mode() === 'console' || (U.mode() === 'desktop' && U.surface() === 'bar')) {
+    U.svc('settings', { op: 'update-status' }).then(r => { if (r.ok) power.ps4 = !!r.result.ps4; });
+  }
+  window.uraxCommon = { notifications, privacy, nsvc, esc, safe, wrong, checkInstaller, power };
 })();

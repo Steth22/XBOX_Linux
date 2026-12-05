@@ -83,7 +83,7 @@
     const items = [['Task Manager', () => U.spawn('urax-shell --window taskmgr')], ['Settings', () => U.spawn('urax-shell --window settings')],
       ['Files', () => U.spawn('urax-shell --window files')], ['Terminal', () => U.spawn('konsole')], ['Disk management', () => U.spawn('partitionmanager')],
       ['Run', run], ['Lock', () => lock()], ['Switch to Console Mode', () => U.consoleMode()],
-      ['Sign out', () => U.svc('session', { op: 'logout' })]];
+      ['Sign out', () => window.uraxCommon.power.signOut()]];
     show('tools', '<div class="uxh">Tools</div>' + items.map((x, i) => '<div class="uxrow click" data-t="' + i + '"><b class="uxgrow">' + x[0] + '</b></div>').join(''), 'left:12px;bottom:76px;width:300px');
     panel.querySelectorAll('[data-t]').forEach(el => el.onclick = e => { e.stopPropagation(); hide(); items[+el.dataset.t][1](); });
   }
@@ -162,9 +162,20 @@
     if (el.classList.contains('on') && !hasPin) { e.preventDefault(); unlock(); }
   }, true);
 
-  // Power menu (Start and Win+X): real sleep and sign out (restart and shut down are real already).
+  // Keep the session visible while Plasma handles the sign-out request.
   restEnter = () => { pcStartT(false); U.spawn('systemctl suspend'); };
-  switchUser = () => U.svc('session', { op: 'logout' });
+  const power = window.uraxCommon.power;
+  switchUser = () => power.signOut();
+  window.uxPowerMenu = () => [
+    { t: 'Lock', ic: 'lock', k: 'Alt+L', f: pcLock },
+    { t: 'Sleep', ic: 'moon', f: restEnter },
+    { t: 'Switch to Console Mode', ic: 'pad', f: () => pcClose() },
+    { t: 'Sign out', ic: 'back', f: () => { pcStartT(false); switchUser(); } },
+    { sep: 1 },
+    { t: power.ps4 ? 'Restart UraxOS' : 'Restart', ic: 'refresh', f: () => { pcStartT(false); power.restart(); } },
+    { t: 'Shut down', ic: 'power', f: () => U.quit() },
+    ...(power.ps4 ? [{ t: 'Reboot', ic: 'refresh', danger: true, f: () => power.reboot() }] : [])
+  ];
 
   // Quick settings tiles and sliders: brightness, night light, battery saver, airplane mode.
   const seen = { br: S.br, night: pcNight, saver: pcSaver, plane: pcPlane, dnd: S.dnd };

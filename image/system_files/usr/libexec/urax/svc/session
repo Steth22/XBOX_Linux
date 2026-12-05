@@ -11,6 +11,8 @@ Ops:
 import json
 import _prefs
 import os
+import grp
+import pwd
 import socket
 import struct
 import subprocess
@@ -75,10 +77,33 @@ def login(user: str, password: str = '') -> dict:
 
 
 def logout() -> dict:
+    if os.environ.get('DBUS_SESSION_BUS_ADDRESS') and 'kde' in os.environ.get('XDG_CURRENT_DESKTOP', '').lower():
+        try:
+            result = subprocess.run(['busctl', '--user', '--timeout=8', 'call', 'org.kde.Shutdown',
+                                     '/Shutdown', 'org.kde.Shutdown', 'logout'],
+                                    capture_output=True, text=True, timeout=10)
+            if result.returncode == 0:
+                return {'ok': True}
+            if not any(reason in result.stderr for reason in ('Unknown method', 'was not provided', 'ServiceUnknown')):
+                return {'ok': False, 'error': 'Plasma did not accept the sign-out request. Try again.'}
+        except (FileNotFoundError, subprocess.TimeoutExpired) as error:
+            if isinstance(error, subprocess.TimeoutExpired):
+                return {'ok': False, 'error': 'Plasma is still closing the session'}
     sid = os.environ.get('XDG_SESSION_ID')
-    cmd = ['loginctl', 'terminate-session', sid] if sid else ['loginctl', 'terminate-user', os.environ.get('USER', '')]
-    subprocess.Popen(cmd)
-    return {'ok': True}
+    if not sid:
+        return {'ok': False, 'error': 'The current desktop session could not be identified'}
+    process = subprocess.run(['loginctl', 'terminate-session', sid], capture_output=True, timeout=12)
+    return {'ok': process.returncode == 0, 'error': 'Could not close the current session'}
+
+
+def identity() -> dict:
+    account = pwd.getpwuid(os.geteuid())
+    try:
+        admin = grp.getgrnam('wheel').gr_gid in {os.getegid(), *os.getgroups()}
+    except KeyError:
+        admin = False
+    return {'user': account.pw_name, 'name': account.pw_gecos.split(',', 1)[0] or account.pw_name,
+            'guest': account.pw_name == 'guest', 'admin': admin}
 
 
 def prefs_load() -> dict:
@@ -95,6 +120,8 @@ def main() -> None:
         out = login(str(req.get('user', '')), str(req.get('password') or ''))
     elif op == 'logout':
         out = logout()
+    elif op == 'identity':
+        out = {'ok': True, 'result': identity()}
     elif op == 'set-locale':
         # KDE/Linux apps follow ~/.config/plasma-localerc from the next sign-in.
         cfg = Path.home() / '.config' / 'plasma-localerc'
