@@ -371,6 +371,17 @@ def main(action, argument=None):
             return queue_growth(int(argument), int(os.environ.get('PKEXEC_UID', os.getuid())))
         finish_growth()
         return {}
+    if action in ('power-profile', 'power-restore'):
+        if os.geteuid() != 0:
+            raise PermissionError('Use an administrator account')
+        from urax_ps4_performance import restore, select
+
+        if action == 'power-profile':
+            if argument not in ('maximum', 'balanced', 'performance', 'power-saver'):
+                raise ValueError('Unknown power profile')
+            return select(argument)
+        restore()
+        return {}
     if action == 'brave-status':
         return brave_status()
     firewall_actions = {'developer-firewall-open-ftp': ('ftp', True), 'developer-firewall-close-ftp': ('ftp', False),
@@ -407,9 +418,12 @@ def main(action, argument=None):
             with contextlib.suppress(OSError):
                 prepare_quiet_console()
             from urax_storage_growth import start_finisher
+            from urax_ps4_performance import start_restore
 
             with contextlib.suppress(OSError, subprocess.SubprocessError):
                 start_finisher()
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                start_restore()
             return {}
         if action == 'restart':
             result = subprocess.run(['systemctl', 'show', '--property=LoadState', '--value', 'soft-reboot.target'],

@@ -678,9 +678,36 @@
   setInterval(() => { if (setOpen) loadAud(); }, 10000);
 
   // Power: performance mode = power-profiles-daemon.
-  const PERF = { Saver: 'power-saver', Balanced: 'balanced', Performance: 'performance' };
-  st('power-get').then(r => { if (r.ok) put({ perf: Object.keys(PERF).find(k => PERF[k] === r.result.profile) || 'Balanced' }); });
-  watch('perf', v => st('power-set', { profile: PERF[v] }).then(r => { if (!r.ok) toast('Performance mode is not available here'); }));
+  const PERF = { Saver: 'power-saver', Balanced: 'balanced', Performance: 'performance', 'Maximum Performance': 'maximum' };
+  let maxPerformance = null;
+  function readPower() {
+    return st('power-get').then(r => {
+      if (!r.ok) return;
+      maxPerformance = r.result.maximum || null;
+      put({ perf: Object.keys(PERF).find(k => PERF[k] === r.result.profile) || 'Balanced' });
+      redraw();
+    });
+  }
+  readPower();
+  watch('perf', async value => {
+    const reply = await st('power-set', { profile: PERF[value] });
+    if (!reply.ok) toast(reply.error || 'Performance mode is not available here');
+    readPower();
+  });
+  const basePower = cat('Power').r;
+  cat('Power').r = () => {
+    const rows = basePower();
+    if (!maxPerformance) return rows;
+    const index = rows.findIndex(row => row.k === 'perf');
+    if (index < 0) return rows;
+    rows[index].o.push('Maximum Performance');
+    if (maxPerformance.enabled) {
+      const active = [maxPerformance.cpu ? 'CPU' : '', maxPerformance.gpu ? 'GPU' : '',
+                      maxPerformance.platform ? 'System performance profile' : ''].filter(Boolean);
+      rows.splice(index + 1, 0, inf('Active performance controls', active.join(' · ') || 'Unavailable on this boot'));
+    }
+    return rows;
+  };
 
   // Storage: real space.
   let STO = null;

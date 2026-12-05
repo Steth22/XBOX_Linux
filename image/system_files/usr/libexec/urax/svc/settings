@@ -150,10 +150,28 @@ def power_get():
     # tuned-ppd and power-profiles-daemon both answer on this D-Bus name.
     code, out = sh('busctl', 'get-property', '--system', *PPD)
     prof = out.split('"')[1] if code == 0 and '"' in out else 'balanced'
-    return ok({'profile': prof, 'available': code == 0})
+    result = {'profile': prof, 'available': code == 0}
+    if is_ps4():
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from urax_ps4_performance import status
+
+        result['maximum'] = status(prof)
+        if result['maximum']['enabled']:
+            result['profile'] = 'maximum'
+    return ok(result)
 
 
 def power_set(p):
+    if is_ps4():
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from urax_ps4_performance import PROFILES, state
+
+        if p == 'maximum' or (p in PROFILES and state().get('enabled')):
+            _, output = sh('pkexec', PS4_UPDATER, 'power-profile', p, timeout=20)
+            try:
+                return json.loads(output)
+            except ValueError:
+                return {'ok': False, 'error': 'An administrator is required to change Maximum Performance'}
     if p not in ('power-saver', 'balanced', 'performance'):
         return {'ok': False, 'error': 'bad profile'}
     code, out = sh('busctl', 'set-property', '--system', *PPD, 's', p)
