@@ -6,6 +6,7 @@ Ops:
   bt-scan                         discover nearby devices for ~8 s
   bt-connect / bt-disconnect / bt-forget   {"mac"}
   bt-pair {"mac"}                 pair, trust and connect (devices that need no code)
+  bt-audio {"mac"}                use a connected headset as the playback output
   batteries                       every rechargeable accessory UPower knows (controllers,
                                   keyboards, mice, headsets), for the status corner and taskbar
   lightbar {"color": "#RRGGBB"}   set the light bar of every connected PlayStation controller
@@ -64,7 +65,7 @@ def bt_visible(on):
     return {'ok': True, 'result': bt_state()} if ok else {'ok': False, 'error': error}
 
 
-def bt_type(icon: str, name: str) -> str:
+def bt_type(icon: str, name: str, info: str) -> str:
     n = name.lower()
     if icon == 'input-gaming' or any(w in n for w in ('controller', 'gamepad', 'dualsense', 'dualshock')):
         return 'pad'
@@ -72,20 +73,22 @@ def bt_type(icon: str, name: str) -> str:
         return 'kb'
     if icon == 'input-mouse' or 'mouse' in n:
         return 'mouse'
-    if icon.startswith('audio') or any(w in n for w in ('headset', 'headphone', 'buds', 'speaker')):
+    if (icon.startswith('audio') or any(w in n for w in ('headset', 'headphone', 'buds', 'speaker'))
+            or re.search(r'\(0000(?:1108|110b|111e)-0000-1000-8000-00805f9b34fb\)', info, re.I)):
         return 'audio'
     return 'other'
 
 
 def bt_info(mac: str) -> dict:
-    out = sh('bluetoothctl', 'info', mac)
+    out = sh('bluetoothctl', 'info', mac, timeout=3)
     get = lambda k: (re.search(rf'^\s*{k}: (.*)$', out, re.M) or [None, ''])[1].strip()
-    bat = re.search(r'Battery Percentage: 0x[0-9a-f]+ \((\d+)\)', out)
+    bat = re.search(r'Battery Percentage: 0x[0-9a-f]+ \((\d+)\)', out, re.I)
+    percent = int(bat[1]) if bat else None
     name = get('Alias') or get('Name') or mac
     return {
-        'mac': mac, 'n': name, 'ty': bt_type(get('Icon'), name),
+        'mac': mac, 'n': name, 'ty': bt_type(get('Icon'), name, out),
         'on': 1 if get('Connected') == 'yes' else 0,
-        'bat': int(bat.group(1)) if bat else None,
+        'bat': percent if percent is not None and percent <= 100 else None,
     }
 
 
@@ -93,6 +96,16 @@ def bt_list(which='Paired') -> list:
     args = ('devices', which) if which else ('devices',)
     macs = re.findall(r'^Device ([0-9A-Fa-f:]{17}) ', sh('bluetoothctl', *args), re.M)
     return [bt_info(m.upper()) for m in macs]
+
+
+def paired_devices():
+    devices = bt_list()
+    audio = [d for d in devices if d['on'] and d['ty'] == 'audio']
+    if audio:
+        readings = {d['mac']: d for d in upower_batteries() if d['mac']}
+        for device in audio:
+            device['bat'] = headset_battery(device.get('bat'), readings.get(device['mac'], {}))
+    return devices
 
 
 def bt_scan():
@@ -115,10 +128,27 @@ def bt_do(action: str, mac: str) -> dict:
             existing = (step == 'pair' and 'AlreadyExists' in out) or (step == 'connect' and 'AlreadyConnected' in out)
             if not ok and not existing:
                 return {'ok': False, 'error': error}
-        return {'ok': True}
+        return route_connected_audio(mac)
+    if action == 'audio':
+        return route_connected_audio(mac, required=True)
     verb = {'connect': 'connect', 'disconnect': 'disconnect', 'forget': 'remove'}[action]
-    ok, _, error = bluez(verb, mac, timeout=20)
+    ok, out, error = bluez(verb, mac, timeout=20)
+    if action == 'connect' and (ok or 'AlreadyConnected' in out):
+        return route_connected_audio(mac)
     return {'ok': ok, 'error': error}
+
+
+def route_connected_audio(mac, required=False):
+    from _audio_route import bluetooth_output
+
+    device = bt_info(mac)
+    if not device['on'] or device['ty'] != 'audio':
+        return {'ok': not required, 'error': 'Connect the Bluetooth headset first' if required else ''}
+    try:
+        bluetooth_output(mac)
+        return {'ok': True}
+    except OSError as error:
+        return {'ok': not required, 'error': str(error), 'audioError': str(error)}
 
 
 # ---------- batteries (UPower) ----------
@@ -127,18 +157,18 @@ KIND = {'gaming-input': 'pad', 'keyboard': 'kb', 'mouse': 'mouse', 'headset': 'a
         'headphones': 'audio', 'touchpad': 'mouse', 'tablet': 'other', 'phone': 'other'}
 
 
-def batteries() -> list:
+def upower_batteries() -> list:
     out = []
-    for path in sh('upower', '-e').split():
+    for path in sh('upower', '-e', timeout=3).split():
         if 'DisplayDevice' in path:
             continue
-        info = sh('upower', '-i', path)
+        info = sh('upower', '-i', path, timeout=3)
         kind = next((line.split()[0] for line in info.splitlines()
                      if line.startswith('  ') and line.strip() and not ':' in line), '')
         if kind in ('battery', 'line-power', 'ups', ''):
             continue  # the laptop's own battery is shown by the status corner already
         pct = re.search(r'percentage:\s+([\d.]+)%', info)
-        if not pct:
+        if not pct or not 0 <= float(pct[1]) <= 100:
             continue
         name = (re.search(r'model:\s+(.*)', info) or [None, ''])[1].strip() or kind
         state = (re.search(r'state:\s+(\S+)', info) or [None, 'unknown'])[1]
@@ -146,13 +176,41 @@ def batteries() -> list:
         hours = None
         if ttl:
             hours = float(ttl.group(1)) / (60 if ttl.group(2) == 'minutes' else 1)
-        native = (re.search(r'native-path:\s+(\S+)', info) or [None, ''])[1].lower()
+        native = ' '.join(re.findall(r'^\s*(?:native-path|serial):\s+(\S+)', info, re.M)).lower()
         bluetooth = 'bluez' in native or re.search(r'([0-9a-f]{2}[:_]){5}[0-9a-f]{2}', native)
         mac = re.search(r'([0-9a-f]{2}[:_]){5}[0-9a-f]{2}', native)
         out.append({'n': name, 'ty': KIND.get(kind, 'other'), 'pct': round(float(pct.group(1))),
                     'charging': state == 'charging', 'hoursLeft': hours, 'path': path,
+                    'empty': state == 'empty',
                     'mac': mac.group(0).replace('_', ':').upper() if mac else None,
                     'link': 'Bluetooth' if bluetooth else '2.4 GHz receiver'})
+    return out
+
+
+def headset_battery(bluez_percent, upower):
+    # A headset may publish a placeholder zero during reconnect or profile changes.
+    percent = upower.get('pct')
+    if bluez_percent is not None and bluez_percent > 0:
+        return bluez_percent
+    if percent is not None and (percent > 0 or upower.get('empty')):
+        return percent
+    return None
+
+
+def batteries() -> list:
+    out = upower_batteries()
+    audio = {d['mac']: d for d in bt_list('Connected') if d['on'] and d['ty'] == 'audio'}
+    by_mac = {d['mac']: d for d in out if d['mac']}
+    for mac, device in audio.items():
+        entry = by_mac.get(mac)
+        if entry is None:
+            entry = {'n': device['n'], 'mac': mac, 'path': 'bluez/' + mac, 'link': 'Bluetooth',
+                     'charging': False, 'hoursLeft': None}
+            out.append(entry)
+        entry.update(ty='audio', pct=headset_battery(device.get('bat'), entry))
+    for entry in out:
+        if entry['ty'] == 'audio' and entry['link'] == 'Bluetooth' and entry['mac'] not in audio:
+            entry['pct'] = headset_battery(None, entry)
     return with_history(out)
 
 
@@ -171,7 +229,7 @@ def with_history(devs: list) -> list:
         hist = {}
     for d in devs:
         h = hist.setdefault(d['path'], [])
-        if not h or now - h[-1][0] >= 300:
+        if d['pct'] is not None and (not h or now - h[-1][0] >= 300):
             h.append([int(now), d['pct']])
         hist[d['path']] = [s for s in h if now - s[0] <= HOURS * 3600]
         d['hist'] = hist[d['path']]
@@ -211,14 +269,14 @@ def main():
     req = json.load(sys.stdin)
     op = req.get('op', '')
     if op == 'bt-list':
-        out = {'ok': True, 'result': bt_list()}
+        out = {'ok': True, 'result': paired_devices()}
     elif op == 'bt-state':
         out = {'ok': True, 'result': bt_state()}
     elif op == 'bt-scan':
         out = bt_scan()
     elif op == 'bt-visible':
         out = bt_visible(bool(req.get('on')))
-    elif op in ('bt-connect', 'bt-disconnect', 'bt-forget', 'bt-pair'):
+    elif op in ('bt-connect', 'bt-disconnect', 'bt-forget', 'bt-pair', 'bt-audio'):
         out = bt_do(op[3:], req.get('mac', ''))
     elif op == 'batteries':
         out = {'ok': True, 'result': batteries()}

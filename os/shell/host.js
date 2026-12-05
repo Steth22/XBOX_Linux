@@ -431,18 +431,28 @@
     });
   };
   btDev = function (d) {
-    const act = (op, msg) => { dgClose(); toast(msg + '…'); dev(op, { mac: d.mac }).then(r => { toast(r.ok ? d.n + ' ' + msg.toLowerCase().replace(/ing$/, 'ed') : 'Could not reach ' + d.n); loadBt(); }); };
-    dgOpen({ t: d.n, x: d.on ? 'Connected' + (d.bat != null ? ' • battery ' + d.bat + '%' : '') : 'Not connected', btns: () => [
-      { t: d.on ? 'Disconnect' : 'Connect', f() { act(d.on ? 'bt-disconnect' : 'bt-connect', d.on ? 'Disconnecting' : 'Connecting'); } },
+    const act = async (op, msg, done) => {
+      dgClose();
+      toast(msg + '…');
+      const r = await dev(op, { mac: d.mac });
+      toast(r.audioError || (r.ok ? done : r.error || 'Could not reach ' + d.n));
+      loadBt();
+      if (d.ty === 'audio') loadAud();
+    };
+    const charge = d.bat != null ? ' • battery ' + d.bat + '%' : d.ty === 'audio' ? ' • Battery level unavailable' : '';
+    dgOpen({ t: d.n, x: d.on ? 'Connected' + charge : 'Not connected', btns: () => [
+      ...(d.on && d.ty === 'audio' ? [{ t: 'Use for audio', f() { act('bt-audio', 'Switching audio output', 'Audio output switched to ' + d.n); } }] : []),
+      { t: d.on ? 'Disconnect' : 'Connect', f() { act(d.on ? 'bt-disconnect' : 'bt-connect', d.on ? 'Disconnecting' : 'Connecting', d.n + (d.on ? ' disconnected' : ' connected')); } },
       { t: 'Forget device', dn: 1, f() { dgClose(); dev('bt-forget', { mac: d.mac }).then(() => { toast('Forgot ' + d.n); loadBt(); }); } },
       { t: 'Close', dn: 1, f() { dgClose(); } }] });
   };
   btPair = function (d) {
     toast('Pairing with ' + d.n + '…');
     dev('bt-pair', { mac: d.mac }).then(r => {
-      toast(r.ok ? d.n + ' is ready' : 'Pairing failed. Put ' + d.n + ' in pairing mode and try again');
+      toast(r.audioError || (r.ok ? d.n + ' is ready' : 'Pairing failed. Put ' + d.n + ' in pairing mode and try again'));
       BTD.found = BTD.found.filter(x => x.mac !== d.mac);
       loadBt();
+      if (d.ty === 'audio') loadAud();
     });
   };
 
@@ -723,7 +733,13 @@
     rows.push(tg('Interface sounds', 'uis'));
     return rows;
   };
-  watch('out', v => { const o = AUD && AUD.outputs.find(x => x.n === v); if (o) st('audio-default', { id: o.id }); });
+  watch('out', async v => {
+    const o = AUD?.outputs.find(x => x.n === v);
+    if (!o) return;
+    const r = await st('audio-default', { id: o.id, kind: 'output' });
+    if (!r.ok) toast(r.error || 'Could not change the audio output');
+    loadAud();
+  });
   watch('mic', v => { const o = AUD && AUD.inputs.find(x => x.n === v); if (o) st('audio-default', { id: o.id }); });
   watch('micv', v => st('audio-volume', { id: 'mic', pct: v }));
   setInterval(() => { if (setOpen) loadAud(); }, 10000);

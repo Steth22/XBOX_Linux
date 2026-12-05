@@ -115,7 +115,18 @@ def audio_get():
     return ok({'outputs': sinks, 'inputs': sources, 'apps': [s for s in streams if s['vol'] is not None]})
 
 
-def audio_default(i):
+def audio_default(i, kind=None):
+    if kind == 'output':
+        from _audio_route import set_output_node
+
+        code, out = sh('wpctl', 'inspect', str(int(i)))
+        if code:
+            return {'ok': False, 'error': 'This audio output is no longer available'}
+        try:
+            set_output_node(out)
+        except OSError as error:
+            return {'ok': False, 'error': str(error)}
+        return ok()
     return ok() if sh('wpctl', 'set-default', str(int(i)))[0] == 0 else {'ok': False}
 
 
@@ -350,7 +361,7 @@ def main():
         'nightlight-get': lambda: nightlight_get(),
         'brightness-get': lambda: brightness_get(),
         'audio-get': lambda: audio_get(),
-        'audio-default': lambda: audio_default(r['id']),
+        'audio-default': lambda: audio_default(r['id'], r.get('kind')),
         'audio-volume': lambda: audio_volume(r['id'], r.get('pct', 50)),
         'mic-test': lambda: mic_test(),
         'power-get': lambda: power_get(),

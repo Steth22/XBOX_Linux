@@ -580,21 +580,35 @@
         '<div style="display:flex;justify-content:space-between;color:#9FB3C8;font-size:13px"><span>12h ago</span><span>Now</span><span>in 12h</span></div>';
     }
     function batPanel(d) {
+      const title = '<div class="uxh" style="display:flex;align-items:center;gap:10px">' + ico(d.ty, 22) + window.uraxCommon.esc(d.n) + '</div>';
+      if (d.pct == null) {
+        flyShow('batone', title + '<div class="uxsub">Battery level unavailable</div>');
+        return;
+      }
       const left = d.charging ? 'charging' : (d.hoursLeft ? 'about ' + Math.round(d.hoursLeft) + ' h left' : '');
-      flyShow('batone', '<div class="uxh" style="display:flex;align-items:center;gap:10px">' + ico(d.ty, 22) + window.uraxCommon.esc(d.n) + '</div>' +
+      flyShow('batone', title +
         '<div style="font-size:40px;font-weight:800;line-height:1.1">' + d.pct + '%</div><div class="uxsub" style="color:#cfdced">' + left + '</div>' +
         '<div class="uxbar" style="height:8px;margin:12px 0 8px"><i style="width:' + d.pct + '%;background:' + (d.pct < 15 ? '#e8503a' : '#7cc86a') + '"></i></div>' +
         '<div class="uxsub">' + d.link + '</div><div class="uxsub" style="margin-top:14px">Last 12 hours and the next 12 (forecast)</div>' + batGraph(d));
     }
     function batList() {
       const rows = BATS.map((d, k) => '<div class="uxrow">' + ico(d.ty, 24) +
-        '<div class="uxgrow"><b>' + window.uraxCommon.esc(d.n) + '</b><span class="uxsub">' + d.pct + '% • ' + d.link + '</span></div>' +
+        '<div class="uxgrow"><b>' + window.uraxCommon.esc(d.n) + '</b><span class="uxsub">' + (d.pct == null ? 'Battery level unavailable' : d.pct + '%') + ' • ' + d.link + '</span></div>' +
+        (d.mac && d.ty === 'audio' ? '<button data-k="' + k + '" class="uxbtn uxab">Use for audio</button>' : '') +
         (d.mac ? '<button data-k="' + k + '" class="uxbtn uxdc">Disconnect</button>' : '') + '</div>').join('');
       flyShow('bat', '<div class="uxh">Devices</div>' + (rows || '<div class="uxsub">No rechargeable devices</div>'));
+      fly.querySelectorAll('.uxab').forEach(b => b.onclick = async e => {
+        e.stopPropagation();
+        const d = BATS[+b.dataset.k];
+        b.disabled = true;
+        const r = await dev('bt-audio', { mac: d.mac });
+        toast(r.ok ? 'Audio output switched to ' + d.n : r.error || 'Could not switch audio output');
+        b.disabled = false;
+      });
       fly.querySelectorAll('.uxdc').forEach(b => b.onclick = e => {
         e.stopPropagation();
         const d = BATS[+b.dataset.k];
-        dev('bt-disconnect', { mac: d.mac }).then(r => { toast(r.ok ? d.n + ' disconnected' : 'Could not disconnect ' + d.n); poll(); });
+        dev('bt-disconnect', { mac: d.mac }).then(r => { toast(r.ok ? d.n + ' disconnected' : 'Could not disconnect ' + d.n); pollBatteries(); });
       });
     }
 
@@ -666,7 +680,7 @@
       if (BATS.length) {
         const b = document.createElement('button');
         b.className = 'ptr uxtb';
-        b.innerHTML = BATS.slice(0, 3).map((d, k) => '<span data-k="' + k + '" style="display:flex;align-items:center;gap:4px">' + ico(d.ty) + '<span>' + d.pct + '%</span></span>').join('');
+        b.innerHTML = BATS.slice(0, 3).map((d, k) => '<span data-k="' + k + '" style="display:flex;align-items:center;gap:4px">' + ico(d.ty) + '<span>' + (d.pct == null ? '—' : d.pct + '%') + '</span></span>').join('');
         b.querySelectorAll('[data-k]').forEach(s => s.onmouseenter = () => { if (flyKind !== 'bat') batPanel(BATS[+s.dataset.k]); });
         b.onmouseleave = () => { if (flyKind === 'batone') flyHide(); };
         b.onclick = e => { e.stopPropagation(); flyKind === 'bat' ? flyHide() : batList(); };
