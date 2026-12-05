@@ -157,7 +157,12 @@
   if (!WIN) document.addEventListener('visibilitychange', () => { if (!document.hidden) pref('lastMode', 'console'); });
 
   // 2) Real launches. Built-ins (Gallery, Library, PC Mode) stay inside the UI.
-  const run = (name, exec) => { toast('Starting ' + name + '…'); U.launch(exec); };
+  let steamClient = null;
+  const run = (name, exec) => {
+    const steamGame = exec.match(/^steam (steam:\/\/rungameid\/\d+)$/);
+    toast('Starting ' + name + '…');
+    U.launch(steamGame && steamClient ? steamClient.game + ' ' + steamGame[1] : exec);
+  };
   const _launch = launch;
   launch = function (i, obj) {
     const a = obj || apps[i];
@@ -211,6 +216,10 @@
   // Library > Add app: the real app store instead of the design's sample list.
   libAddApp = () => U.launch('urax-shell --window store');
   let appsSig = '';
+  const openSteamPage = uri => {
+    if (!steamClient) { toast('Steam is not installed'); return; }
+    U.launch(steamClient.exec + ' ' + uri);
+  };
   function applyApps(list, force = false) {
     if (!Array.isArray(list)) return;
     // Apps installed later (first-boot Flathub apps, the store) show up without signing out.
@@ -218,9 +227,11 @@
     if (!force && sig === appsSig) return;
     const first = !appsSig;
     appsSig = sig;
+    steamClient = window.uraxCommon.steamClient(list);
     const keep = apps[idx] && apps[idx].n;
     const items = list.map((x, k) => ({
-      n: x.n, k: x.k, src: x.src, exec: x.exec, sid: x.sid, icon: x.icon, inst: 1, last: 0, hrs: 0, gb: x.gb || 0,
+      n: x.n, k: x.k, src: x.src, exec: x.exec,
+      sid: x.sid, icon: x.icon, inst: 1, last: 0, hrs: 0, gb: x.gb || 0,
       key: x.exec && (x.exec.startsWith('firefox') || x.exec.includes('org.mozilla.firefox')) ? 'web' : (x.k === 'game' ? 'game' : undefined),
       c: PAL[k % PAL.length]
     }));
@@ -237,14 +248,14 @@
       ART[key] = { t: steamArt(g.sid, 'header.jpg'), b: steamArt(g.sid, 'library_hero.jpg') };
       tiles.push({ n: g.n, s: 'From Steam', exec: g.exec, i: key, c: PAL[k], bg: 'linear-gradient(160deg,#162536,#0B1220 75%)' });
     });
-    const steam = TPL.find(a => a.i === 'steam'), st = by('steam');
+    const steam = TPL.find(a => a.i === 'steam');
     // No games yet: a clear next step instead of an empty Home.
     if (!list.some(x => x.k === 'game')) {
-      tiles.push(Object.assign({}, st ? steam : TPL.find(a => a.i === 'lib'), {
-        n: 'Add games', s: st ? 'Sign in to Steam to get your games' : 'Get games in the Urax Store',
-        exec: st ? st.exec : 'urax-shell --window store' }));
+      tiles.push(Object.assign({}, steamClient ? steam : TPL.find(a => a.i === 'lib'), {
+        n: 'Add games', s: steamClient ? 'Sign in to Steam to get your games' : 'Get games in the Urax Store',
+        exec: steamClient?.console || 'urax-shell --window store', icon: steamClient?.icon }));
     }
-    if (st) tiles.push(Object.assign({}, steam, { exec: st.exec }));
+    if (steamClient) tiles.push(Object.assign({}, steam, { exec: steamClient.console, icon: steamClient.icon }));
     const brave = list.find(x => (x.exec || '').includes('com.brave.Browser'));
     const ff = by('firefox') || list.find(x => (x.exec || '').includes('org.mozilla.firefox'));  // RPM or Flatpak
     if (brave) tiles.push(Object.assign({}, TPL.find(a => a.i === 'brave') || { n: 'Brave', s: 'Web browser', i: 'web', c: ['#fb542b', '#7a1f0f'] }, { exec: brave.exec, icon: brave.icon }));
@@ -1064,7 +1075,7 @@
     // Games installed once for every profile: add the shared folder as a Steam library.
     rows.push(ac('Shared game folder in Steam', () => dgOpen({ t: 'Install games once for everyone',
       x: 'In Steam: Storage > Add Drive > choose /var/lib/urax/games. Games installed there appear for every profile.', btns: [
-        { t: 'Open Steam storage', f() { dgClose(); U.launch('steam steam://open/settings/storage'); } },
+        { t: 'Open Steam storage', f() { dgClose(); openSteamPage('steam://open/settings/storage'); } },
         { t: 'Close', dn: 1, f() { dgClose(); } }] })));
     rows.push(hd('Clean up'));
     rows.push(ac('Shader cache' + (CLEAN ? ' • ' + g(CLEAN.shader) : ''), () => lib('clean', { what: ['shader'] }).then(r => { toast(r.ok ? 'Freed ' + g(r.result.freed) + '. Games rebuild it as needed' : 'Could not clean'); loadClean(); })));
@@ -1091,7 +1102,7 @@
     if (!FRIENDS || FRIENDS.error === 'need-key') { askKey(); return; }
     if (FRIENDS.error) { toast(FRIENDS.error); return; }
     dgOpen({ t: 'Friends', x: FRIENDS.filter(f => f.online).length + ' online', list: true,
-      btns: FRIENDS.slice(0, 30).map(f => ({ t: f.n, r: f.status, f() { dgClose(); U.launch('steam steam://open/friends'); } }))
+      btns: FRIENDS.slice(0, 30).map(f => ({ t: f.n, r: f.status, f() { dgClose(); openSteamPage('steam://open/friends'); } }))
         .concat([{ t: 'Close', dn: 1, f() { dgClose(); } }]) });
   }
   const friendsRow = { t: () => 'Friends' + (Array.isArray(FRIENDS) ? ' (' + FRIENDS.filter(f => f.online).length + ' online)' : ''), p: FICO, act: 1, f() { qpClose(); loadFriends().then(showFriends); } };

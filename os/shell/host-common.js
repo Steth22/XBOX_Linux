@@ -19,6 +19,16 @@
     });
   }
 
+  function steamClient(list) {
+    const flatpakID = 'com.valvesoftware.Steam';
+    const flatpak = list.find(app => app.id === flatpakID);
+    const native = list.find(app => app.id === 'steam' && /^steam(?:\s|$)/.test(app.exec || ''));
+    if (!flatpak && !native) return null;
+    const exec = flatpak ? 'flatpak run ' + flatpakID : 'steam';
+    return { id: flatpak?.id || native.id, icon: flatpak?.icon || native?.icon, exec,
+      console: exec + ' -gamepadui', game: native ? 'steam' : exec };
+  }
+
   // Real system only: the design page keeps a simulator state (sample users, games, files,
   // notifications) in localStorage and restores it on every load. Never save or restore it.
   saveOff = true;
@@ -348,5 +358,5 @@
       document.head.append(cursors);
     }
   });
-  window.uraxCommon = { notifications, clearNotifications, approvalButtons, privacy, nsvc, catalogApps, esc, safe, wrong, checkInstaller, power, splash };
+  window.uraxCommon = { notifications, clearNotifications, approvalButtons, privacy, nsvc, catalogApps, steamClient, esc, safe, wrong, checkInstaller, power, splash };
 })();

@@ -112,7 +112,7 @@
     files: { exec: 'urax-shell --window files', app: 'uraxos-files' },  // our Files window (real files)
     // No browser until the app list says which one is installed (Brave arrives from Flathub).
     brave: { exec: '', app: '-none-', n: 'Browser', none: 1 },
-    steam: { exec: 'steam', app: 'steam' },
+    steam: { exec: '', app: 'steam', n: 'Steam' },
     term: { exec: 'konsole', app: 'org.kde.konsole' },
     // Our own Settings (the design's window, wired to the real system like Console Mode).
     settings: { exec: 'urax-shell --window settings', app: 'uraxos-settings' },
@@ -180,7 +180,7 @@
     pcStartT(false);
     const ws = WINS.filter(w => keyOf(w) === k);
     if (ws.length) { U.winActivate(ws[0].id); return; }
-    if (!REAL[k].exec) { toast('No web browser yet. It installs by itself once this PC is online'); return; }
+    if (!REAL[k].exec) { toast(k === 'steam' ? 'Steam is not installed' : 'No web browser yet. It installs by itself once this PC is online'); return; }
     U.spawn(REAL[k].exec);
     toast('Opening ' + PAPPS[k].n + '…');
   }
@@ -246,7 +246,12 @@
     if (catalogSignature === signature) return;
     catalogSignature = signature;
     applyFlat(list);
+    const steam = window.uraxCommon.steamClient(list);
+    REAL.steam.exec = steam?.exec || '';
+    REAL.steam.app = steam?.id || 'steam';
+    PAPPS.steam.installedIcon = steam?.icon;
     list.filter(x => x.src !== 'steam').forEach(x => {
+      if (x.id === 'steam' || x.id === 'com.valvesoftware.Steam') return;
       const cmd = x.exec.split(' ')[0];
       // Compare whole commands too: Flatpak apps all start with "flatpak".
       if (Object.values(REAL).some(r => r.exec && (r.exec === x.exec || r.exec === cmd))) return;
@@ -269,6 +274,7 @@
     const app = normalizeApp(w.app);
     if (app === 'brave-browser' && REAL.brave?.app === FLAT.brave[0]) return 'brave';
     if (app === 'discord' && REAL.discord) return 'discord';
+    if (app === 'steam' || app === 'com.valvesoftware.steam') return 'steam';
     for (const k in REAL) if (normalizeApp(REAL[k].app) === app || normalizeApp(REAL[k].exec) === app) return k;
     if (taskApps.has(app)) return taskApps.get(app);
     const k = 'w:' + encodeURIComponent(app || w.id);
