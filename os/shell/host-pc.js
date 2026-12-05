@@ -406,8 +406,34 @@
 
   // ---- taskbar surface: notifications, camera/mic indicator, downloads, accessory batteries ----
   if (SURF === 'bar') {
-    window.uraxCommon.notifications();
-    window.uraxCommon.privacy($('#pc'), 'left:24px;top:24px');
+    const notify = window.uraxCommon;
+    notify.notifications();
+    notify.privacy($('#pc'), 'left:24px;top:24px');
+    const drawFly = pcFlyDraw;
+    pcFlyDraw = function () {
+      const panel = $('#pcfly');
+      const scroll = panel.querySelector('.pnl')?.scrollTop || 0;
+      drawFly();
+      if (pcFly !== 'nc') return;
+      const clear = panel.querySelector('[data-x="clr"]');
+      if (clear) clear.onclick = event => { event.stopPropagation(); notify.clearNotifications(); };
+      panel.querySelectorAll('.pnn').forEach(row => {
+        const item = nHist[Number(row.dataset.k)];
+        if (!item) return;
+        if (item.request) {
+          row.lastElementChild?.append(notify.approvalButtons(item));
+          row.onclick = () => row.querySelector('button')?.focus();
+        } else row.onclick = () => item.open?.();
+      });
+      const list = panel.querySelector('.pnl');
+      if (list) list.scrollTop = scroll;
+    };
+    addEventListener('urax-notifications-changed', () => {
+      if (pcFly === 'nc') pcFlyDraw();
+      pcTray();
+    });
+    addEventListener('urax-open-notifications', () => { if (pcFly !== 'nc') pcFlyT('nc'); });
+    document.head.insertAdjacentHTML('beforeend', '<style>.ux-approval-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:8px}.pnn:has(.ux-approval-actions){min-height:fit-content}.pnn em{white-space:normal}</style>');
 
     const fly = document.createElement('div');
     fly.id = 'uxfly';

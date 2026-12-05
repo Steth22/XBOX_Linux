@@ -380,7 +380,155 @@
 
   // 10) Real notifications and 11) the camera/microphone indicator: shared with PC Mode.
   const nsvc = window.uraxCommon.nsvc;
-  window.uraxCommon.notifications();
+  if (!WIN) {
+    const notify = window.uraxCommon;
+    const panel = $('#qs');
+    let tab = 0, selected = 0;
+    const isNotifications = () => qpo && pf && QR[pr]?.t === 'Notifications';
+    document.head.insertAdjacentHTML('beforeend', '<style>' +
+      '.ux-notification-tabs{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:0 0 16px}.ux-notification-tabs button{border:1px solid #50647a;background:#19283a;color:#e8f1fb;border-radius:8px;padding:12px;font:inherit;font-size:23px}.ux-notification-tabs button[aria-selected=true]{background:#72def0;color:#091a21}' +
+      '.ux-notification-list{max-height:640px;overflow:auto;overscroll-behavior:contain;padding:4px 8px 8px 4px;scrollbar-width:thin}.ux-notification-list .qr{height:auto;min-height:64px;margin-bottom:6px}.ux-notification-list .nt2{min-width:0;overflow-wrap:anywhere}.ux-notification-list .nt2 em{white-space:normal}.ux-notification-list .nrow{align-items:center}.ux-approval-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px}.ux-notification-list .fc .uxbtn{color:#0a1b27;border:1px solid #245968}.ux-approval-actions .uxbtn:focus-visible{outline:2px solid #fff;outline-offset:2px}' +
+      '</style>');
+
+    function rows() {
+      return [...panel.querySelectorAll('.ux-notification-list .qr[data-selectable]')];
+    }
+    function focusNotification(scroll) {
+      const list = rows();
+      selected = Math.max(0, Math.min(selected, list.length - 1));
+      list.forEach((row, index) => row.classList.toggle('fc', index === selected));
+      if (scroll) list[selected]?.scrollIntoView({ block: 'nearest' });
+    }
+    function drawNotifications() {
+      const previous = panel.querySelector('.ux-notification-list');
+      const scroll = previous?.scrollTop || 0;
+      const previousId = previous?.querySelector('.fc')?.dataset.notificationId;
+      const tabs = document.createElement('div');
+      tabs.className = 'ux-notification-tabs';
+      tabs.setAttribute('role', 'tablist');
+      ['Notifications', 'Settings'].forEach((title, index) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = title;
+        button.setAttribute('role', 'tab');
+        button.setAttribute('aria-selected', String(tab === index));
+        button.onclick = () => switchNotificationTab(index);
+        tabs.append(button);
+      });
+      const list = document.createElement('div');
+      list.className = 'ux-notification-list';
+      list.setAttribute('role', 'tabpanel');
+      if (tab === 1) {
+        for (const [title, key] of [['Show notifications', 'notif'], ['Do not disturb', 'dnd']]) {
+          const row = document.createElement('button');
+          row.type = 'button';
+          row.className = 'qr';
+          row.dataset.selectable = '';
+          row.textContent = title + ' · ' + (S[key] ? 'On' : 'Off');
+          row.onclick = () => { S[key] = !S[key]; drawNotifications(); };
+          list.append(row);
+        }
+      } else if (!nHist.length) {
+        const empty = document.createElement('div');
+        empty.className = 'qr';
+        empty.textContent = 'No notifications';
+        list.append(empty);
+      } else {
+        for (const item of nHist) {
+          item.seen = true;
+          const row = document.createElement('div');
+          row.className = 'qr nrow';
+          row.dataset.selectable = '';
+          row.dataset.notificationId = String(item.id);
+          const text = document.createElement('div');
+          text.className = 'nt2';
+          text.innerHTML = '<b>' + item.t + '</b><em>' + item.x + '</em>';
+          if (item.request) text.append(notify.approvalButtons(item));
+          row.append(text);
+          row.onclick = () => {
+            selected = rows().indexOf(row);
+            focusNotification(false);
+            if (item.request) row.querySelector('button')?.focus();
+            else item.open?.();
+          };
+          list.append(row);
+        }
+      }
+      panel.replaceChildren(tabs, list);
+      if (previousId) {
+        const index = rows().findIndex(row => row.dataset.notificationId === previousId);
+        if (index >= 0) selected = index;
+      }
+      list.scrollTop = scroll;
+      qpDraw();
+      focusNotification(false);
+    }
+    function switchNotificationTab(next) {
+      if (tab === next) return;
+      tab = next;
+      selected = 0;
+      panel.querySelector('.ux-notification-list')?.scrollTo(0, 0);
+      drawNotifications();
+    }
+    const originalDraw = qsDraw;
+    qsDraw = function (animate) {
+      if (isNotifications()) { tab = 0; selected = 0; drawNotifications(); }
+      else originalDraw(animate);
+    };
+    const originalNav = qNav;
+    qNav = function (dx, dy) {
+      if (!isNotifications() || dgOn || kbOn) return originalNav(dx, dy);
+      const active = document.activeElement;
+      if (dy) {
+        active?.blur();
+        selected += dy;
+        focusNotification(true);
+      } else if (dx < 0) originalNav(dx, dy);
+    };
+    const originalOK = qOk;
+    qOk = function () {
+      if (!isNotifications()) return originalOK();
+      const row = rows()[selected];
+      const active = document.activeElement;
+      if (row?.contains(active) && active?.closest('.ux-approval-actions')) active.click();
+      else row?.click();
+    };
+    const originalLibraryTabs = libTabStep, originalGalleryTabs = gTabStep;
+    libTabStep = step => { if (!isNotifications()) originalLibraryTabs(step); };
+    gTabStep = step => { if (!isNotifications()) originalGalleryTabs(step); };
+    addEventListener('urax-notifications-changed', () => { if (isNotifications()) drawNotifications(); });
+    addEventListener('urax-open-notifications', () => {
+      if (!qpo) qpOpen();
+      const index = QR.findIndex(row => row.t === 'Notifications');
+      if (index < 0) return;
+      pr = index;
+      pf = 1;
+      qsDraw(false);
+      qpDraw();
+    });
+    addEventListener('keydown', event => {
+      if (!isNotifications() || dgOn || kbOn || event.repeat) return;
+      if (!['[', ']', 'Delete'].includes(event.key)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.key === 'Delete') notify.clearNotifications();
+      else switchNotificationTab(event.key === '[' ? 0 : 1);
+    }, true);
+    let pressed = [];
+    function notificationPad() {
+      const buttons = getPad()?.buttons;
+      const next = [3, 4, 5].map(index => !!buttons?.[index]?.pressed);
+      if (isNotifications() && !dgOn && !kbOn) {
+        if (next[0] && !pressed[0]) notify.clearNotifications();
+        if (next[1] && !pressed[1]) switchNotificationTab(0);
+        if (next[2] && !pressed[2]) switchNotificationTab(1);
+      }
+      pressed = next;
+      requestAnimationFrame(notificationPad);
+    }
+    requestAnimationFrame(notificationPad);
+    notify.notifications();
+  }
   window.uraxCommon.privacy(stage, 'left:56px;top:118px;font-size:22px');  // console scale (1920x1080 stage)
 
   // 12) What's new after a system update: stays until OK; More shows the full list.
@@ -1055,6 +1203,21 @@
   // 25) Developer: SSH, remote desktop, Linux containers (Distrobox), system log.
   const dev2 = (op, x) => U.svc('devtools', Object.assign({ op }, x || {}));
   let DEV = null;
+  let remoteAccess = {};
+  let remoteBusy = false;
+  dev2('remote-status').then(reply => { if (reply.ok) { remoteAccess = reply.result || {}; redraw(); } });
+  async function setRemoteAccess(feature, on) {
+    if (remoteBusy) return;
+    remoteBusy = true;
+    try {
+      const reply = await dev2('remote-set', { feature, on });
+      if (reply.ok) remoteAccess = reply.result || {};
+      else toast(reply.error || 'Could not change remote access');
+    } finally {
+      remoteBusy = false;
+      redraw();
+    }
+  }
   const loadDev = () => dev2('status').then(r => { if (r.ok) { DEV = r.result; put({ sshOn: DEV.ssh, rdpOn: DEV.rdp }); redraw(); } });
   setTimeout(loadDev, 6000);
   watch('sshOn', v => dev2('ssh-set', { on: v }).then(r => { if (!r.ok) { toast(r.error); put({ sshOn: !v }); } else toast('SSH ' + (v ? 'on' : 'off')); }));
@@ -1065,7 +1228,15 @@
     r: () => {
       if (!DEV) return [inf('Developer', 'Reading…')];
       const rows = [inf('This PC', DEV.host + (DEV.ips.length ? ' • ' + DEV.ips[0] : '')),
-        tg('SSH (remote terminal)', 'sshOn'), tg('Remote desktop (RDP)', 'rdpOn'), hd('Linux containers (Distrobox)')];
+        tg('SSH (remote terminal)', 'sshOn'), tg('Remote desktop (RDP)', 'rdpOn'),
+        tg('FTP', null, () => !!remoteAccess.ftp?.on, on => setRemoteAccess('ftp', on))];
+      if (remoteAccess.ftp?.on) {
+        rows.push(inf('FTP address', 'ftp://' + remoteAccess.ftp.address + ':' + remoteAccess.ftp.port),
+                  inf('FTP login', 'Anonymous · approve on the console · UraxOS Share'));
+      }
+      rows.push(tg('Log live', null, () => !!remoteAccess.logs?.on, on => setRemoteAccess('logs', on)));
+      if (remoteAccess.logs?.on) rows.push(inf('Log live address', 'http://' + remoteAccess.logs.address + ':' + remoteAccess.logs.port));
+      rows.push(hd('Linux containers (Distrobox)'));
       DEV.boxes.forEach(b => rows.push(ac(b.n + ' • ' + b.status, () => dev2('box-enter', { name: b.n }))));
       rows.push(ac('New container', () => dgOpen({ t: 'New Linux container', x: 'Runs another Linux inside UraxOS, with its own apps.', list: true,
         btns: ['ubuntu', 'arch', 'debian', 'fedora'].map(d => ({ t: d[0].toUpperCase() + d.slice(1), f() { dgClose(); toast('Creating ' + d + '… this can take a few minutes'); dev2('box-create', { distro: d }).then(r => { toast(r.ok ? d + ' is ready' : 'Could not create it'); loadDev(); }); } }))

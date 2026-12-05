@@ -15,9 +15,11 @@ import os
 import socket
 import threading
 import time
+import uuid
 from pathlib import Path
 
 from gi.repository import Gio, GLib
+from urax_developer_remote import DeveloperRemote
 
 IFACE = """
 <node><interface name="org.freedesktop.Notifications">
@@ -36,6 +38,9 @@ IFACE = """
 KEEP = 50
 items = []           # newest last
 next_id = 1
+generation = uuid.uuid4().hex
+revision = 0
+approvals = {}
 cond = threading.Condition()
 bus = None
 
@@ -76,24 +81,26 @@ def on_call(conn, sender, path, iface, method, params, invocation):
             invocation.return_value(GLib.Variant('(u)', (replaces or 0,)))
             return
         with cond:
-            nid = replaces or next_id
-            if not replaces:
+            nid = replaces if replaces and any(i['id'] == replaces and i.get('sender') == sender for i in items) else next_id
+            if nid == next_id:
                 next_id += 1
             items[:] = [i for i in items if i['id'] != nid]
             items.append({
-                'id': nid, 'app': app or 'System', 't': summary, 'x': body, 'icon': icon,
+                'id': nid, 'app': (app or 'System')[:160], 't': summary[:300], 'x': body[:2400], 'icon': icon[:512],
                 'ty': kind_of(app, hints), 'actions': dict(zip(actions[::2], actions[1::2])),
                 'src': 'phone' if 'kde connect' in (app or '').lower() else 'app',
                 'urgent': hints.get('urgency') == 2, 'at': int(time.time() * 1000),
-                'quiet': focus_on(),  # Focus session: kept in history, no pop-up
+                'quiet': focus_on(), 'sender': sender,
             })
-            del items[:-KEEP]
-            save_history()
-            cond.notify_all()
+            trim_history()
+            changed()
         invocation.return_value(GLib.Variant('(u)', (nid,)))
     elif method == 'CloseNotification':
         (nid,) = params.unpack()
-        emit_closed(nid, 3)
+        with cond:
+            owns_notification = any(i['id'] == nid and i.get('sender') == sender for i in items)
+        if owns_notification:
+            dismiss(nid, 3)
         invocation.return_value(None)
     elif method == 'GetCapabilities':
         invocation.return_value(GLib.Variant('(as)', (['body', 'actions', 'persistence'],)))
@@ -109,6 +116,59 @@ def emit(signal, fmt, args):
 
 def emit_closed(nid, reason):
     emit('NotificationClosed', '(uu)', (nid, reason))
+
+
+def changed(persist=True):
+    global revision
+    if persist:
+        save_history()
+    revision += 1
+    cond.notify_all()
+
+
+def trim_history():
+    ordinary = [item['id'] for item in items if not item.get('request')]
+    trimmed = set(ordinary[:-KEEP])
+    items[:] = [item for item in items if item['id'] not in trimmed]
+
+
+def public_item(item):
+    return {key: value for key, value in item.items() if key != 'sender'}
+
+
+def snapshot():
+    return {'generation': generation, 'revision': revision, 'items': [public_item(item) for item in items]}
+
+
+def request_notification(title, message, decide):
+    global next_id
+    with cond:
+        nid = next_id
+        next_id += 1
+        approvals[nid] = decide
+        items.append({'id': nid, 'app': 'Developer', 't': title, 'x': message, 'ty': 'sys',
+                      'src': 'app', 'request': True, 'actions': {'accept': 'Accept', 'decline': 'Decline'},
+                      'urgent': True, 'at': int(time.time() * 1000), 'quiet': False})
+        changed(persist=False)
+    return nid
+
+
+def dismiss(nid, reason, accepted=None):
+    with cond:
+        item = next((i for i in items if i['id'] == nid), None)
+        if item is None:
+            return False
+        items.remove(item)
+        decide = approvals.pop(nid, None)
+        changed(persist=decide is None)
+    if decide:
+        decide(bool(accepted))
+    elif item.get('sender'):
+        emit_closed(nid, reason)
+    return True
+
+
+remote = DeveloperRemote(request_notification, lambda nid: dismiss(nid, 1))
 
 
 def serve_socket():
@@ -135,18 +195,51 @@ def client(conn):
                 after = int(req.get('after', 0))
                 with cond:
                     cond.wait_for(lambda: any(i['id'] > after for i in items), timeout=25)
-                    out = [i for i in items if i['id'] > after]
+                    out = [public_item(i) for i in items if i['id'] > after]
                 reply = {'ok': True, 'result': out}
+            elif op == 'subscribe':
+                last = (req.get('generation'), req.get('revision'))
+                with cond:
+                    cond.wait_for(lambda: last != (generation, revision), timeout=25)
+                    reply = {'ok': True, 'result': snapshot()}
+            elif op == 'clear':
+                with cond:
+                    save_history([], strict=True)
+                    removed = items[:]
+                    denied = list(approvals.values())
+                    items.clear()
+                    approvals.clear()
+                    changed(persist=False)
+                    reply = {'ok': True, 'result': snapshot()}
+                for decide in denied:
+                    decide(False)
+                for item in removed:
+                    if item.get('sender'):
+                        emit_closed(item['id'], 2)
             elif op == 'action':
-                emit('ActionInvoked', '(us)', (int(req['id']), str(req.get('key', 'default'))))
-                reply = {'ok': True}
+                nid, key = int(req['id']), str(req.get('key', 'default'))
+                with cond:
+                    item = next((i for i in items if i['id'] == nid), None)
+                    if item is None or (item.get('request') and key not in ('accept', 'decline')):
+                        reply = {'ok': False, 'error': 'This request has ended'}
+                    elif item.get('request'):
+                        reply = None
+                    else:
+                        emit('ActionInvoked', '(us)', (nid, key))
+                        reply = {'ok': True}
+                if reply is None:
+                    reply = {'ok': dismiss(nid, 2, accepted=key == 'accept')}
             elif op == 'close':
-                emit_closed(int(req['id']), 2)
+                dismiss(int(req['id']), 2)
                 reply = {'ok': True}
+            elif op == 'developer-status':
+                reply = {'ok': True, 'result': remote.status()}
+            elif op == 'developer-set':
+                reply = {'ok': True, 'result': remote.set_enabled(req['feature'], req['on'] is True)}
             else:
                 reply = {'ok': False, 'error': 'unknown op'}
         except Exception as e:
-            reply = {'ok': False, 'error': type(e).__name__}
+            reply = {'ok': False, 'error': str(e) or type(e).__name__}
         f.write(json.dumps(reply).encode() + b'\n')
         f.flush()
 
@@ -154,16 +247,26 @@ def client(conn):
 HISTORY = Path.home() / '.local' / 'state' / 'uraxos' / 'notify.json'
 
 
-def save_history():
+def save_history(history=None, strict=False):
     """The last notifications survive a sign-out or restart (shown in history, never popped up again)."""
     try:
         HISTORY.parent.mkdir(parents=True, exist_ok=True)
-        keep = [{k: v for k, v in i.items() if k != 'actions'} for i in items[-10:]]
+        keep = [{k: v for k, v in i.items() if k not in ('actions', 'sender')}
+                for i in (items if history is None else history) if not i.get('request')]
         tmp = HISTORY.with_suffix('.tmp')
-        tmp.write_text(json.dumps(keep))
+        with tmp.open('w') as stream:
+            json.dump(keep, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
         os.replace(tmp, HISTORY)
+        fd = os.open(HISTORY.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
     except OSError:
-        pass
+        if strict:
+            raise
 
 
 def load_history():

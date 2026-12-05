@@ -16,24 +16,70 @@
   LIB.splice(0, LIB.length);
   GAL.splice(0, GAL.length);
 
-  // Notifications from every app (urax-notifyd). A hidden surface only records history.
+  let notificationVersion = { generation: null, revision: -1 };
+  const notificationEpochs = new Set();
+  let subscribeStarted = false;
+  function applyNotifications(result) {
+    if (!result || !Array.isArray(result.items)) return;
+    const { generation, revision } = result;
+    const sameDaemon = generation === notificationVersion.generation;
+    if (sameDaemon ? revision <= notificationVersion.revision : notificationEpochs.has(generation)) return;
+    notificationVersion = { generation, revision };
+    notificationEpochs.add(generation);
+    const previous = new Map(sameDaemon ? nHist.map(item => [item.id, item]) : []);
+    const ids = new Set(result.items.map(item => item.id));
+    for (let i = nQ.length - 1; i >= 0; i--) if (!sameDaemon || !ids.has(nQ[i].id)) nQ.splice(i, 1);
+    if (nCur && (!sameDaemon || !ids.has(nCur.id)) && nwrap.classList.contains('on')) nHide();
+    const items = result.items.map(it => ({ id: it.id, app: safe(it.app), ty: it.ty, t: safe(it.t), x: safe(it.x),
+      src: it.src, sticky: it.urgent ? 1 : 0, at: it.at, request: !!it.request, seen: previous.get(it.id)?.seen || false,
+      open: it.request ? () => dispatchEvent(new Event('urax-open-notifications')) : () => nsvc('action', { id: it.id, key: 'default' }) }));
+    nHist.splice(0, nHist.length, ...items.slice().reverse());
+    if (sameDaemon && !document.hidden) items.forEach((item, i) => {
+      if (!previous.has(item.id) && !result.items[i].quiet) nNotify(item, true);
+    });
+    dispatchEvent(new Event('urax-notifications-changed'));
+  }
+
+  // Each surface observes the same server history, including clears and dismissals.
   function notifications() {
-    let after = -1;
-    (function loop() {
-      nsvc('wait', { after: Math.max(after, 0) }).then(r => {
-        const list = (r.ok && r.result) || [];
-        const backlog = after < 0;
-        list.forEach(it => {
-          after = Math.max(after, it.id);
-          const n = { app: safe(it.app), ty: it.ty, t: safe(it.t), x: safe(it.x), src: it.src, sticky: it.urgent ? 1 : 0, at: it.at,
-            open: () => nsvc('action', { id: it.id, key: 'default' }) };
-          if (backlog || document.hidden || it.quiet) { n.seen = false; nHist.unshift(n); if (nHist.length > 10) nHist.pop(); }
-          else nNotify(n);
-        });
-        if (backlog && !list.length) after = 0;
-        setTimeout(loop, r.ok ? 50 : 5000);
-      });
+    if (subscribeStarted) return;
+    subscribeStarted = true;
+    (async function loop() {
+      let delay = 500;
+      try {
+        const reply = await nsvc('subscribe', notificationVersion);
+        if (reply.ok) { applyNotifications(reply.result); delay = 0; }
+      } catch (_) { delay = 2000; }
+      setTimeout(loop, delay);
     })();
+  }
+
+  async function clearNotifications() {
+    try {
+      const reply = await nsvc('clear');
+      if (reply.ok) { applyNotifications(reply.result); toast('Notifications cleared'); }
+      else toast(reply.error || 'Could not clear notifications');
+    } catch (_) { toast('Could not clear notifications'); }
+  }
+
+  function approvalButtons(item) {
+    const actions = document.createElement('div');
+    actions.className = 'ux-approval-actions';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'uxbtn';
+    button.textContent = 'Accept';
+    button.onclick = async event => {
+      event.stopPropagation();
+      button.disabled = true;
+      try {
+        const reply = await nsvc('action', { id: item.id, key: 'accept' });
+        if (!reply.ok) toast(reply.error || 'This request has ended');
+      } catch (_) { toast('Could not respond to the request'); }
+      finally { button.disabled = false; }
+    };
+    actions.append(button);
+    return actions;
   }
 
   // Camera / microphone in use: icon + what is used, in the corner opposite the cards.
@@ -289,5 +335,5 @@
       document.head.append(cursors);
     }
   });
-  window.uraxCommon = { notifications, privacy, nsvc, esc, safe, wrong, checkInstaller, power, splash };
+  window.uraxCommon = { notifications, clearNotifications, approvalButtons, privacy, nsvc, esc, safe, wrong, checkInstaller, power, splash };
 })();

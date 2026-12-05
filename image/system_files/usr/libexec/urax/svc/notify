@@ -8,22 +8,12 @@ Ops: wait {"after"} | action {"id","key"} | close {"id"} -> forwarded to urax-no
 """
 import json
 import _prefs
-import os
-import socket
 import subprocess
 import sys
 from pathlib import Path
+from _notify_socket import notify_request
 
 PREFS = Path.home() / '.config' / 'uraxos' / 'prefs.json'
-
-
-def daemon(req: dict) -> dict:
-    path = Path(os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}')) / 'urax' / 'notify.sock'
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-        s.settimeout(30)
-        s.connect(str(path))
-        s.sendall(json.dumps(req).encode() + b'\n')
-        return json.loads(s.makefile('rb').readline())
 
 
 def privacy() -> dict:
@@ -67,8 +57,8 @@ def image_version() -> str:
 def main():
     req = json.load(sys.stdin)
     op = req.get('op')
-    if op in ('wait', 'action', 'close'):
-        out = daemon(req)
+    if op in ('wait', 'subscribe', 'action', 'close', 'clear'):
+        out = notify_request(req)
     elif op == 'privacy':
         out = {'ok': True, 'result': privacy()}
     elif op == 'whatsnew':

@@ -14,6 +14,7 @@ import re
 import socket
 import subprocess
 import sys
+from _notify_socket import notify_request
 
 IMAGES = {'ubuntu': 'docker.io/library/ubuntu:24.04', 'arch': 'docker.io/library/archlinux:latest',
           'debian': 'docker.io/library/debian:stable', 'fedora': 'registry.fedoraproject.org/fedora-toolbox:latest'}
@@ -43,12 +44,34 @@ def addresses():
     return out.split()
 
 
+def remote_set(feature, enabled):
+    if feature not in ('ftp', 'logs'):
+        raise ValueError('Unknown Developer service')
+    result = notify_request({'op': 'developer-set', 'feature': feature, 'on': enabled})
+    if not result.get('ok') or not active('firewalld'):
+        return result
+    action = 'developer-firewall-' + ('open-' if enabled else 'close-') + feature
+    code, output = sh('pkexec', '/usr/libexec/urax/urax-ps4-update', action)
+    if code and enabled:
+        notify_request({'op': 'developer-set', 'feature': feature, 'on': False})
+        try:
+            error = json.loads(output).get('error')
+        except ValueError:
+            error = None
+        return {'ok': False, 'error': error or 'An administrator is required to open the local firewall'}
+    return result
+
+
 def main():
     r = json.load(sys.stdin)
     op = r.get('op')
     if op == 'status':
         out = {'ok': True, 'result': {'ssh': active('sshd'), 'rdp': active('app-org.kde.krdpserver.service', True) or active('plasma-krdp_server', True),
                                       'boxes': boxes(), 'ips': addresses(), 'host': socket.gethostname()}}
+    elif op == 'remote-status':
+        out = notify_request({'op': 'developer-status'})
+    elif op == 'remote-set':
+        out = remote_set(r.get('feature'), r.get('on') is True)
     elif op == 'ssh-set':
         code, _ = sh('systemctl', 'enable' if r.get('on') else 'disable', '--now', 'sshd.service')
         out = {'ok': code == 0, 'error': None if code == 0 else 'Only the administrator profile can change this'}

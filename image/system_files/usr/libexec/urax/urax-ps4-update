@@ -362,6 +362,15 @@ def main(action):
         raise ValueError('This updater works on the PS4 version of UraxOS')
     if action == 'brave-status':
         return brave_status()
+    firewall_actions = {'developer-firewall-open-ftp': ('ftp', True), 'developer-firewall-close-ftp': ('ftp', False),
+                        'developer-firewall-open-logs': ('logs', True), 'developer-firewall-close-logs': ('logs', False)}
+    if action in firewall_actions:
+        if os.geteuid() != 0:
+            raise PermissionError('Use an administrator account')
+        from urax_developer_remote import firewall_access
+
+        firewall_access(*firewall_actions[action])
+        return {}
     if action in CONTROLS:
         if os.geteuid() != 0:
             raise PermissionError('Use an administrator account')
