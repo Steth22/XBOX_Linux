@@ -18,7 +18,7 @@ from _flatpak_progress import percentage
 
 HOME = Path.home()
 PARTIAL = ('.part', '.crdownload', '.download', '.partial')
-BRAVE_PROGRESS = Path('/run/urax/brave-download.log')
+APP_PROGRESS = Path('/run/urax')
 SYSTEM_PROGRESS = Path('/run/urax-ps4-update-progress.json')
 CHROMIUM = (
     ('Brave', 'BraveSoftware/Brave-Browser', 'com.brave.Browser'),
@@ -128,7 +128,8 @@ def store():
                 continue
             ids.add(app_id)
             out.append({'n': job.get('name') or app_id, 'src': 'Store', 'done': 0,
-                        'total': 0, 'pct': job.get('download_pct')})
+                        'total': 0, 'pct': job.get('download_pct'), 'paused': job.get('paused'),
+                        'control': 'store' if job.get('controllable') else None, 'id': app_id})
     return out, ids
 
 
@@ -146,16 +147,23 @@ def flatpak(known) -> list:
             apps = re.findall(r'(?<![\w./-])(?:[\w-]+\.){2,}[\w-]+(?![\w.-])', line[m.end():])
             if any(app in known for app in apps):
                 continue
-            titles = ['Brave' if app == 'com.brave.Browser' else app for app in apps]
+            names = {'com.brave.Browser': 'Brave', 'org.mozilla.firefox': 'Firefox'}
+            titles = [names.get(app, app) for app in apps]
             item = {'n': ', '.join(titles) or ('App update' if m[1] == 'update' else 'App install'),
                     'src': 'Flatpak', 'done': 0, 'total': 0}
-            if apps == ['com.brave.Browser'] and m[1] == 'install':
+            if len(apps) == 1 and m[1] == 'install':
                 try:
-                    with BRAVE_PROGRESS.open('rb') as log:
+                    with (APP_PROGRESS / (apps[0] + '.download.log')).open('rb') as log:
                         end = log.seek(0, 2)
                         log.seek(max(0, end - 16384))
                         item['pct'] = percentage(log.read(16384).decode('utf-8', 'replace'))
-                except OSError:
+                    if apps[0] == 'com.brave.Browser':
+                        item['control'] = 'brave'
+                        states = subprocess.run(['systemctl', 'show', '-p', 'FreezerState', '--value',
+                                                 'urax-brave-install.service', 'urax-first-apps.service'],
+                                                capture_output=True, text=True, timeout=2).stdout.split()
+                        item['paused'] = any(state in ('frozen', 'freezing') for state in states)
+                except (OSError, subprocess.TimeoutExpired):
                     pass
             if item not in out:
                 out.append(item)
@@ -190,7 +198,8 @@ def main():
     if update:
         installing = update['phase'] == 'install'
         items.append({'n': 'UraxOS update', 'src': 'System', 'phase': update['phase'], 'pct': update['pct'],
-                      'done': 0 if installing else update['done'], 'total': 0 if installing else update['total']})
+                      'done': 0 if installing else update['done'], 'total': 0 if installing else update['total'],
+                      'paused': update.get('paused'), 'control': None if installing else 'system'})
     for i in items:
         if i['total']:
             i['pct'] = min(100, 100 * i['done'] // i['total'])

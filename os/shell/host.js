@@ -531,7 +531,7 @@
         const reply = await U.svc('downloads', { op: 'system-progress' });
         if (ps4ApplyProgress && reply.ok && reply.result) {
           const next = reply.result;
-          if (next.pct !== ps4ApplyProgress.pct || next.phase !== ps4ApplyProgress.phase) {
+          if (next.pct !== ps4ApplyProgress.pct || next.phase !== ps4ApplyProgress.phase || next.paused !== ps4ApplyProgress.paused) {
             ps4ApplyProgress = next;
             redraw();
           }
@@ -546,6 +546,7 @@
     try {
       const reply = await upd(action, null, action === 'apply' ? 'Installing changed files…' : action === 'restart' ? 'Restarting UraxOS…' : 'Checking for updates…');
       if (!reply.ok) { toast(reply.error || 'Update failed'); return; }
+      if (reply.result?.cancelled) { toast('Update download canceled'); return; }
       if (action === 'check') {
         ps4Update = reply.result;
         toast(ps4Update.available ? 'An update is available' : 'UraxOS is up to date');
@@ -564,12 +565,19 @@
       redraw();
     }
   }
+  async function ps4UpdateControl(action) {
+    const reply = await st('update', { action });
+    if (!reply.ok) toast(reply.error || 'Could not control the update');
+  }
   function ps4UpdateRows() {
     const rows = [inf('Version', 'UraxOS ' + UPD.version)];
     if (ps4ApplyProgress) {
-      const { phase, pct } = ps4ApplyProgress;
-      const label = phase === 'install' ? 'Installing update' : 'Downloading update';
-      return rows.concat([Number.isFinite(pct) ? inf(label, pct + '%') : inf('Update', 'Preparing…')]);
+      const { phase, pct, paused } = ps4ApplyProgress;
+      const label = phase === 'install' ? 'Installing update' : paused ? 'Paused' : 'Downloading update';
+      rows.push(Number.isFinite(pct) ? inf(label, pct + '%') : inf('Update', 'Preparing…'));
+      if (phase === 'download') rows.push(ac(paused ? 'Resume download' : 'Pause download', () => ps4UpdateControl(paused ? 'resume' : 'pause')),
+                                          ac('Cancel download', () => ps4UpdateControl('cancel')));
+      return rows;
     }
     if (ps4UpdateBusy) return rows.concat([inf('Update', 'Working…')]);
     rows.push(ac('Check for updates', () => ps4UpdateAction('check')));

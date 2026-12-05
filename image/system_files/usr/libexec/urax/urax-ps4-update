@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 import urllib.request
 
@@ -20,6 +21,8 @@ import urllib.request
 ROOT = Path('/')
 STATE = Path('/var/lib/urax/ps4-updates')
 PROGRESS = Path('/run/urax-ps4-update-progress.json')
+REQUEST = Path('/run/urax-ps4-update-control.json')
+CONTROLS = ('pause', 'resume', 'cancel')
 RELEASE = 'https://github.com/Steth22/XBOX_Linux/releases/download/ps4-latest/'
 MANIFEST = 'uraxos-ps4-update.json'
 LIMIT = 32 * 1024 * 1024
@@ -47,7 +50,7 @@ class HttpsRelease(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def fetch(name, limit, offset=None, total=None, on_bytes=None):
+def fetch(name, limit, offset=None, total=None, on_chunk=None):
     headers = {'User-Agent': 'UraxOS-PS4-Update/1', 'Accept-Encoding': 'identity'}
     if offset is not None:
         end = offset + limit - 1
@@ -57,7 +60,7 @@ def fetch(name, limit, offset=None, total=None, on_bytes=None):
         if offset is not None and (response.status != 206 or response.headers.get('Content-Range') !=
                                    f'bytes {offset}-{end}/{total}'):
             raise ValueError('The server did not return the requested update range')
-        if on_bytes is None:
+        if on_chunk is None:
             data = response.read(limit + 1)
         else:
             data = bytearray()
@@ -66,7 +69,9 @@ def fetch(name, limit, offset=None, total=None, on_bytes=None):
                 if not chunk:
                     break
                 data.extend(chunk)
-                on_bytes(len(data))
+                if len(data) > limit:
+                    raise ValueError('Wrong download length')
+                on_chunk(chunk)
     if len(data) > limit or (offset is not None and len(data) != limit):
         raise ValueError('Wrong download length')
     return data
@@ -142,11 +147,63 @@ def store_json(path, data):
     os.replace(temp, path)
 
 
-def report_progress(phase, done, total):
+def report_progress(phase, done, total, paused=False):
     with contextlib.suppress(OSError):
-        store_json(PROGRESS, {'pid': os.getpid(), 'phase': phase, 'done': done,
+        store_json(PROGRESS, {'pid': os.getpid(), 'phase': phase, 'done': done, 'paused': paused,
                               'total': total, 'pct': min(100, 100 * done // total)})
         PROGRESS.chmod(0o644)
+
+
+@contextlib.contextmanager
+def control_lock():
+    import fcntl
+
+    with (STATE / 'controls.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def request_control(action):
+    with control_lock():
+        data = json.loads(PROGRESS.read_text()) if PROGRESS.exists() else {}
+        if data.get('phase') != 'download':
+            raise ValueError('The update is no longer downloading')
+        pid = data['pid']
+        command = Path(f'/proc/{pid}/cmdline').read_bytes().split(b'\0')
+        if b'/usr/libexec/urax/urax-ps4-update' not in command or b'apply' not in command:
+            raise ValueError('The update is no longer running')
+        store_json(REQUEST, {'pid': pid, 'action': action})
+    return {}
+
+
+class DownloadPaused(Exception):
+    pass
+
+
+class DownloadCancelled(Exception):
+    pass
+
+
+def check_control():
+    try:
+        request = json.loads(REQUEST.read_text())
+    except FileNotFoundError:
+        return
+    if request.get('pid') == os.getpid():
+        if request['action'] == 'cancel':
+            raise DownloadCancelled
+        if request['action'] == 'pause':
+            raise DownloadPaused
+
+
+def wait_for_resume(done, total):
+    while True:
+        try:
+            check_control()
+            return
+        except DownloadPaused:
+            report_progress('download', done, total, paused=True)
+            time.sleep(1)
 
 
 def recover():
@@ -183,8 +240,22 @@ def apply(data, changed):
 
         download_progress(0)
         for index, entry in enumerate(changed):
-            payload = fetch(f"uraxos-ps4-update-{data['version']}.pack", entry['compressed'],
-                            entry['offset'], data['pack_size'], download_progress)
+            payload = bytearray()
+            asset = f"uraxos-ps4-update-{data['version']}.pack"
+
+            def receive(chunk):
+                payload.extend(chunk)
+                download_progress(len(payload))
+                check_control()
+
+            while len(payload) < entry['compressed']:
+                wait_for_resume(downloaded + len(payload), total)
+                report_progress('download', downloaded + len(payload), total)
+                try:
+                    fetch(asset, entry['compressed'] - len(payload), entry['offset'] + len(payload),
+                          data['pack_size'], receive)
+                except DownloadPaused:
+                    wait_for_resume(downloaded + len(payload), total)
             downloaded += len(payload)
             with gzip.GzipFile(fileobj=io.BytesIO(payload)) as stream:
                 content = stream.read(entry['size'] + 1)
@@ -197,8 +268,15 @@ def apply(data, changed):
             records.append({'path': entry['path'], 'old_mode': previous})
             if previous is not None:
                 shutil.copyfile(live, STATE / f'old-{index}')
+        while True:
+            try:
+                with control_lock():
+                    check_control()
+                    report_progress('install', 0, len(changed))
+                break
+            except DownloadPaused:
+                wait_for_resume(downloaded, total)
         store_json(STATE / 'journal.json', records)
-        report_progress('install', 0, len(changed))
         os.sync()
         try:
             for index, entry in enumerate(changed):
@@ -223,12 +301,47 @@ def brave_status():
     return {'installed': installed, 'running': running, 'paused': BRAVE_PAUSED.exists()}
 
 
+def change_brave_installation(action):
+    status = brave_status()
+    if action == 'brave-install':
+        BRAVE_PAUSED.unlink(missing_ok=True)
+        if not status['installed'] and not status['running']:
+            subprocess.run(['systemd-run', '--unit=urax-brave-install', '--collect', '--no-block',
+                            '--property=Nice=10', '/usr/libexec/urax/urax-first-apps', '--brave'],
+                           capture_output=True, timeout=15, check=True)
+            status['running'] = True
+        status['paused'] = False
+        return status
+    units = [unit for unit in BRAVE_UNITS if subprocess.run(['systemctl', 'is-active', '--quiet', unit],
+                                                           timeout=4).returncode == 0]
+    if action == 'brave-cancel':
+        BRAVE_PAUSED.parent.mkdir(parents=True, exist_ok=True)
+        BRAVE_PAUSED.touch()
+        if units:
+            subprocess.run(['systemctl', 'stop', *units], capture_output=True, timeout=30, check=True)
+        return brave_status()
+    if not status['running'] or not units:
+        raise ValueError('Brave is no longer downloading')
+    command = 'freeze' if action == 'brave-pause' else 'thaw'
+    subprocess.run(['systemctl', command, *units], capture_output=True, timeout=12, check=True)
+    return status
+
+
 def main(action):
     if (ROOT / 'etc/uraxos/platform').read_text().strip() != 'ps4':
         raise ValueError('This updater works on the PS4 version of UraxOS')
     if action == 'brave-status':
         return brave_status()
-    if action not in ('check', 'apply', 'restart', 'recover', 'brave-install', 'brave-cancel'):
+    if action in CONTROLS:
+        if os.geteuid() != 0:
+            raise PermissionError('Use an administrator account')
+        STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return request_control(action)
+    if action in ('brave-install', 'brave-pause', 'brave-resume', 'brave-cancel'):
+        if os.geteuid() != 0:
+            raise PermissionError('Use an administrator account')
+        return change_brave_installation(action)
+    if action not in ('check', 'apply', 'restart', 'recover'):
         raise ValueError('Unsupported update action')
     with contextlib.ExitStack() as stack:
         if action != 'check':
@@ -242,20 +355,6 @@ def main(action):
             recover()
         if action == 'recover':
             return {}
-        if action == 'brave-cancel':
-            BRAVE_PAUSED.parent.mkdir(parents=True, exist_ok=True)
-            BRAVE_PAUSED.touch()
-            subprocess.run(['systemctl', 'stop', *BRAVE_UNITS], capture_output=True, timeout=30)
-            return brave_status()
-        if action == 'brave-install':
-            BRAVE_PAUSED.unlink(missing_ok=True)
-            status = brave_status()
-            if not status['installed'] and not status['running']:
-                subprocess.run(['systemd-run', '--unit=urax-brave-install', '--collect', '--no-block',
-                                '--property=Nice=10', '/usr/libexec/urax/urax-first-apps', '--brave'],
-                               capture_output=True, timeout=15, check=True)
-                status['running'] = True
-            return status
         if action == 'restart':
             result = subprocess.run(['systemctl', 'show', '--property=LoadState', '--value', 'soft-reboot.target'],
                                     capture_output=True, text=True, timeout=10, check=True)
@@ -267,10 +366,14 @@ def main(action):
         changed = [item for item in data['files'] if not matches(target(item['path']), item)]
         if action == 'apply' and changed:
             try:
+                REQUEST.unlink(missing_ok=True)
                 apply(data, changed)
+            except DownloadCancelled:
+                return {'cancelled': True}
             finally:
                 with contextlib.suppress(OSError):
                     PROGRESS.unlink(missing_ok=True)
+                    REQUEST.unlink(missing_ok=True)
         return {'available': bool(changed), 'files': len(changed), 'bytes': sum(item['compressed'] for item in changed),
                 'version': data['version']}
 

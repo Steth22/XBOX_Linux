@@ -7,6 +7,7 @@ Ops:
                            Linux password, so greetd's auth step is empty.
   logout  {}                end the current session; greetd brings the profile picker back.
   prefs-get / prefs-set {"key", "value"}  per-user shell preferences (boot mode, tile order...).
+  taskbar-get / taskbar-set {"pins"}       saved taskbar launchers for this profile.
 """
 import json
 import _prefs
@@ -21,6 +22,7 @@ from pathlib import Path
 
 SESSION_CMD = ['/usr/libexec/urax/urax-plasma-session']
 PREFS = Path.home() / '.config' / 'uraxos' / 'prefs.json'
+TASKBAR = PREFS.with_name('taskbar.json')
 
 
 def read_exact(stream: socket.socket, length: int) -> bytes:
@@ -138,6 +140,20 @@ def main() -> None:
         p[str(req['key'])] = req.get('value')
         PREFS.parent.mkdir(parents=True, exist_ok=True)
         _prefs.save(PREFS, p)
+        out = {'ok': True}
+    elif op == 'taskbar-get':
+        try:
+            pins = json.loads(TASKBAR.read_text())
+        except (FileNotFoundError, ValueError):
+            pins = prefs_load().get('tbPins')
+        out = {'ok': True, 'result': pins if isinstance(pins, list) else None}
+    elif op == 'taskbar-set':
+        pins = req.get('pins')
+        if not isinstance(pins, list) or any(not isinstance(pin, dict) or
+                                            any(not isinstance(pin.get(key), str) for key in ('k', 'n', 'exec'))
+                                            for pin in pins):
+            raise ValueError('Invalid taskbar pins')
+        _prefs.save(TASKBAR, pins)
         out = {'ok': True}
     else:
         out = {'ok': False, 'error': 'unknown op'}

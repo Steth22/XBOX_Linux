@@ -224,17 +224,14 @@
       PAPPS.brave.open = () => toast('No web browser is installed yet');
       const di = DESK.indexOf(deskBrowser);
       if (di >= 0) DESK.splice(di, 1);
-      PIN = PIN.filter(k => k !== 'brave');
       PSTART.splice(0, PSTART.length, ...PSTART.filter(k => k !== 'brave'));
     }
-    if (SURF === 'bar') pcTaskbar(); else pcIcons();
   }
-  U.apps(applyFlat);
-  setInterval(() => U.apps(applyFlat), 30000);  // apps installed later (first-boot Flathub apps)
 
   // Extra installed apps (flatpak, desktop files) appear in Start too.
   const taskApps = new Map();
-  U.apps(list => {
+  const refreshApps = () => U.apps(list => {
+    applyFlat(list);
     (list || []).filter(x => x.src !== 'steam').forEach(x => {
       const cmd = x.exec.split(' ')[0];
       // Compare whole commands too: Flatpak apps all start with "flatpak".
@@ -244,7 +241,10 @@
       if (x.id) taskApps.set(normalizeApp(x.id), k);
       if (!PSTART.includes(k)) PSTART.push(k);
     });
+    if (SURF === 'bar') pcTaskbar(); else pcIcons();
   });
+  refreshApps();
+  setInterval(refreshApps, 30000);
 
   // ---- real windows on the taskbar ----
   let WINS = [];
@@ -268,22 +268,51 @@
   }
   U.onWindows(() => { clearTimeout(refresh.t); refresh.t = setTimeout(refresh, 80); });
 
-  // Pinned taskbar apps are kept per profile (Pin to taskbar / Unpin from taskbar).
-  // Each pin keeps its name and command, so it survives a restart even before the app list
-  // (or the app's window) exists.
-  function savePins() {
-    U.svc('session', { op: 'prefs-set', key: 'tbPins', value: PIN.filter(k => PAPPS[k]).map(k => ({ k, n: PAPPS[k].n, exec: (REAL[k] && REAL[k].exec) || PAPPS[k].exec || '' })) });
-  }
-  U.svc('session', { op: 'prefs-get' }).then(r => {
-    const saved = r.ok && r.result && r.result.tbPins;
+  const pinCommand = k => REAL[k]?.exec || PAPPS[k]?.exec || '';
+  let pinWrites = Promise.resolve();
+  if (SURF === 'bar') pinWrites = U.svc('session', { op: 'taskbar-get' }).then(r => {
+    const saved = r.ok && r.result;
     if (!Array.isArray(saved)) return;
     PIN = saved.map(x => {
-      const k = typeof x === 'string' ? x : x.k;
-      if (!PAPPS[k] && x && x.exec) PAPPS[k] = { n: x.n || k, c: ['#2A3A55', '#121B2E'], i: 'app', exec: x.exec, open: () => { pcStartT(false); U.spawn(x.exec); } };
+      const k = typeof x === 'string' ? x : x?.k;
+      if (typeof k !== 'string') return null;
+      if (!PAPPS[k] && typeof x?.exec === 'string' && x.exec) PAPPS[k] = { n: x.n || k, c: ['#2A3A55', '#121B2E'], i: 'app', exec: x.exec, open: () => { pcStartT(false); U.spawn(x.exec); } };
       return k;
     }).filter(k => PAPPS[k]);
-    if (SURF === 'bar') pcTaskbar();
-  });
+    pcTaskbar();
+  }).catch(() => toast('Could not load taskbar pins'));
+
+  function togglePin(k) {
+    pinWrites = pinWrites.then(async () => {
+      const next = PIN.includes(k) ? PIN.filter(a => a !== k) : [...PIN, k];
+      const pins = next.filter(a => PAPPS[a]).map(a => ({ k: a, n: PAPPS[a].n, exec: pinCommand(a) }));
+      const reply = await U.svc('session', { op: 'taskbar-set', pins });
+      if (!reply.ok) throw new Error(reply.error);
+      PIN = next;
+      pcTaskbar();
+    }).catch(() => toast('Could not save taskbar pins'));
+  }
+
+  function pinAction(k) {
+    return { t: PIN.includes(k) ? 'Unpin from taskbar' : 'Pin to taskbar', f: () => togglePin(k) };
+  }
+
+  if (SURF === 'bar') {
+    const drawStart = pcStartDraw;
+    pcStartDraw = function (query) {
+      drawStart(query);
+      $('#pcstart').querySelectorAll('.psi[data-a],.psa[data-a]').forEach(row => {
+        row.oncontextmenu = event => {
+          event.preventDefault();
+          event.stopPropagation();
+          const k = row.dataset.a;
+          const items = [{ t: 'Open', f: () => { pcStartT(false); PAPPS[k].open(); } }];
+          if (PIN.includes(k) || pinCommand(k)) items.push(pinAction(k));
+          pcCtx(event, items);
+        };
+      });
+    };
+  }
   // Properties dialog, like Windows: name, type, version, size, location.
   function showProps(name, p) {
     const rows = [['Type', p.type], ['Version', p.version], ['Size', p.size], ['Source', p.source || p.package], ['Location', p.location], ['App ID', p.id], ['About', p.about]]
@@ -336,8 +365,7 @@
         }
         // Windows-style menu: open, pin, Quick Settings, Properties, file location, End task, close.
         const start = [{ t: esc(PAPPS[a].n), ic: 'app', f: () => PAPPS[a].open() }];
-        if (PIN.includes(a) || REAL[a]?.exec || PAPPS[a].exec) start.push(
-          { t: PIN.includes(a) ? 'Unpin from taskbar' : 'Pin to taskbar', f: () => { PIN.includes(a) ? PIN = PIN.filter(x => x !== a) : PIN.push(a); savePins(); pcTaskbar(); } });
+        if (PIN.includes(a) || pinCommand(a)) start.push(pinAction(a));
         pcCtx(e, start
           .concat(actions.length ? [{ sep: 1 }, ...actions] : [])
           .concat(appId && window.uxQuickSettings ? [{ t: 'Quick Settings', f: () => window.uxQuickSettings(appId, PAPPS[a].n) },
@@ -435,22 +463,46 @@
 
     function dlFly() {
       const E = window.uraxCommon.esc;
-      const rows = DL.length ? DL.map(d => {
+      const active = document.activeElement;
+      const focusedControl = fly.contains(active) ? active.dataset.downloadKey : null;
+      const rows = DL.length ? DL.map((d, index) => {
         const pct = Number.isFinite(d.pct) ? Math.round(Math.max(0, Math.min(100, d.pct))) : null;
         const name = E(d.n || 'Download');
-        const amount = d.phase === 'install' ? 'Installing' : d.total ? bytes(d.done) + ' / ' + bytes(d.total)
+        const amount = d.paused ? 'Paused' : d.phase === 'install' ? 'Installing' : d.total ? bytes(d.done) + ' / ' + bytes(d.total)
           : d.done ? bytes(d.done) : pct === null ? 'Waiting for progress…' : '';
         const progress = pct === null ? '<progress aria-label="' + name + '"></progress>'
           : '<progress aria-label="' + name + '" max="100" value="' + pct + '"></progress>';
+        const button = (action, label) => '<button type="button" class="uxbtn" data-download-index="' + index +
+          '" data-download-action="' + action + '" data-download-key="' +
+          E((d.id || d.control) + ':' + (action === 'cancel' ? 'cancel' : 'toggle')) + '">' + label + '</button>';
+        const controls = d.control ? '<div style="display:flex;gap:6px;margin-top:6px">' +
+          button(d.paused ? 'resume' : 'pause', d.paused ? 'Resume' : 'Pause') + button('cancel', 'Cancel') + '</div>' : '';
         return '<div class="uxrow" style="display:block"><div style="display:flex;justify-content:space-between;gap:12px">' +
           '<b class="uxgrow" title="' + name + '" dir="auto" style="overflow-wrap:anywhere;min-width:0">' + name + '</b>' +
           '<span class="uxsub">' + E(d.src) + '</span></div>' +
           progress + '<div class="uxsub" style="display:flex;justify-content:space-between"><span>' + amount +
-          '</span>' + (pct === null ? '' : '<b>' + pct + '%</b>') + '</div></div>';
+          '</span>' + (pct === null ? '' : '<b>' + pct + '%</b>') + '</div>' + controls + '</div>';
       }).join('') : '<div class="uxsub">Nothing is downloading</div>';
       const scroll = flyKind === 'dl' ? fly.scrollTop : 0;
       flyShow('dl', '<div class="uxh">Downloads</div>' + rows);
       fly.scrollTop = scroll;
+      fly.querySelectorAll('[data-download-action]').forEach(button => {
+        if (button.dataset.downloadKey === focusedControl) button.focus({ preventScroll: true });
+        const download = DL[Number(button.dataset.downloadIndex)];
+        button.onclick = async event => {
+          event.stopPropagation();
+          button.disabled = true;
+          const action = button.dataset.downloadAction;
+          try {
+            const reply = download.control === 'store' ? await U.svc('store', { op: action, id: download.id })
+              : await U.svc('settings', { op: 'update', action: download.control === 'brave' ? 'brave-' + action : action });
+            if (!reply.ok) toast(reply.error || 'Could not control the download');
+            await pollDownloads();
+          } finally {
+            button.disabled = false;
+          }
+        };
+      });
     }
 
     // Battery panel for one device: name, %, time left, link, last 12 h + next 12 h.

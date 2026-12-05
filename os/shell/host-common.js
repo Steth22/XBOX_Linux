@@ -229,6 +229,25 @@
       const cursors = document.createElement('link');
       cursors.rel = 'stylesheet';
       cursors.href = 'urax-cursors.css';
+      const themed = new Set(['default', 'pointer', 'text', 'ew-resize', 'ns-resize', 'nesw-resize', 'nwse-resize']);
+      function applyCursorRules(rules) {
+        for (const rule of rules) {
+          const cursor = rule.style?.getPropertyValue('cursor').trim();
+          if (themed.has(cursor)) {
+            rule.style.setProperty('cursor', `var(--urax-cursor-${cursor}, ${cursor})`, rule.style.getPropertyPriority('cursor'));
+          }
+          if (rule.cssRules) applyCursorRules(rule.cssRules);
+        }
+      }
+      function applyCursorStylesheets() {
+        for (const sheet of document.styleSheets) {
+          try { applyCursorRules(sheet.cssRules); } catch (_) { /* ignore inaccessible stylesheets */ }
+        }
+      }
+      cursors.addEventListener('load', () => {
+        applyCursorStylesheets();
+        new MutationObserver(applyCursorStylesheets).observe(document.head, { childList: true, subtree: true, characterData: true });
+      }, { once: true });
       document.head.append(cursors);
     }
   });
