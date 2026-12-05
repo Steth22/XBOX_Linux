@@ -518,9 +518,30 @@
   readUpdateStatus();
   const upd = (action, value, msg) => { toast(msg); return st('update', { action, value }); };
   let ps4Update = null, ps4UpdateBusy = false, ps4RestartReady = false;
+  let ps4ApplyProgress = null;
   async function ps4UpdateAction(action) {
     if (ps4UpdateBusy) return;
     ps4UpdateBusy = true;
+    ps4ApplyProgress = action === 'apply' ? {} : null;
+    let polling = false;
+    const timer = action === 'apply' ? setInterval(async () => {
+      if (polling) return;
+      polling = true;
+      try {
+        const reply = await U.svc('downloads', { op: 'system-progress' });
+        if (ps4ApplyProgress && reply.ok && reply.result) {
+          const next = reply.result;
+          if (next.pct !== ps4ApplyProgress.pct || next.phase !== ps4ApplyProgress.phase) {
+            ps4ApplyProgress = next;
+            redraw();
+          }
+        }
+      } catch (_) {
+        // Keep the last measured percentage if a poll fails.
+      } finally {
+        polling = false;
+      }
+    }, 600) : null;
     redraw();
     try {
       const reply = await upd(action, null, action === 'apply' ? 'Installing changed files…' : action === 'restart' ? 'Restarting UraxOS…' : 'Checking for updates…');
@@ -537,12 +558,19 @@
     } catch (_) {
       toast('The PS4 update service did not respond');
     } finally {
+      clearInterval(timer);
+      ps4ApplyProgress = null;
       ps4UpdateBusy = false;
       redraw();
     }
   }
   function ps4UpdateRows() {
     const rows = [inf('Version', 'UraxOS ' + UPD.version)];
+    if (ps4ApplyProgress) {
+      const { phase, pct } = ps4ApplyProgress;
+      const label = phase === 'install' ? 'Installing update' : 'Downloading update';
+      return rows.concat([Number.isFinite(pct) ? inf(label, pct + '%') : inf('Update', 'Preparing…')]);
+    }
     if (ps4UpdateBusy) return rows.concat([inf('Update', 'Working…')]);
     rows.push(ac('Check for updates', () => ps4UpdateAction('check')));
     if (ps4Update && ps4Update.available) {

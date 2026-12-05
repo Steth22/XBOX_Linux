@@ -21,6 +21,14 @@ install_app() {
   timeout --kill-after=15s 35m flatpak install --system --noninteractive --assumeyes flathub "$1"
 }
 
+install_brave() (
+  set -o pipefail
+  export LC_ALL=C FLATPAK_FANCY_OUTPUT=0
+  log=/run/urax/brave-download.log
+  trap 'rm -f "$log"' EXIT
+  install_app "$BRAVE" 2>&1 | tee "$log"
+)
+
 # The browser first and on its own: everything else (links, help pages) depends on it.
 set_browser() {
   # Default web browser for every profile (profiles can still change it).
@@ -41,7 +49,7 @@ with open(p, 'w') as f:
 EOF
 }
 if [ ! -e "$PAUSED" ]; then
-  add_remote && install_app "$BRAVE" || exit 1
+  add_remote && install_brave || exit 1
   if [ ! -e /var/lib/urax/brave-default-set ]; then
     set_browser && touch /var/lib/urax/brave-default-set
   fi

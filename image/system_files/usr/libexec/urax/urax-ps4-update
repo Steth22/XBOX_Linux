@@ -19,6 +19,7 @@ import urllib.request
 
 ROOT = Path('/')
 STATE = Path('/var/lib/urax/ps4-updates')
+PROGRESS = Path('/run/urax-ps4-update-progress.json')
 RELEASE = 'https://github.com/Steth22/XBOX_Linux/releases/download/ps4-latest/'
 MANIFEST = 'uraxos-ps4-update.json'
 LIMIT = 32 * 1024 * 1024
@@ -46,7 +47,7 @@ class HttpsRelease(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def fetch(name, limit, offset=None, total=None):
+def fetch(name, limit, offset=None, total=None, on_bytes=None):
     headers = {'User-Agent': 'UraxOS-PS4-Update/1', 'Accept-Encoding': 'identity'}
     if offset is not None:
         end = offset + limit - 1
@@ -56,7 +57,16 @@ def fetch(name, limit, offset=None, total=None):
         if offset is not None and (response.status != 206 or response.headers.get('Content-Range') !=
                                    f'bytes {offset}-{end}/{total}'):
             raise ValueError('The server did not return the requested update range')
-        data = response.read(limit + 1)
+        if on_bytes is None:
+            data = response.read(limit + 1)
+        else:
+            data = bytearray()
+            while len(data) <= limit:
+                chunk = response.read1(min(64 * 1024, limit + 1 - len(data)))
+                if not chunk:
+                    break
+                data.extend(chunk)
+                on_bytes(len(data))
     if len(data) > limit or (offset is not None and len(data) != limit):
         raise ValueError('Wrong download length')
     return data
@@ -132,6 +142,13 @@ def store_json(path, data):
     os.replace(temp, path)
 
 
+def report_progress(phase, done, total):
+    with contextlib.suppress(OSError):
+        store_json(PROGRESS, {'pid': os.getpid(), 'phase': phase, 'done': done,
+                              'total': total, 'pct': min(100, 100 * done // total)})
+        PROGRESS.chmod(0o644)
+
+
 def recover():
     journal = STATE / 'journal.json'
     if not journal.exists():
@@ -152,8 +169,23 @@ def apply(data, changed):
     with tempfile.TemporaryDirectory(dir=STATE, prefix='incoming-') as name:
         stage = Path(name)
         records = []
+        total = sum(entry['compressed'] for entry in changed)
+        downloaded = 0
+        last_pct = -1
+
+        def download_progress(received):
+            nonlocal last_pct
+            done = min(total, downloaded + received)
+            pct = 100 * done // total
+            if pct != last_pct:
+                report_progress('download', done, total)
+                last_pct = pct
+
+        download_progress(0)
         for index, entry in enumerate(changed):
-            payload = fetch(f"uraxos-ps4-update-{data['version']}.pack", entry['compressed'], entry['offset'], data['pack_size'])
+            payload = fetch(f"uraxos-ps4-update-{data['version']}.pack", entry['compressed'],
+                            entry['offset'], data['pack_size'], download_progress)
+            downloaded += len(payload)
             with gzip.GzipFile(fileobj=io.BytesIO(payload)) as stream:
                 content = stream.read(entry['size'] + 1)
             path = stage / str(index)
@@ -166,10 +198,12 @@ def apply(data, changed):
             if previous is not None:
                 shutil.copyfile(live, STATE / f'old-{index}')
         store_json(STATE / 'journal.json', records)
+        report_progress('install', 0, len(changed))
         os.sync()
         try:
             for index, entry in enumerate(changed):
                 replace_file(stage / str(index), target(entry['path']), entry['mode'])
+                report_progress('install', index + 1, len(changed))
             os.sync()
         except Exception:
             recover()
@@ -232,7 +266,11 @@ def main(action):
         data = manifest()
         changed = [item for item in data['files'] if not matches(target(item['path']), item)]
         if action == 'apply' and changed:
-            apply(data, changed)
+            try:
+                apply(data, changed)
+            finally:
+                with contextlib.suppress(OSError):
+                    PROGRESS.unlink(missing_ok=True)
         return {'available': bool(changed), 'files': len(changed), 'bytes': sum(item['compressed'] for item in changed),
                 'version': data['version']}
 

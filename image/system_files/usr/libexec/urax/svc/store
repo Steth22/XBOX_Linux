@@ -19,6 +19,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from _flatpak_progress import percentage
 
 RUN = Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp')) / 'urax-store'
 APPID = re.compile(r'^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+){2,}$')
@@ -61,6 +62,7 @@ def start_job(app_id, action, name=None):
         if isinstance(name, str) and name.strip():
             f.write('URAX-NAME ' + json.dumps(name.strip()[:180]) + '\n')
     subprocess.Popen(['sh', '-c', f'({script}) >> "{log}" 2>&1'], start_new_session=True,
+                     env={**os.environ, 'LC_ALL': 'C', 'FLATPAK_FANCY_OUTPUT': '0'},
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return {}
 
@@ -76,7 +78,7 @@ def progress():
             continue
         action = 'install' if 'URAX-ACTION install' in txt else 'remove'
         output = '\n'.join(line for line in txt.splitlines() if not line.startswith('URAX-'))
-        pcts = re.findall(r'(?<!\d)(100|[1-9]?\d)%', output)
+        pct = percentage(output)
         m = re.search(r'URAX-EXIT (\d+)', txt)
         title = re.search(r'^URAX-NAME (.*)$', txt, re.M)
         try:
@@ -87,8 +89,8 @@ def progress():
         if m and m.group(1) != '0':
             lines = [l for l in txt.splitlines() if l.strip() and not l.startswith('URAX-')]
             err = lines[-1][:200] if lines else 'Failed'
-        out[log.stem] = {'name': name, 'action': action, 'pct': int(pcts[-1]) if pcts else 0,
-                         'download_pct': int(pcts[-1]) if pcts else None, 'done': bool(m),
+        out[log.stem] = {'name': name, 'action': action, 'pct': pct if pct is not None else 0,
+                         'download_pct': pct, 'done': bool(m),
                          'ok': bool(m) and m.group(1) == '0', 'error': err}
     return out
 

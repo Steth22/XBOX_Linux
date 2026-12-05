@@ -10,6 +10,13 @@ if [ -r /usr/share/icons/Urax/index.theme ] && [ -r /usr/share/icons/Urax/cursor
   if [ "$theme" = Urax ]; then
     kwriteconfig6 --file kcminputrc --group Mouse --key cursorTheme Urax
   fi
+  # Keep GTK apps consistent with the cursor selected for the Plasma session.
+  config_dir=${XDG_CONFIG_HOME:-$HOME/.config}
+  for gtk_version in 3.0 4.0; do
+    gtk_dir=$config_dir/gtk-$gtk_version
+    mkdir -p "$gtk_dir" && kwriteconfig6 --file "$gtk_dir/settings.ini" \
+      --group Settings --key gtk-cursor-theme-name "$theme"
+  done
   export XCURSOR_THEME="$theme"
 fi
 exec /usr/bin/startplasma-wayland

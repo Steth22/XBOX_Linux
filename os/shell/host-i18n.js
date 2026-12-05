@@ -94,6 +94,8 @@
     'OK': 'حسنًا', 'Cancel': 'إلغاء', 'Close': 'إغلاق', 'Save': 'حفظ', 'Done': 'تم', 'Yes': 'نعم', 'No': 'لا', 'More': 'المزيد',
     'Not now': 'ليس الآن', 'Link': 'ربط', 'Set up': 'إعداد', 'Select': 'اختيار', 'Move': 'تحريك', 'Change': 'تغيير',
     'Install': 'تثبيت', 'Installed': 'مثبت', 'Ready': 'جاهز', 'In progress': 'جارٍ', 'None': 'لا شيء', 'Unknown': 'غير معروف',
+    'Waiting for progress…': 'بانتظار بيانات التحميل…', 'Preparing…': 'جارٍ التحضير…',
+    'Downloading update': 'تحميل التحديث', 'Installing update': 'تثبيت التحديث', 'UraxOS update': 'تحديث UraxOS',
     'Screenshot saved to Gallery': 'حُفظت لقطة الشاشة في المعرض', 'Recording saved to Gallery': 'حُفظ التسجيل في المعرض',
     'You are on Home': 'أنت في الرئيسية', 'Switching to PC Mode': 'جارٍ التبديل إلى وضع الكمبيوتر', 'Signing out…': 'جارٍ تسجيل الخروج…',
     'Open apps and games will close.': 'ستُغلق التطبيقات والألعاب المفتوحة.', 'You are live': 'أنت في بث مباشر', 'Live stream ended': 'انتهى البث',

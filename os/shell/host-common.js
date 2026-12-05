@@ -222,8 +222,15 @@
       setTimeout(() => { power.leaving = false; }, 4000);
     }
   };
-  if (U.mode() === 'console' || (U.mode() === 'desktop' && U.surface() === 'bar')) {
-    U.svc('settings', { op: 'update-status' }).then(r => { if (r.ok) power.ps4 = !!r.result.ps4; });
-  }
+  U.svc('settings', { op: 'update-status' }).then(r => {
+    if (!r.ok) return;
+    power.ps4 = !!r.result.ps4;
+    if (power.ps4) {
+      const cursors = document.createElement('link');
+      cursors.rel = 'stylesheet';
+      cursors.href = 'urax-cursors.css';
+      document.head.append(cursors);
+    }
+  });
   window.uraxCommon = { notifications, privacy, nsvc, esc, safe, wrong, checkInstaller, power };
 })();

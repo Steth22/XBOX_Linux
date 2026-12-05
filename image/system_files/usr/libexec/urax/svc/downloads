@@ -14,9 +14,12 @@ import sqlite3
 import subprocess
 import sys
 from pathlib import Path
+from _flatpak_progress import percentage
 
 HOME = Path.home()
 PARTIAL = ('.part', '.crdownload', '.download', '.partial')
+BRAVE_PROGRESS = Path('/run/urax/brave-download.log')
+SYSTEM_PROGRESS = Path('/run/urax-ps4-update-progress.json')
 CHROMIUM = (
     ('Brave', 'BraveSoftware/Brave-Browser', 'com.brave.Browser'),
     ('Chromium', 'chromium', 'org.chromium.Chromium'),
@@ -146,18 +149,48 @@ def flatpak(known) -> list:
             titles = ['Brave' if app == 'com.brave.Browser' else app for app in apps]
             item = {'n': ', '.join(titles) or ('App update' if m[1] == 'update' else 'App install'),
                     'src': 'Flatpak', 'done': 0, 'total': 0}
+            if apps == ['com.brave.Browser'] and m[1] == 'install':
+                try:
+                    with BRAVE_PROGRESS.open('rb') as log:
+                        end = log.seek(0, 2)
+                        log.seek(max(0, end - 16384))
+                        item['pct'] = percentage(log.read(16384).decode('utf-8', 'replace'))
+                except OSError:
+                    pass
             if item not in out:
                 out.append(item)
     return out
 
 
+def system_progress():
+    try:
+        data = json.loads(SYSTEM_PROGRESS.read_text())
+        pid = data['pid']
+        if type(pid) is not int or pid <= 0:
+            return None
+        command = (Path('/proc') / str(pid) / 'cmdline').read_bytes().split(b'\0')
+        if b'/usr/libexec/urax/urax-ps4-update' not in command or b'apply' not in command:
+            return None
+        return data
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def main():
     req = json.load(sys.stdin)
+    if req.get('op') == 'system-progress':
+        print(json.dumps({'ok': True, 'result': system_progress()}))
+        return
     if req.get('op') != 'list':
         print(json.dumps({'ok': False, 'error': 'unknown op'}))
         return
     store_jobs, store_ids = store()
     items = steam() + browser() + store_jobs + flatpak(store_ids)
+    update = system_progress()
+    if update:
+        installing = update['phase'] == 'install'
+        items.append({'n': 'UraxOS update', 'src': 'System', 'phase': update['phase'], 'pct': update['pct'],
+                      'done': 0 if installing else update['done'], 'total': 0 if installing else update['total']})
     for i in items:
         if i['total']:
             i['pct'] = min(100, 100 * i['done'] // i['total'])

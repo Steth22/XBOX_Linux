@@ -438,7 +438,8 @@
       const rows = DL.length ? DL.map(d => {
         const pct = Number.isFinite(d.pct) ? Math.round(Math.max(0, Math.min(100, d.pct))) : null;
         const name = E(d.n || 'Download');
-        const amount = d.total ? bytes(d.done) + ' / ' + bytes(d.total) : d.done ? bytes(d.done) : 'In progress';
+        const amount = d.phase === 'install' ? 'Installing' : d.total ? bytes(d.done) + ' / ' + bytes(d.total)
+          : d.done ? bytes(d.done) : pct === null ? 'Waiting for progress…' : '';
         const progress = pct === null ? '<progress aria-label="' + name + '"></progress>'
           : '<progress aria-label="' + name + '" max="100" value="' + pct + '"></progress>';
         return '<div class="uxrow" style="display:block"><div style="display:flex;justify-content:space-between;gap:12px">' +
