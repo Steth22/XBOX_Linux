@@ -9,6 +9,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -371,6 +372,42 @@ def change_brave_installation(action):
     return brave_status()
 
 
+def control_first_app(action, app):
+    from svc._flatpak_progress import BRAVE, FIRST_APPS_UNIT, SYSTEM_SLICE, installer_unit
+
+    apps = (ROOT / 'usr/share/uraxos/apps.list').read_text().splitlines()
+    if not app or app == BRAVE or not re.fullmatch(r'[\w-]+(?:\.[\w-]+){2,}', app, re.ASCII) or app not in apps:
+        raise ValueError('Unknown built-in app')
+    freezer = SYSTEM_SLICE / FIRST_APPS_UNIT / 'cgroup.freeze'
+    pids = subprocess.run(['pgrep', '-x', 'flatpak'], capture_output=True, text=True, timeout=4).stdout.split()
+    pid = next((int(pid) for pid in pids if installer_unit(pid, app)), None)
+    if pid is None:
+        raise ValueError('This app is no longer downloading')
+    if action != 'cancel':
+        freezer.write_text('1' if action == 'pause' else '0')
+        return {}
+    try:
+        fd = os.pidfd_open(pid)
+    except ProcessLookupError:
+        raise ValueError('This app is no longer downloading')
+    try:
+        if not installer_unit(pid, app):
+            raise ValueError('This app is no longer downloading')
+        skipped = ROOT / 'var/lib/urax/first-apps-skipped' / app
+        skipped.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+        skipped.touch()
+        try:
+            signal.pidfd_send_signal(fd, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                freezer.write_text('0')
+    finally:
+        os.close(fd)
+    return {}
+
+
 def main(action, argument=None):
     if (ROOT / 'etc/uraxos/platform').read_text().strip() != 'ps4':
         raise ValueError('This updater works on the PS4 version of UraxOS')
@@ -402,6 +439,10 @@ def main(action, argument=None):
         return {}
     if action == 'brave-status':
         return brave_status()
+    if action in ('first-app-pause', 'first-app-resume', 'first-app-cancel'):
+        if os.geteuid() != 0:
+            raise PermissionError('Use an administrator account')
+        return control_first_app(action.removeprefix('first-app-'), argument)
     firewall_actions = {'developer-firewall-open-ftp': ('ftp', True), 'developer-firewall-close-ftp': ('ftp', False),
                         'developer-firewall-open-logs': ('logs', True), 'developer-firewall-close-logs': ('logs', False)}
     if action in firewall_actions:

@@ -21,7 +21,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from _flatpak_progress import percentage
+from _flatpak_progress import transfer_progress
 
 RUN = Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp')) / 'urax-store'
 APPID = re.compile(r'^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+){2,}$')
@@ -119,7 +119,8 @@ def progress():
             continue
         action = 'install' if 'URAX-ACTION install' in txt else 'remove'
         output = '\n'.join(line for line in txt.splitlines() if not line.startswith('URAX-'))
-        pct = percentage(output)
+        transfer = transfer_progress(output)
+        pct = transfer['pct']
         m = re.search(r'URAX-EXIT (\d+)', txt)
         pid = job_pid(log.stem, txt)
         if not m and pid is None and ('URAX-PID' in txt or time.time() - log.stat().st_mtime > 300):
@@ -140,7 +141,7 @@ def progress():
             lines = [l for l in txt.splitlines() if l.strip() and not l.startswith('URAX-')]
             err = lines[-1][:200] if lines else 'Failed'
         out[log.stem] = {'name': name, 'action': action, 'pct': pct if pct is not None else 0,
-                         'download_pct': pct, 'done': bool(m),
+                         'download_pct': pct, 'speed': transfer.get('speed'), 'eta': transfer.get('eta'), 'done': bool(m),
                          'ok': bool(m) and m.group(1) == '0', 'error': err, 'controllable': pid is not None,
                          'paused': paused}
     return out

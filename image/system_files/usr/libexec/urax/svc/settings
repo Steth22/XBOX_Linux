@@ -238,6 +238,14 @@ def update_status():
 
 def update(action, value):
     if is_ps4():
+        if action in ('first-app-pause', 'first-app-resume', 'first-app-cancel'):
+            if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_.-]+', value):
+                return {'ok': False, 'error': 'Unknown built-in app'}
+            _, out = sh('pkexec', PS4_UPDATER, action, value, timeout=30)
+            try:
+                return json.loads(out)
+            except ValueError:
+                return {'ok': False, 'error': 'An administrator is required to manage built-in downloads'}
         if action not in ('check', 'apply', 'restart', 'pause', 'resume', 'cancel',
                           'brave-status', 'brave-install', 'brave-pause', 'brave-resume', 'brave-cancel'):
             return {'ok': False, 'error': 'This update action is unavailable on PS4'}

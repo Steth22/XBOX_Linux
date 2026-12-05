@@ -456,6 +456,25 @@
     };
     const ico = (ty, s) => '<svg viewBox="0 0 24 24" width="' + (s || 20) + '" height="' + (s || 20) + '" fill="none" stroke="#E8F1FB" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + (ICON[ty] || ICON.other) + '</svg>';
     let DL = [], BATS = [];
+    let downloadSamples = new Map();
+    function trackDownloadSpeed(downloads, now) {
+      const samples = new Map();
+      for (const item of downloads) {
+        if (item.paused || item.phase === 'install' || (!item.total && !item.done)) continue;
+        const key = JSON.stringify([item.src, item.id || item.n]);
+        const previous = downloadSamples.get(key);
+        const elapsed = previous ? (now - previous.time) / 1000 : 0;
+        const delta = previous ? item.done - previous.done : 0;
+        if (elapsed > 0 && elapsed < 20 && delta >= 0) {
+          const rate = delta / elapsed;
+          item.speed = rate > 0 && previous.speed > 0 ? 0.6 * rate + 0.4 * previous.speed : rate;
+          if (item.speed > 0 && item.total > item.done) item.eta = (item.total - item.done) / item.speed;
+        }
+        samples.set(key, { time: now, done: item.done, speed: item.speed });
+      }
+      downloadSamples = samples;
+      return downloads;
+    }
     let downloadPoll = false;
     const dev = (op, x) => U.svc('devices', Object.assign({ op }, x || {}));
     async function pollDownloads() {
@@ -464,7 +483,7 @@
       try {
         const r = await U.svc('downloads', { op: 'list' });
         if (r.ok && Array.isArray(r.result)) {
-          DL = r.result;
+          DL = trackDownloadSpeed(r.result, performance.now());
           pcTray();
           if (flyKind === 'dl') dlFly();
         }
@@ -483,8 +502,13 @@
     const bytes = value => {
       const units = ['B', 'KB', 'MB', 'GB', 'TB'];
       const n = Math.max(0, Number(value) || 0);
-      const level = n ? Math.min(units.length - 1, Math.floor(Math.log(n) / Math.log(1024))) : 0;
-      return new Intl.NumberFormat(undefined, { maximumFractionDigits: level > 0 ? 1 : 0 }).format(n / 1024 ** level) + ' ' + units[level];
+      const level = n >= 1000 ? Math.min(units.length - 1, Math.floor(Math.log(n) / Math.log(1000))) : 0;
+      return new Intl.NumberFormat(undefined, { maximumFractionDigits: level > 0 ? 1 : 0 }).format(n / 1000 ** level) + ' ' + units[level];
+    };
+    const duration = seconds => {
+      const s = Math.ceil(seconds);
+      const pad = n => String(n).padStart(2, '0');
+      return (s >= 3600 ? Math.floor(s / 3600) + ':' + pad(Math.floor(s / 60) % 60) : Math.floor(s / 60)) + ':' + pad(s % 60);
     };
 
     function dlFly() {
@@ -498,6 +522,12 @@
           : d.done ? bytes(d.done) : pct === null ? 'Waiting for progress…' : '';
         const progress = pct === null ? '<progress aria-label="' + name + '"></progress>'
           : '<progress aria-label="' + name + '" max="100" value="' + pct + '"></progress>';
+        const transfer = [];
+        if (!d.paused && d.phase !== 'install') {
+          if (Number.isFinite(d.speed)) transfer.push(bytes(d.speed) + '/s');
+          if (d.total > d.done) transfer.push(bytes(d.total - d.done) + ' left');
+          if (Number.isFinite(d.eta) && d.eta > 0) transfer.push('~' + duration(d.eta) + ' remaining');
+        }
         const button = (action, label) => '<button type="button" class="uxbtn" data-download-index="' + index +
           '" data-download-action="' + action + '" data-download-key="' +
           E((d.id || d.control) + ':' + (action === 'cancel' ? 'cancel' : 'toggle')) + '">' + label + '</button>';
@@ -507,7 +537,8 @@
           '<b class="uxgrow" title="' + name + '" dir="auto" style="overflow-wrap:anywhere;min-width:0">' + name + '</b>' +
           '<span class="uxsub">' + E(d.src) + '</span></div>' +
           progress + '<div class="uxsub" style="display:flex;justify-content:space-between"><span>' + amount +
-          '</span>' + (pct === null ? '' : '<b>' + pct + '%</b>') + '</div>' + controls + '</div>';
+          '</span>' + (pct === null ? '' : '<b>' + pct + '%</b>') + '</div>' +
+          (transfer.length ? '<div class="uxsub" dir="auto">' + E(transfer.join(' · ')) + '</div>' : '') + controls + '</div>';
       }).join('') : '<div class="uxsub">Nothing is downloading</div>';
       const scroll = flyKind === 'dl' ? fly.scrollTop : 0;
       flyShow('dl', '<div class="uxh">Downloads</div>' + rows);
@@ -521,7 +552,8 @@
           const action = button.dataset.downloadAction;
           try {
             const reply = download.control === 'store' ? await U.svc('store', { op: action, id: download.id })
-              : await U.svc('settings', { op: 'update', action: download.control === 'brave' ? 'brave-' + action : action });
+              : await U.svc('settings', { op: 'update', value: download.id,
+                action: download.control === 'system' ? action : download.control + '-' + action });
             if (!reply.ok) toast(reply.error || 'Could not control the download');
             await pollDownloads();
           } finally {

@@ -14,12 +14,13 @@ import sqlite3
 import subprocess
 import sys
 from pathlib import Path
-from _flatpak_progress import BRAVE, SYSTEM_SLICE, brave_unit, percentage
+from _flatpak_progress import BRAVE, SYSTEM_SLICE, brave_unit, installer_unit, transfer_progress
 
 HOME = Path.home()
 PARTIAL = ('.part', '.crdownload', '.download', '.partial')
 APP_PROGRESS = Path('/run/urax')
 SYSTEM_PROGRESS = Path('/run/urax-ps4-update-progress.json')
+PS4 = Path('/etc/uraxos/platform')
 CHROMIUM = (
     ('Brave', 'BraveSoftware/Brave-Browser', 'com.brave.Browser'),
     ('Chromium', 'chromium', 'org.chromium.Chromium'),
@@ -129,6 +130,7 @@ def store():
             ids.add(app_id)
             out.append({'n': job.get('name') or app_id, 'src': 'Store', 'done': 0,
                         'total': 0, 'pct': job.get('download_pct'), 'paused': job.get('paused'),
+                        'speed': job.get('speed'), 'eta': job.get('eta'),
                         'control': 'store' if job.get('controllable') else None, 'id': app_id})
     return out, ids
 
@@ -138,6 +140,10 @@ def flatpak(known) -> list:
         ps = subprocess.run(['pgrep', '-a', 'flatpak'], capture_output=True, text=True, timeout=3).stdout
     except (subprocess.TimeoutExpired, FileNotFoundError):
         return []
+    try:
+        controls_enabled = PS4.read_text().strip() == 'ps4'
+    except OSError:
+        controls_enabled = False
     out = []
     for line in ps.splitlines():
         m = re.search(r'\bflatpak\s+(install|update)\b', line)
@@ -147,22 +153,28 @@ def flatpak(known) -> list:
             apps = re.findall(r'(?<![\w./-])(?:[\w-]+\.){2,}[\w-]+(?![\w.-])', line[m.end():])
             if any(app in known for app in apps):
                 continue
-            names = {'com.brave.Browser': 'Brave', 'org.mozilla.firefox': 'Firefox'}
+            names = {'com.brave.Browser': 'Brave', 'org.mozilla.firefox': 'Firefox', 'com.discordapp.Discord': 'Discord'}
             titles = [names.get(app, app) for app in apps]
             item = {'n': ', '.join(titles) or ('App update' if m[1] == 'update' else 'App install'),
                     'src': 'Flatpak', 'done': 0, 'total': 0}
             if len(apps) == 1 and m[1] == 'install':
-                try:
-                    with (APP_PROGRESS / (apps[0] + '.download.log')).open('rb') as log:
-                        end = log.seek(0, 2)
-                        log.seek(max(0, end - 16384))
-                        item['pct'] = percentage(log.read(16384).decode('utf-8', 'replace'))
-                    unit = brave_unit(line.split(maxsplit=1)[0]) if apps[0] == BRAVE else None
-                    if unit:
-                        item['control'] = 'brave'
-                        item['paused'] = (SYSTEM_SLICE / unit / 'cgroup.freeze').read_text().strip() == '1'
-                except OSError:
-                    pass
+                app = apps[0]
+                pid = line.split(maxsplit=1)[0]
+                unit = brave_unit(pid) if app == BRAVE else installer_unit(pid, app)
+                if unit:
+                    if controls_enabled:
+                        item.update(control='brave' if app == BRAVE else 'first-app', id=app)
+                        try:
+                            item['paused'] = (SYSTEM_SLICE / unit / 'cgroup.freeze').read_text().strip() == '1'
+                        except OSError:
+                            pass
+                    try:
+                        with (APP_PROGRESS / (app + '.download.log')).open('rb') as log:
+                            end = log.seek(0, 2)
+                            log.seek(max(0, end - 16384))
+                            item.update(transfer_progress(log.read(16384).decode('utf-8', 'replace')))
+                    except OSError:
+                        pass
             if item not in out:
                 out.append(item)
     return out
@@ -195,7 +207,7 @@ def main():
     update = system_progress()
     if update:
         installing = update['phase'] == 'install'
-        items.append({'n': 'UraxOS update', 'src': 'System', 'phase': update['phase'], 'pct': update['pct'],
+        items.append({'n': 'UraxOS update', 'src': 'System', 'id': str(update['pid']), 'phase': update['phase'], 'pct': update['pct'],
                       'done': 0 if installing else update['done'], 'total': 0 if installing else update['total'],
                       'paused': update.get('paused'), 'control': None if installing else 'system'})
     for i in items:

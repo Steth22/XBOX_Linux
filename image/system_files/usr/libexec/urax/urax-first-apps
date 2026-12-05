@@ -57,8 +57,8 @@ mapfile -t APPS < <(grep -v '^\s*#' /usr/share/uraxos/apps.list | grep -v '^\s*$
 add_remote || exit 1
 failed=0
 for app in "${APPS[@]}"; do
-  [ "$app" = "$BRAVE" ] && continue
-  install_app "$app" || failed=$((failed + 1))
+  { [ "$app" = "$BRAVE" ] || [ -e "/var/lib/urax/first-apps-skipped/$app" ]; } && continue
+  install_app "$app" || [ -e "/var/lib/urax/first-apps-skipped/$app" ] || failed=$((failed + 1))
 done
 if [ "$failed" -eq 0 ]; then
   touch "$STAMP"
