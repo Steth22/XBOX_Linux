@@ -21,6 +21,56 @@
   const WIN = U.mode() === 'window';
   let profileBadge;
   if (!WIN) {
+    // Keep desktop windows in PC Mode while the console is on screen. A deliberate
+    // app launch or PC Mode switch hides this view and hands focus to the other window.
+    let windowTimer;
+    let handoffUntil = 0;
+    const protectConsole = () => {
+      clearTimeout(windowTimer);
+      if (document.hidden) return;
+      windowTimer = setTimeout(() => {
+        if (document.hidden || Date.now() < handoffUntil) return;
+        U.windows(windows => {
+          if (document.hidden || Date.now() < handoffUntil || !Array.isArray(windows)) return;
+          windows.filter(w => w.canMin && !w.min).forEach(w => U.winMinimize(w.id));
+        });
+      }, Math.max(90, handoffUntil - Date.now() + 20));
+    };
+    for (const action of ['launch', 'pcMode']) {
+      const forward = U[action];
+      U[action] = (...args) => {
+        handoffUntil = Date.now() + 500;
+        forward(...args);
+        protectConsole();
+      };
+    }
+    U.onWindows(protectConsole);
+    document.addEventListener('visibilitychange', protectConsole);
+    protectConsole();
+
+    const settingsIcons = {
+      Display: 'display', Sound: 'sound', Network: 'wifi', Devices: 'controller',
+      'Accounts and services': 'profiles', Power: 'power', Updates: 'update',
+      'Storage and games': 'storage', Apps: 'apps', Personalization: 'personalize',
+      'Time and language': 'timelang', Security: 'privacy', Accessibility: 'accessibility',
+      'Parental controls': 'privacy', 'Backup and reset': 'storage', Developer: 'terminal', About: 'settings',
+    };
+    const setIcon = (container, name) => {
+      const original = container?.querySelector('svg');
+      if (!original || !name) return;
+      const icon = document.createElement('img');
+      icon.className = 'ux-settings-icon';
+      icon.alt = '';
+      icon.onerror = () => icon.replaceWith(original);
+      icon.src = 'settings-icons/' + name + '.png';
+      original.replaceWith(icon);
+    };
+    const drawSettingsList = sDrawList;
+    sDrawList = function () {
+      drawSettingsList();
+      $('#sl').querySelectorAll('.sli').forEach((row, index) => setIcon(row, settingsIcons[SC[index]?.n]));
+    };
+    setIcon($('#set .st'), 'settings');
     profileBadge = document.createElement('div');
     profileBadge.id = 'ux-home-profile';
     $('#status').prepend($('#clock'));
@@ -30,6 +80,7 @@
       '#ux-home-profile{position:absolute;top:36px;left:56px;display:flex;align-items:center;gap:12px;color:var(--mist);font-size:27px;font-weight:700;max-width:36%;opacity:0;pointer-events:none;transition:opacity .25s}' +
       '.ready #ux-home-profile:not(:empty){opacity:1}#ux-home-profile .ux-home-avatar{width:42px;height:42px;border-radius:50%;flex:none;display:grid;place-items:center;overflow:hidden;font-size:20px;background:#38516a}' +
       '#ux-home-profile img{width:100%;height:100%;object-fit:cover}#ux-home-profile b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}</style>');
+    document.head.insertAdjacentHTML('beforeend', '<style>#set .ux-settings-icon{flex:none;width:34px;height:34px;object-fit:contain}#set .st .ux-settings-icon{width:56px;height:56px}</style>');
   }
   function showHomeProfile(name, photo, color) {
     if (!profileBadge || !name) return;
@@ -711,7 +762,21 @@
 
   // Storage: real space.
   let STO = null;
-  const readStorage = () => st('storage').then(r => { if (r.ok) { STO = r.result; redraw(); } });
+  let resumedStorageJob;
+  async function resumeStorage() {
+    const id = STO?.ps4Growth?.job?.id;
+    if (!id || resumedStorageJob === id || !(cu?.admin || U.sys()?.admin)) return;
+    resumedStorageJob = id;
+    const reply = await st('storage-resume');
+    if (!reply.ok) toast(reply.error || 'Could not finish expanding storage');
+  }
+  const readStorage = () => st('storage').then(r => {
+    if (!r.ok) return;
+    STO = r.result;
+    if (STO.ps4Growth?.ready) resumeStorage();
+    redraw();
+  });
+  Promise.all([startupAccounts, startupPrefs]).then(() => { if (STO?.ps4Growth?.ready) resumeStorage(); });
   readStorage();
   setInterval(() => {
     if (setOpen && SC[sci]?.n === 'Storage and games') readStorage();
@@ -761,7 +826,8 @@
     if (STO?.ps4Growth) {
       rows.splice(1, 0, ac('Add Storage', openAddStorage));
       const job = STO.ps4Growth.job;
-      if (job?.state === 'queued') rows.splice(2, 0, inf('Storage expansion', job.gb + ' GB · waiting for Multiboot restart'),
+      if (job?.state === 'queued' && STO.ps4Growth.ready) rows.splice(2, 0, inf('Storage expansion', 'Finishing filesystem expansion…'));
+      else if (job?.state === 'queued') rows.splice(2, 0, inf('Storage expansion', job.gb + ' GB · waiting for Multiboot restart'),
         ac('Restart to add storage', () => window.uraxCommon.power.reboot()));
       else if (job?.state === 'finishing') rows.splice(2, 0, inf('Storage expansion', job.message || 'Finishing filesystem expansion…'));
       else if (job?.state === 'failed') rows.splice(2, 0, inf('Storage expansion', job.message || 'The expansion could not finish'));

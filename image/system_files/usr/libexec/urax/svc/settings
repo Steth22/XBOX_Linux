@@ -195,11 +195,17 @@ def storage():
 def add_storage(value):
     if not is_ps4() or type(value) is not int or not 1 <= value <= 999999:
         return {'ok': False, 'error': 'Enter a positive whole number of gigabytes on a PS4 installation'}
-    _, output = sh('pkexec', PS4_UPDATER, 'storage-add', str(value), timeout=60)
+    return storage_action('storage-add', str(value))
+
+
+def storage_action(action, *args):
+    if not is_ps4():
+        return {'ok': False, 'error': 'This action requires UraxOS for PS4'}
+    _, output = sh('pkexec', PS4_UPDATER, action, *args, timeout=60)
     try:
         return json.loads(output)
     except ValueError:
-        return {'ok': False, 'error': 'An administrator is required to add storage'}
+        return {'ok': False, 'error': 'An administrator is required to manage storage'}
 
 
 # ---------- updates (urax-update; admins only, see polkit rule) ----------
@@ -343,6 +349,7 @@ def main():
         'power-set': lambda: power_set(r.get('profile')),
         'storage': lambda: storage(),
         'storage-add': lambda: add_storage(r.get('gb')),
+        'storage-resume': lambda: storage_action('storage-resume'),
         'update-status': lambda: update_status(),
         'update': lambda: update(r.get('action'), r.get('value')),
         'time-get': lambda: time_get(),

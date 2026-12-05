@@ -1,6 +1,5 @@
 [Unit]
-Description=Recover an interrupted UraxOS PS4 update
-ConditionPathExists=/var/lib/urax/ps4-updates/journal.json
+Description=Recover UraxOS PS4 updates and resume pending storage expansion
 Before=greetd.service
 
 [Service]

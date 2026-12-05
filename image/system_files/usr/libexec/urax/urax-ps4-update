@@ -125,10 +125,15 @@ def matches(path, record):
 
 
 def replace_file(source, path, mode):
+    with source.open('rb') as incoming:
+        replace_from_stream(incoming, path, mode)
+
+
+def replace_from_stream(incoming, path, mode):
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, pending = tempfile.mkstemp(prefix='.urax-update-', dir=path.parent)
     try:
-        with os.fdopen(fd, 'wb') as output, source.open('rb') as incoming:
+        with os.fdopen(fd, 'wb') as output:
             shutil.copyfileobj(incoming, output)
             os.fchmod(output.fileno(), mode)
             output.flush()
@@ -171,6 +176,15 @@ def prepare_quiet_console():
             pending.replace(path)
         finally:
             pending.unlink(missing_ok=True)
+
+
+def enable_boot_recovery():
+    # Older installs skip the PS4 boot recovery service unless an update journal exists.
+    path = ROOT / 'etc/systemd/system/urax-ps4-update-recover.service.d/90-urax-storage.conf'
+    contents = b'[Unit]\nConditionPathExists=\n'
+    if not path.exists() or path.read_bytes() != contents:
+        replace_from_stream(io.BytesIO(contents), path, 0o644)
+    subprocess.run(['systemctl', 'daemon-reload'], capture_output=True, check=True, timeout=15)
 
 
 def report_progress(phase, done, total, paused=False):
@@ -360,15 +374,19 @@ def change_brave_installation(action):
 def main(action, argument=None):
     if (ROOT / 'etc/uraxos/platform').read_text().strip() != 'ps4':
         raise ValueError('This updater works on the PS4 version of UraxOS')
-    if action in ('storage-add', 'storage-finish'):
+    if action in ('storage-add', 'storage-resume', 'storage-finish'):
         if os.geteuid() != 0:
             raise PermissionError('Use an administrator account')
-        from urax_storage_growth import finish_growth, queue_growth
+        from urax_storage_growth import finish_growth, queue_growth, start_finisher
 
         if action == 'storage-add':
             if not argument or not re.fullmatch(r'[0-9]{1,6}', argument):
                 raise ValueError('Enter a positive whole number of gigabytes')
+            enable_boot_recovery()
             return queue_growth(int(argument), int(os.environ.get('PKEXEC_UID', os.getuid())))
+        if action == 'storage-resume':
+            enable_boot_recovery()
+            return {'started': start_finisher()}
         finish_growth()
         return {}
     if action in ('power-profile', 'power-restore'):
@@ -432,6 +450,8 @@ def main(action, argument=None):
                 raise ValueError('Restart inside UraxOS is unavailable on this installation')
             with contextlib.suppress(OSError):
                 prepare_quiet_console()
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                enable_boot_recovery()
             subprocess.run(['systemctl', 'soft-reboot'], timeout=15, check=True)
             return {}
         data = manifest()

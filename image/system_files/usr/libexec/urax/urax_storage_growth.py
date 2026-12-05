@@ -82,7 +82,14 @@ def status():
     limit = loader_limits() if capacity is not None else None
     job = read_json(DIRECTORY / 'status.json')
     return {'internal': capacity is not None, 'supported': limit is not None, 'maxGB': limit,
-            'capacity': capacity, 'job': job}
+            'capacity': capacity, 'job': job, 'ready': ready_to_finish(job, capacity)}
+
+
+def ready_to_finish(job, capacity):
+    if job.get('state') not in ('queued', 'finishing'):
+        return False
+    return (capacity is not None and capacity == job.get('target')
+            or (DIRECTORY / 'loader-result').exists() or not (DIRECTORY / 'request').exists())
 
 
 def queue_growth(gib, uid):
@@ -118,6 +125,8 @@ def queue_growth(gib, uid):
 def finish(job, state, message=None):
     if message:
         job['message'] = message
+    else:
+        job.pop('message', None)
     job['state'] = state
     atomic_write(DIRECTORY / 'status.json', json.dumps(job))
     (DIRECTORY / 'request').unlink(missing_ok=True)
@@ -158,10 +167,14 @@ def finish_growth():
 
 def start_finisher():
     job = read_json(DIRECTORY / 'status.json')
-    if job.get('state') not in ('queued', 'finishing'):
-        return
-    if (DIRECTORY / 'request').exists() and not (DIRECTORY / 'loader-result').exists() and disk_capacity() != job.get('target'):
-        return
-    subprocess.run(['systemd-run', '--unit=urax-storage-growth', '--collect', '--no-block',
-                    '/usr/libexec/urax/urax-ps4-update', 'storage-finish'],
-                   capture_output=True, timeout=12)
+    if not ready_to_finish(job, disk_capacity()):
+        return False
+    unit = 'urax-storage-growth.service'
+    result = subprocess.run(['systemd-run', '--unit=' + unit, '--collect', '--no-block',
+                             '/usr/libexec/urax/urax-ps4-update', 'storage-finish'],
+                            capture_output=True, text=True, timeout=12)
+    if result.returncode and subprocess.run(['systemctl', 'is-active', '--quiet', unit], timeout=12).returncode:
+        current = read_json(DIRECTORY / 'status.json')
+        if current.get('state') not in ('done', 'failed'):
+            raise OSError(result.stderr.strip() or 'Could not start filesystem expansion')
+    return True
