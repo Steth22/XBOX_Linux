@@ -11,7 +11,9 @@
     'html,body{background:#0f1729!important}' +
     '#boot,#pcxf,#kb,#fw,#rest,#nwrap{display:none!important}' +
     '#stage>*:not(#pc):not(#toast):not(#dg){display:none!important}' +
-    '#pc>*:not(#pcwins){display:none!important}' +
+    '#pc>*:not(#pcwins):not(#pcctx){display:none!important}' +
+    '#pc.on{animation:none}#pcctx{max-width:calc(100vw - 8px);min-width:min(280px,calc(100vw - 8px));max-height:calc(100vh - 8px);overflow:auto}' +
+    '#dg{padding-top:min(8vh,64px)}#dg .dgb{max-width:calc(100vw - 24px);max-height:calc(92vh - 12px);overflow-y:auto}' +
     // Real size like any app (not the 1920x1080 console stage scaled into the window).
     '#fit,#stage{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;margin:0!important}' +
     '#stage{transform:none!important}' +
@@ -20,6 +22,18 @@
     '#pcwins .pw .pwt,#pcwins .pw .prz{display:none!important}' +
     '#pcwins .pw .pwc{top:0!important;height:100%!important}';
   document.head.appendChild(css);
+
+  const openMenu = pcCtx;
+  pcCtx = (event, options) => {
+    openMenu(event, options);
+    const menu = $('#pcctx');
+    const margin = 4;
+    const left = Math.min(event.clientX, innerWidth - menu.offsetWidth - margin);
+    const below = event.clientY + menu.offsetHeight <= innerHeight - margin;
+    const top = below ? event.clientY : event.clientY - menu.offsetHeight;
+    menu.style.left = Math.max(margin, left) + 'px';
+    menu.style.top = Math.max(margin, top) + 'px';
+  };
 
   const OPEN = {
     settings: () => pcSettings((U.sys() || {}).page || undefined),
@@ -48,9 +62,11 @@
   addEventListener('resize', native);
   native();
 
-  pcOpen();
-  const xf = document.getElementById('pcxf');
-  if (xf) xf.className = '';
+  // A native app is already in desktop mode. Begin with its content and skip the
+  // simulator's timed desktop transition, wallpaper and taskbar setup.
+  pcOn = appOpen = true;
+  stage.classList.add('inapp', 'pcon');
+  pcEl.classList.add('on');
   // host.js finishes its settings wiring on DocumentReady too; open after it has run.
   // Calculator and Photos keep their own size; the others fill the window.
   function fill() { const w = pcWins[pcWins.length - 1]; if (w && NAME !== 'calc' && typeof pcMax === 'function' && !w.max) pcMax(w); }

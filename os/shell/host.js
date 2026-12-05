@@ -11,6 +11,9 @@
   I.files = svg('<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z"/>');
   I.game = svg('<rect x="2.5" y="7" width="19" height="10" rx="5"/><path d="M7 10v4M5 12h4"/><circle cx="16" cy="11" r=".6"/><circle cx="18" cy="13" r=".6"/>');
 
+  // Standalone apps have their own host scripts and do not need console services.
+  if (U.mode() === 'window' && U.sys()?.window !== 'settings') return;
+
   // 1) The greeter already showed the boot animation and profile picker: greet the signed-in
   //    profile and go Home. Without accounts (older image), fall back to the design's power-on.
   const me = (U.sys() || {}).user;
@@ -276,23 +279,54 @@
   }
   // 8) Bluetooth devices (bluetoothctl through svc/devices).
   const dev = (op, x) => U.svc('devices', Object.assign({ op }, x || {}));
+  let btAdapter = null;
+  const readBtAdapter = () => dev('bt-state').then(r => {
+    if (!r.ok) return;
+    const different = JSON.stringify(btAdapter) !== JSON.stringify(r.result);
+    btAdapter = r.result;
+    if (different) {
+      bt = last.bt = !!btAdapter.on;
+      stat();
+      redraw();
+    }
+  });
+  const originalBtRows = btRows;
+  btRows = function () {
+    if (btAdapter && !btAdapter.adapter) return [inf('Status', btAdapter.error || 'Linux did not detect a Bluetooth adapter')];
+    const rows = originalBtRows();
+    if (bt && btAdapter?.adapter) {
+      rows.push(ac(btAdapter.visible ? 'Hide this device' : 'Make discoverable for 2 minutes', () => {
+        dev('bt-visible', { on: !btAdapter.visible }).then(r => {
+          if (!r.ok) toast(r.error || 'Could not change Bluetooth visibility');
+          readBtAdapter();
+        });
+      }));
+    }
+    return rows;
+  };
   function loadBt() {
     return dev('bt-list').then(r => {
       if (!r.ok) return;
-      BTD.paired = r.result.map(safeN);
-      if (setOpen) sDraw();
+      const paired = r.result.map(safeN);
+      if (JSON.stringify(paired) === JSON.stringify(BTD.paired)) return;
+      BTD.paired = paired;
+      redraw();
     });
   }
   loadBt();
   setInterval(loadBt, 30000);
   // The switches start at the real state (the design always showed Bluetooth on).
-  dev('bt-state').then(r => { if (r.ok) { bt = !!r.result.on; last.bt = bt; stat(); } });
+  readBtAdapter();
+  setInterval(() => { if (setOpen || (WIN && pcSetW)) readBtAdapter(); }, 5000);
   btScan = function () {
-    BTD.scan = true; sDraw();
+    if (BTD.scan) return;
+    BTD.scan = true; redraw();
     dev('bt-scan').then(r => {
       BTD.scan = false; sAnim = 1;
       BTD.found = r.ok ? r.result.map(safeN) : [];
-      if (setOpen) sDraw();
+      if (!r.ok) toast(r.error || 'Bluetooth scan failed');
+      else if (!BTD.found.length) toast('No devices found. Put the controller or phone in pairing mode.');
+      redraw();
     });
   };
   btDev = function (d) {
@@ -354,7 +388,7 @@
   const put = o => Object.entries(o).forEach(([k, v]) => { S[k] = v; if (W[k]) W[k].v = v; });
   st('nightlight-get').then(r => { if (r.ok) put({ night: !!r.result.on }); });
   st('brightness-get').then(r => { if (r.ok && r.result.pct != null) put({ br: r.result.pct }); });
-  const redraw = () => { if (setOpen) sDraw(); };
+  const redraw = () => { if (WIN && pcSetW) pcSetRender(); else if (setOpen) sDraw(); };
   Object.assign(S, { vrr: false, night: false, mic: '', micv: 80, tz: '', cal: 'Gregorian', pcity: 'Riyadh', pnotif: true });
 
   // Per-profile choices that are not system settings live in the profile's prefs.
@@ -812,6 +846,18 @@
   // 20) Settings > Apps: installed apps (remove), default browser, startup apps, Android apps.
   const ap = (op, x) => U.svc('apps', Object.assign({ op }, x || {}));
   let APPS = { list: [], browser: null, startup: [], android: null };
+  let braveInstall = null;
+  const braveAction = action => st('update', { action }).then(r => {
+    if (r.ok) {
+      const changed = JSON.stringify(r.result) !== JSON.stringify(braveInstall);
+      braveInstall = r.result;
+      if (changed) redraw();
+    }
+    else if (action !== 'brave-status') toast(r.error || 'Could not change Brave installation');
+  });
+  const refreshBrave = () => { if (UPD?.ps4) braveAction('brave-status'); };
+  setTimeout(refreshBrave, 3000);
+  setInterval(() => { if (setOpen || (WIN && pcSetW)) refreshBrave(); }, 6000);
   const loadApps = () => Promise.all([ap('list'), ap('default-browser'), ap('startup'), ap('android-status')]).then(([a, b, s, d]) => {
     APPS = { list: a.ok ? a.result : [], browser: b.ok ? b.result : null, startup: s.ok ? s.result : [], android: d.ok ? d.result : null };
     if (APPS.browser) { const cur = APPS.browser.all.find(x => x.desktop === APPS.browser.current); if (cur) put({ defBrowser: cur.n }); }
@@ -824,6 +870,11 @@
     i: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
     r: () => {
       const rows = [];
+      if (braveInstall && !braveInstall.installed) {
+        rows.push(braveInstall.running
+          ? ac('Cancel Brave installation', () => braveAction('brave-cancel'))
+          : ac('Install Brave', () => braveAction('brave-install')));
+      }
       if (APPS.browser && APPS.browser.all.length) rows.push(se('Default browser', 'defBrowser', APPS.browser.all.map(b => b.n)));
       rows.push(hd('Start after sign-in'));
       APPS.startup.forEach(s => rows.push(tg(s.n, 'st_' + s.file, () => s.on, v => { s.on = v; ap('set-startup', { file: s.file, on: v }); })));

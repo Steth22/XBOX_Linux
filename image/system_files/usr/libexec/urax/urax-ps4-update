@@ -22,6 +22,8 @@ STATE = Path('/var/lib/urax/ps4-updates')
 RELEASE = 'https://github.com/Steth22/XBOX_Linux/releases/download/ps4-latest/'
 MANIFEST = 'uraxos-ps4-update.json'
 LIMIT = 32 * 1024 * 1024
+BRAVE_PAUSED = Path('/var/lib/urax/brave-install-paused')
+BRAVE_UNITS = ('urax-brave-install.service', 'urax-first-apps.service')
 PREFIXES = ('usr/libexec/urax/', 'usr/share/uraxos/ui/', 'usr/share/icons/Urax/')
 FILES = ('usr/bin/urax-shell', 'usr/share/uraxos/image.env',
          'etc/polkit-1/rules.d/49-uraxos-ps4-wifi.rules')
@@ -178,10 +180,21 @@ def apply(data, changed):
             (STATE / f'old-{index}').unlink(missing_ok=True)
 
 
+def brave_status():
+    installed = subprocess.run(['flatpak', 'info', '--system', 'com.brave.Browser'],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4).returncode == 0
+    unit_states = subprocess.run(['systemctl', 'show', '--property=ActiveState', '--value', *BRAVE_UNITS],
+                                 capture_output=True, text=True, timeout=4).stdout.split()
+    running = not installed and any(state in ('active', 'activating', 'reloading') for state in unit_states)
+    return {'installed': installed, 'running': running, 'paused': BRAVE_PAUSED.exists()}
+
+
 def main(action):
     if (ROOT / 'etc/uraxos/platform').read_text().strip() != 'ps4':
         raise ValueError('This updater works on the PS4 version of UraxOS')
-    if action not in ('check', 'apply', 'restart', 'recover'):
+    if action == 'brave-status':
+        return brave_status()
+    if action not in ('check', 'apply', 'restart', 'recover', 'brave-install', 'brave-cancel'):
         raise ValueError('Unsupported update action')
     with contextlib.ExitStack() as stack:
         if action != 'check':
@@ -195,6 +208,20 @@ def main(action):
             recover()
         if action == 'recover':
             return {}
+        if action == 'brave-cancel':
+            BRAVE_PAUSED.parent.mkdir(parents=True, exist_ok=True)
+            BRAVE_PAUSED.touch()
+            subprocess.run(['systemctl', 'stop', *BRAVE_UNITS], capture_output=True, timeout=30)
+            return brave_status()
+        if action == 'brave-install':
+            BRAVE_PAUSED.unlink(missing_ok=True)
+            status = brave_status()
+            if not status['installed'] and not status['running']:
+                subprocess.run(['systemd-run', '--unit=urax-brave-install', '--collect', '--no-block',
+                                '--property=Nice=10', '/usr/libexec/urax/urax-first-apps', '--brave'],
+                               capture_output=True, timeout=15, check=True)
+                status['running'] = True
+            return status
         if action == 'restart':
             result = subprocess.run(['systemctl', 'show', '--property=LoadState', '--value', 'soft-reboot.target'],
                                     capture_output=True, text=True, timeout=10, check=True)

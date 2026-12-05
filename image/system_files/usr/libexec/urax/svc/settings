@@ -198,9 +198,9 @@ def update_status():
 
 def update(action, value):
     if is_ps4():
-        if action not in ('check', 'apply', 'restart'):
+        if action not in ('check', 'apply', 'restart', 'brave-status', 'brave-install', 'brave-cancel'):
             return {'ok': False, 'error': 'This update action is unavailable on PS4'}
-        command = [PS4_UPDATER, action] if action == 'check' else ['pkexec', PS4_UPDATER, action]
+        command = [PS4_UPDATER, action] if action in ('check', 'brave-status') else ['pkexec', PS4_UPDATER, action]
         code, out = sh(*command, timeout=1800 if action == 'apply' else 60)
         try:
             return json.loads(out)

@@ -4,6 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>UraxOS</title>
+<script>
+if (window.__URAX_SYS?.mode === 'window') document.documentElement.classList.add('urax-app-window');
+</script>
+<style>
+html.urax-app-window{background:#0f1729}
+.urax-app-window #boot{display:none!important}
+</style>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🎮%3C/text%3E%3C/svg%3E">
 
 
@@ -1318,7 +1325,7 @@ pcSetW=pcWin({app:'settings',t:'Settings',w:1280,h:800,onClose:()=>{pcSetW=null;
 function pcSetRender(){const w=pcSetW;if(!w||!pcWins.includes(w))return;const c=SC[pcSetCat],page=pcSub||{n:c.n,d:c.d,r:c.r},rows=page.r(),u=cu?cu.n:'Guest',sel=pcSetQ?SC.filter(x=>(x.n+' '+x.d).toLowerCase().includes(pcSetQ.toLowerCase())):SC;
 let h='<div class="pse2"><div class="psen"><div class="pseu"><span class="pav">'+u[0]+'</span><span><b>'+u+'</b><small>Local account</small></span></div><div class="pses">'+PSV(PI.search)+'<input placeholder="Find a setting" value="'+pcSetQ+'"></div>'+sel.map(x=>'<div class="psei'+(x===c?' on':'')+'" data-c="'+SC.indexOf(x)+'">'+PSV(x.i)+'<span>'+x.n+'</span></div>').join('')+'</div><div class="psec"><div class="psecb">'+(pcSub?'<span data-x="up">'+c.n+'</span> › ':'')+'</div><h2>'+lb(page.n)+'</h2><p>'+lb(page.d)+'</p><div class="pserows">';
 rows.forEach((r,k)=>{if(r.ty==='hd'){h+='<div class="psehd">'+r.t+'</div>';return}let l='<span>'+r.t+'</span>',v='';
-if(r.ty==='tg')v='<button class="tg'+(r.g()?' on':'')+'" data-k="'+k+'"></button>';else if(r.ty==='se')v='<button class="psedd" data-k="'+k+'">'+S[r.k]+' ▾</button>';else if(r.ty==='sl')v='<input type="range" min="0" max="100" value="'+r.g()+'" data-k="'+k+'"><span class="psev">'+r.g()+'</span>';else if(r.ty==='in')v='<span class="psev">'+r.v+'</span>';else if(r.ty==='ac')v='<button class="bt sc" data-k="'+k+'">'+(/^(Check|Back up|Restore|Roll|Factory|Rest|Move|Change|Sound|Connection|Scan|Search|Add)/.test(r.t)?r.t:'Open')+'</button>';else if(r.ty==='cu'){l=r.l();v=(r.v?r.v():'')+'<button class="bt sc" data-k="'+k+'">Open</button>'}else if(r.ty==='sv'){const cc=SVC[r.k],on=S.svc[r.k];l='<span class="l"><span class="dot" style="background:'+cc[0]+'">'+cc[1]+'</span>'+r.k+'</span>';v='<span class="chip'+(on?' ok':'')+'">'+(on?'Linked':'Not linked')+'</span><button class="bt sc" data-k="'+k+'">'+(on?'Manage':'Link')+'</button>'}
+if(r.ty==='tg')v='<button class="tg'+(r.g()?' on':'')+'" data-k="'+k+'"></button>';else if(r.ty==='se')v='<button class="psedd" data-k="'+k+'">'+S[r.k]+' ▾</button>';else if(r.ty==='sl')v='<input type="range" min="0" max="100" value="'+r.g()+'" data-k="'+k+'"><span class="psev">'+r.g()+'</span>';else if(r.ty==='in')v='<span class="psev">'+r.v+'</span>';else if(r.ty==='ac')v='<button class="bt sc" data-k="'+k+'">'+(/^(Check|Back up|Restore|Roll|Factory|Rest|Move|Change|Sound|Connection|Scan|Search|Add|Install|Cancel|Make|Hide)/.test(r.t)?r.t:'Open')+'</button>';else if(r.ty==='cu'){l=r.l();v=(r.v?r.v():'')+'<button class="bt sc" data-k="'+k+'">Open</button>'}else if(r.ty==='sv'){const cc=SVC[r.k],on=S.svc[r.k];l='<span class="l"><span class="dot" style="background:'+cc[0]+'">'+cc[1]+'</span>'+r.k+'</span>';v='<span class="chip'+(on?' ok':'')+'">'+(on?'Linked':'Not linked')+'</span><button class="bt sc" data-k="'+k+'">'+(on?'Manage':'Link')+'</button>'}
 h+='<div class="pser'+(r.ty==='cu'||r.ty==='sv'?' clk':'')+'" data-r="'+k+'">'+l+'<div class="psev2">'+v+'</div></div>'});
 w.body.innerHTML=h+'</div></div></div>';pcTitle(w,'Settings — '+lb(page.n));
 const B=w.body,act=(k,ev)=>{const r=rows[k];if(r.ty==='tg')r.s(!r.g());else if(r.ty==='se'){const b=ev.target.closest('.psedd'),rr=b.getBoundingClientRect();pcCtx({clientX:rr.left,clientY:rr.bottom+4},r.o.map(o=>({t:(S[r.k]===o?'✓ ':'')+o,f:()=>{S[r.k]=o;applyS();tick();pcSetRender();pcTaskbar()}})));return}else if(r.ty==='ac'||r.ty==='cu')r.f();else if(r.ty==='sv'){if(S.svc[r.k])svcPage(r.k);else pcLinkSvc(r.k)}applyS();tick();pcSetRender();pcTaskbar()};

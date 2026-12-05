@@ -138,10 +138,13 @@ def flatpak(known) -> list:
     for line in ps.splitlines():
         m = re.search(r'\bflatpak\s+(install|update)\b', line)
         if m:
+            if re.search(r'(?:^|\s)--appstream(?:\s|$)', line):
+                continue
             apps = re.findall(r'(?<![\w./-])(?:[\w-]+\.){2,}[\w-]+(?![\w.-])', line[m.end():])
             if any(app in known for app in apps):
                 continue
-            item = {'n': ', '.join(apps) or ('App update' if m[1] == 'update' else 'App install'),
+            titles = ['Brave' if app == 'com.brave.Browser' else app for app in apps]
+            item = {'n': ', '.join(titles) or ('App update' if m[1] == 'update' else 'App install'),
                     'src': 'Flatpak', 'done': 0, 'total': 0}
             if item not in out:
                 out.append(item)

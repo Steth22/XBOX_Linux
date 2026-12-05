@@ -26,6 +26,44 @@ def sh(*cmd, timeout=15):
 
 # ---------- Bluetooth (bluetoothctl) ----------
 
+def bluez(*args, timeout=15):
+    try:
+        proc = subprocess.run(['bluetoothctl', *args], capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        partial = getattr(error, 'stdout', '') or ''
+        if isinstance(partial, bytes):
+            partial = partial.decode(errors='replace')
+        return False, partial, 'Bluetooth did not respond'
+    text = proc.stdout + '\n' + proc.stderr
+    if 'No default controller' in text:
+        return False, text, 'Linux did not detect a Bluetooth adapter'
+    if 'NotReady' in text or 'NotPowered' in text:
+        return False, text, 'Turn Bluetooth on before connecting a device'
+    if proc.returncode or re.search(r'Failed|not available|org\.bluez\.Error', text, re.I):
+        return False, text, 'BlueZ could not complete the request'
+    return True, text, ''
+
+
+def bt_state():
+    ok, show, message = bluez('show', timeout=5)
+    adapter = bool(ok and re.search(r'^Controller\s+[0-9A-Fa-f:]{17}\b', show, re.M))
+    return {'adapter': adapter, 'on': adapter and 'Powered: yes' in show,
+            'visible': adapter and 'Discoverable: yes' in show,
+            'error': message if not adapter else ''}
+
+
+def bt_visible(on):
+    if on:
+        ok, _, error = bluez('discoverable-timeout', '120')
+        if not ok:
+            return {'ok': False, 'error': error}
+        ok, _, error = bluez('pairable', 'on')
+        if not ok:
+            return {'ok': False, 'error': error}
+    ok, _, error = bluez('discoverable', 'on' if on else 'off')
+    return {'ok': True, 'result': bt_state()} if ok else {'ok': False, 'error': error}
+
+
 def bt_type(icon: str, name: str) -> str:
     n = name.lower()
     if icon == 'input-gaming' or any(w in n for w in ('controller', 'gamepad', 'dualsense', 'dualshock')):
@@ -52,14 +90,17 @@ def bt_info(mac: str) -> dict:
 
 
 def bt_list(which='Paired') -> list:
-    macs = re.findall(r'^Device ([0-9A-F:]{17}) ', sh('bluetoothctl', 'devices', which), re.M)
-    return [bt_info(m) for m in macs]
+    args = ('devices', which) if which else ('devices',)
+    macs = re.findall(r'^Device ([0-9A-Fa-f:]{17}) ', sh('bluetoothctl', *args), re.M)
+    return [bt_info(m.upper()) for m in macs]
 
 
-def bt_scan() -> list:
-    sh('bluetoothctl', '--timeout', '8', 'scan', 'on', timeout=12)
+def bt_scan():
+    ok, output, error = bluez('--timeout', '10', 'scan', 'on', timeout=14)
+    if not ok and 'Discovery started' not in output and 'Discovering: yes' not in output:
+        return {'ok': False, 'error': error}
     paired = {d['mac'] for d in bt_list()}
-    return [d for d in bt_list('') if d['mac'] not in paired]
+    return {'ok': True, 'result': [d for d in bt_list('') if d['mac'] not in paired]}
 
 
 MAC = re.compile(r'^[0-9A-F]{2}(:[0-9A-F]{2}){5}$')
@@ -70,13 +111,14 @@ def bt_do(action: str, mac: str) -> dict:
         return {'ok': False, 'error': 'bad address'}
     if action == 'pair':
         for step in ('pair', 'trust', 'connect'):
-            out = sh('bluetoothctl', '--timeout', '20', step, mac, timeout=25)
-            if 'Failed' in out or 'not available' in out:
-                return {'ok': False, 'error': f'{step} failed'}
+            ok, out, error = bluez('--timeout', '20', step, mac, timeout=25)
+            existing = (step == 'pair' and 'AlreadyExists' in out) or (step == 'connect' and 'AlreadyConnected' in out)
+            if not ok and not existing:
+                return {'ok': False, 'error': error}
         return {'ok': True}
     verb = {'connect': 'connect', 'disconnect': 'disconnect', 'forget': 'remove'}[action]
-    out = sh('bluetoothctl', verb, mac, timeout=20)
-    return {'ok': 'Failed' not in out and 'not available' not in out}
+    ok, _, error = bluez(verb, mac, timeout=20)
+    return {'ok': ok, 'error': error}
 
 
 # ---------- batteries (UPower) ----------
@@ -171,11 +213,11 @@ def main():
     if op == 'bt-list':
         out = {'ok': True, 'result': bt_list()}
     elif op == 'bt-state':
-        show = sh('bluetoothctl', 'show')
-        out = {'ok': True, 'result': {'adapter': bool(show.strip()) and 'No default controller' not in show,
-                                       'on': 'Powered: yes' in show}}
+        out = {'ok': True, 'result': bt_state()}
     elif op == 'bt-scan':
-        out = {'ok': True, 'result': bt_scan()}
+        out = bt_scan()
+    elif op == 'bt-visible':
+        out = bt_visible(bool(req.get('on')))
     elif op in ('bt-connect', 'bt-disconnect', 'bt-forget', 'bt-pair'):
         out = bt_do(op[3:], req.get('mac', ''))
     elif op == 'batteries':

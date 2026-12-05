@@ -5,12 +5,21 @@
 # so Wi-Fi set up after the first boot is enough (no restart needed).
 set -u
 STAMP=/var/lib/urax/apps-installed
-mkdir -p /var/lib/urax
-flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || exit 1
-# No internet yet: stop now and let the service retry.
-timeout 60 flatpak remote-info --system flathub com.brave.Browser >/dev/null 2>&1 || { echo "No internet yet"; exit 1; }
-# The app catalog first, so the Urax Store can search right away.
-flatpak update --appstream --system --noninteractive || true
+PAUSED=/var/lib/urax/brave-install-paused
+BRAVE=com.brave.Browser
+case "${1:-}" in ''|--brave) ;; *) exit 2 ;; esac
+mkdir -p /var/lib/urax /run/urax
+exec 9>/run/urax/first-apps.lock
+flock -n 9 || exit 0
+
+add_remote() {
+  timeout 60 flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+}
+
+install_app() {
+  if flatpak info --system "$1" >/dev/null 2>&1; then return 0; fi
+  timeout --kill-after=15s 35m flatpak install --system --noninteractive --assumeyes flathub "$1"
+}
 
 # The browser first and on its own: everything else (links, help pages) depends on it.
 set_browser() {
@@ -31,12 +40,20 @@ with open(p, 'w') as f:
     c.write(f, space_around_delimiters=False)
 EOF
 }
-if flatpak install --system --noninteractive --or-update flathub com.brave.Browser; then set_browser; fi
+if [ ! -e "$PAUSED" ]; then
+  add_remote && install_app "$BRAVE" || exit 1
+  if [ ! -e /var/lib/urax/brave-default-set ]; then
+    set_browser && touch /var/lib/urax/brave-default-set
+  fi
+fi
+if [ "${1:-}" = --brave ]; then exit 0; fi
 
 mapfile -t APPS < <(grep -v '^\s*#' /usr/share/uraxos/apps.list | grep -v '^\s*$')
+add_remote || exit 1
 failed=0
 for app in "${APPS[@]}"; do
-  flatpak install --system --noninteractive --or-update flathub "$app" || failed=$((failed + 1))
+  [ "$app" = "$BRAVE" ] && continue
+  install_app "$app" || failed=$((failed + 1))
 done
 if [ "$failed" -eq 0 ]; then
   touch "$STAMP"

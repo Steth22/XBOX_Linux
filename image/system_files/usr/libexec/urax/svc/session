@@ -17,7 +17,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-SESSION_CMD = ['/usr/bin/startplasma-wayland']
+SESSION_CMD = ['/usr/libexec/urax/urax-plasma-session']
 PREFS = Path.home() / '.config' / 'uraxos' / 'prefs.json'
 
 
