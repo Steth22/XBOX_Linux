@@ -3,6 +3,7 @@
 
 Ops:
   list                         installed Flatpak apps (name, id, size)
+  icons {ids}                   installed desktop artwork, keyed by desktop ID
   uninstall {id}               remove one (administrator profile; polkit rule)
   default-browser / set-browser {desktop}   default web browser
   startup / set-startup {file, on}          apps that start after sign-in
@@ -86,6 +87,12 @@ def main():
     op = r.get('op')
     if op == 'list':
         out = {'ok': True, 'result': flatpaks()}
+    elif op == 'icons':
+        from _app_icons import installed_icons
+
+        ids = r.get('ids')
+        paths = installed_icons(ids[:512]) if isinstance(ids, list) else {}
+        out = {'ok': True, 'result': {app: path.as_uri() for app, path in paths.items()}}
     elif op == 'uninstall':
         app = r.get('id', '')
         if not re.fullmatch(r'[\w.-]+', app):

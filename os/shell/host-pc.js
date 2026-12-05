@@ -143,7 +143,10 @@
   const iconUrl = n => 'file:///usr/share/icons/hicolor/256x256/apps/uraxos-' + n + '.png';
   document.head.insertAdjacentHTML('beforeend', '<style>.pai.uxi{background:none!important;box-shadow:none!important;border-radius:0;overflow:visible}.pai.uxi img{width:100%;height:100%;object-fit:contain}</style>');
   const _appIco = appIco;
-  appIco = function (id, cls) { return UXICON[id] ? '<span class="pai uxi ' + (cls || '') + '"><img src="' + iconUrl(UXICON[id]) + '" alt=""></span>' : _appIco(id, cls); };
+  appIco = function (id, cls) {
+    const src = PAPPS[id]?.installedIcon || (UXICON[id] ? iconUrl(UXICON[id]) : null);
+    return src ? '<span class="pai uxi ' + (cls || '') + '"><img src="' + esc(src) + '" alt=""></span>' : _appIco(id, cls);
+  };
   // This PC and Trash become app entries so they get their icons too.
   PAPPS.thispc = { n: 'This PC', c: ['#4A6A8F', '#1E2E45'], i: 'pc', open: DESK[0].f };
   PAPPS.trashbin = { n: 'Trash', c: ['#3A4458', '#161C28'], i: 'trash', open: DESK[1].f };
@@ -197,22 +200,28 @@
     list = list || [];
     Object.keys(FLAT).forEach(k => {
       const [id, n] = FLAT[k];
-      if (!(list || []).some(x => (x.exec || '').includes(id))) return;
-      REAL[k] = { exec: 'flatpak run ' + id, app: id, n };
+      const installed = list.find(x => x.id === id);
+      if (!installed) {
+        delete REAL[k];
+        PAPPS[k].installedIcon = null;
+        if (k !== 'brave') {
+          PAPPS[k].open = () => toast(n + ' is not installed yet');
+          PSTART.splice(0, PSTART.length, ...PSTART.filter(x => x !== k));
+        }
+        return;
+      }
+      REAL[k] = { exec: installed.exec, app: id, n };
       PAPPS[k].n = n;
+      PAPPS[k].installedIcon = installed.icon;
       PAPPS[k].open = () => openApp(k);
       const mi = missing.indexOf(k);
-      if (mi >= 0) {
-        missing.splice(mi, 1);
-        if (!PSTART.includes(k)) PSTART.push(k);
-      }
+      if (mi >= 0) missing.splice(mi, 1);
+      if (!PSTART.includes(k)) PSTART.push(k);
     });
-    const has = id => list.some(x => (x.exec || '').includes(id));
-    const ffRpm = list.some(x => (x.exec || '').split(' ')[0] === 'firefox');
-    if (REAL.brave.app !== 'com.brave.Browser') {
-      if (has('org.mozilla.firefox')) REAL.brave = { exec: 'flatpak run org.mozilla.firefox', app: 'org.mozilla.firefox', n: 'Firefox' };
-      else if (ffRpm) REAL.brave = { exec: 'firefox', app: 'firefox', n: 'Firefox' };
-      else REAL.brave = { exec: '', app: '-none-', n: 'Browser', none: 1 };  // keeps keyOf()/Start lookups safe
+    if (!REAL.brave) {
+      const firefox = list.find(x => x.id === 'org.mozilla.firefox') || list.find(x => x.id === 'firefox');
+      REAL.brave = firefox ? { exec: firefox.exec, app: firefox.id, n: 'Firefox' } : { exec: '', app: '-none-', n: 'Browser', none: 1 };
+      PAPPS.brave.installedIcon = firefox?.icon;
     }
     const browser = !REAL.brave.none;
     if (browser) {
@@ -230,18 +239,26 @@
 
   // Extra installed apps (flatpak, desktop files) appear in Start too.
   const taskApps = new Map();
-  const refreshApps = () => U.apps(list => {
+  let catalogSignature;
+  const refreshApps = () => window.uraxCommon.catalogApps(list => {
+    if (!Array.isArray(list)) return;
+    const signature = JSON.stringify(list.map(app => [app.id, app.exec, app.n, app.icon]));
+    if (catalogSignature === signature) return;
+    catalogSignature = signature;
     applyFlat(list);
-    (list || []).filter(x => x.src !== 'steam').forEach(x => {
+    list.filter(x => x.src !== 'steam').forEach(x => {
       const cmd = x.exec.split(' ')[0];
       // Compare whole commands too: Flatpak apps all start with "flatpak".
       if (Object.values(REAL).some(r => r.exec && (r.exec === x.exec || r.exec === cmd))) return;
       const k = 'x:' + x.n;
-      PAPPS[k] = { n: x.n, exec: x.exec, c: ['#2A3A55', '#121B2E'], i: 'app', open: () => { pcStartT(false); U.spawn(x.exec); } };
+      PAPPS[k] = { n: x.n, exec: x.exec, installedIcon: x.icon, c: ['#2A3A55', '#121B2E'], i: 'app', open: () => { pcStartT(false); U.spawn(x.exec); } };
       if (x.id) taskApps.set(normalizeApp(x.id), k);
       if (!PSTART.includes(k)) PSTART.push(k);
     });
-    if (SURF === 'bar') pcTaskbar(); else pcIcons();
+    if (SURF === 'bar') {
+      pcTaskbar();
+      if (pcStart && document.activeElement !== $('#pcsq')) pcStartDraw($('#pcsq')?.value);
+    } else pcIcons();
   });
   refreshApps();
   setInterval(refreshApps, 30000);
@@ -250,6 +267,8 @@
   let WINS = [];
   const keyOf = w => {
     const app = normalizeApp(w.app);
+    if (app === 'brave-browser' && REAL.brave?.app === FLAT.brave[0]) return 'brave';
+    if (app === 'discord' && REAL.discord) return 'discord';
     for (const k in REAL) if (normalizeApp(REAL[k].app) === app || normalizeApp(REAL[k].exec) === app) return k;
     if (taskApps.has(app)) return taskApps.get(app);
     const k = 'w:' + encodeURIComponent(app || w.id);

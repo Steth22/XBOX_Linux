@@ -6,6 +6,19 @@
   const U = window.urax;
   const nsvc = (op, x) => U.svc('notify', Object.assign({ op }, x || {}));
 
+  function catalogApps(callback) {
+    U.apps(async list => {
+      if (!Array.isArray(list)) { callback(list); return; }
+      const ids = [...new Set(list.map(app => app.id).filter(Boolean))];
+      const reply = ids.length ? await U.svc('apps', { op: 'icons', ids }) : null;
+      const icons = reply?.ok ? reply.result : {};
+      callback(list.map(app => {
+        const icon = icons?.[app.id];
+        return { ...app, icon: typeof icon === 'string' && icon.startsWith('file:///') ? icon : null };
+      }));
+    });
+  }
+
   // Real system only: the design page keeps a simulator state (sample users, games, files,
   // notifications) in localStorage and restores it on every load. Never save or restore it.
   saveOff = true;
@@ -335,5 +348,5 @@
       document.head.append(cursors);
     }
   });
-  window.uraxCommon = { notifications, clearNotifications, approvalButtons, privacy, nsvc, esc, safe, wrong, checkInstaller, power, splash };
+  window.uraxCommon = { notifications, clearNotifications, approvalButtons, privacy, nsvc, catalogApps, esc, safe, wrong, checkInstaller, power, splash };
 })();

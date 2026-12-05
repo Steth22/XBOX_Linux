@@ -25,8 +25,8 @@ from _flatpak_progress import transfer_progress
 
 RUN = Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp')) / 'urax-store'
 APPID = re.compile(r'^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+){2,}$')
-ICON_DIRS = ['/var/lib/flatpak/exports/share/icons/hicolor/128x128/apps', str(Path.home() / '.local/share/flatpak/exports/share/icons/hicolor/128x128/apps'),
-             '/var/lib/flatpak/appstream/flathub/x86_64/active/icons/128x128', str(Path.home() / '.local/share/flatpak/appstream/flathub/x86_64/active/icons/128x128')]
+ICON_DIRS = ['/var/lib/flatpak/appstream/flathub/x86_64/active/icons/128x128',
+             str(Path.home() / '.local/share/flatpak/appstream/flathub/x86_64/active/icons/128x128')]
 
 
 def fp(*args, timeout=120):
@@ -177,9 +177,14 @@ def main():
     if op in ('pause', 'resume', 'cancel'):
         return control_job(r.get('id'), op)
     if op == 'icon':
+        from _app_icons import installed_icons
+
         app_id = r.get('id') or ''
         if not APPID.match(app_id):
             return None
+        installed_icon = installed_icons([app_id]).get(app_id)
+        if installed_icon:
+            return str(installed_icon)
         for d in ICON_DIRS:
             p = Path(d) / (app_id + '.png')
             if p.exists():

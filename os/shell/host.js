@@ -176,11 +176,15 @@
   const _libCov = libCov;
   libCov = function (it) {
     if (it.sid) return "center/cover no-repeat url('" + steamArt(it.sid, 'library_600x900.jpg') + "'),linear-gradient(160deg," + it.c[0] + ',' + it.c[1] + ')';
+    if (it.icon) return 'center/54% auto no-repeat url("' + it.icon + '"),linear-gradient(160deg,' + it.c[0] + ',' + it.c[1] + ')';
     return _libCov(it);
   };
 
   const _libGlyph = libGlyph;
-  libGlyph = it => it.sid ? '' : _libGlyph(it);
+  libGlyph = it => it.sid || it.icon ? '' : _libGlyph(it);
+
+  const _artBg = artBg;
+  artBg = a => a.icon ? 'center/59% auto no-repeat url("' + a.icon + '"),linear-gradient(135deg,' + a.c[0] + ',' + a.c[1] + ')' : _artBg(a);
 
   const power = window.uraxCommon.power;
   const quickPower = QRALL.find(item => item.t === 'Power');
@@ -207,16 +211,16 @@
   // Library > Add app: the real app store instead of the design's sample list.
   libAddApp = () => U.launch('urax-shell --window store');
   let appsSig = '';
-  function applyApps(list) {
+  function applyApps(list, force = false) {
     if (!Array.isArray(list)) return;
     // Apps installed later (first-boot Flathub apps, the store) show up without signing out.
-    const sig = list.map(x => x.exec).join('|');
-    if (sig === appsSig) return;
+    const sig = JSON.stringify(list.map(x => [x.exec, x.n, x.icon]));
+    if (!force && sig === appsSig) return;
     const first = !appsSig;
     appsSig = sig;
     const keep = apps[idx] && apps[idx].n;
     const items = list.map((x, k) => ({
-      n: x.n, k: x.k, src: x.src, exec: x.exec, sid: x.sid, inst: 1, last: 0, hrs: 0, gb: x.gb || 0,
+      n: x.n, k: x.k, src: x.src, exec: x.exec, sid: x.sid, icon: x.icon, inst: 1, last: 0, hrs: 0, gb: x.gb || 0,
       key: x.exec && (x.exec.startsWith('firefox') || x.exec.includes('org.mozilla.firefox')) ? 'web' : (x.k === 'game' ? 'game' : undefined),
       c: PAL[k % PAL.length]
     }));
@@ -243,13 +247,14 @@
     if (st) tiles.push(Object.assign({}, steam, { exec: st.exec }));
     const brave = list.find(x => (x.exec || '').includes('com.brave.Browser'));
     const ff = by('firefox') || list.find(x => (x.exec || '').includes('org.mozilla.firefox'));  // RPM or Flatpak
-    if (brave) tiles.push(Object.assign({}, TPL.find(a => a.i === 'brave') || { n: 'Brave', s: 'Web browser', i: 'web', c: ['#fb542b', '#7a1f0f'] }, { exec: brave.exec }));
-    else if (ff) tiles.push({ n: 'Firefox', s: 'Web browser', exec: ff.exec, i: 'web', c: ['#ff7a3d', '#7a2a8a'], bg: 'radial-gradient(70% 60% at 70% 30%,#ff7a3d55,transparent 70%),linear-gradient(160deg,#2a1430,#0b0d14 75%)' });
+    if (brave) tiles.push(Object.assign({}, TPL.find(a => a.i === 'brave') || { n: 'Brave', s: 'Web browser', i: 'web', c: ['#fb542b', '#7a1f0f'] }, { exec: brave.exec, icon: brave.icon }));
+    else if (ff) tiles.push({ n: 'Firefox', s: 'Web browser', exec: ff.exec, i: 'web', icon: ff.icon, c: ['#ff7a3d', '#7a2a8a'], bg: 'radial-gradient(70% 60% at 70% 30%,#ff7a3d55,transparent 70%),linear-gradient(160deg,#2a1430,#0b0d14 75%)' });
     const fm = by('dolphin');
     if (fm) tiles.push({ n: 'Files', s: 'Your files', exec: 'urax-shell --window files', i: 'files', c: ['#4FB3F6', '#1d5a8a'], bg: 'radial-gradient(70% 60% at 50% 30%,#4FB3F655,transparent 70%),linear-gradient(160deg,#10243a,#0b0d14 75%)' });
     // Apps and games pinned to Home from the Library (only those still installed).
     HOMEPINS.filter(p => list.some(x => x.exec === p.exec) && !tiles.some(t => t && t.exec === p.exec)).forEach((p, k) => {
-      tiles.push({ n: p.n, s: p.game ? 'From Library' : 'App', exec: p.exec, i: p.sid ? 'st' + p.sid : (p.key || 'game'), c: PAL[(k + 3) % PAL.length],
+      tiles.push({ n: p.n, s: p.game ? 'From Library' : 'App', exec: p.exec, icon: list.find(x => x.exec === p.exec)?.icon,
+        i: p.sid ? 'st' + p.sid : (p.key || 'game'), c: PAL[(k + 3) % PAL.length],
         bg: 'radial-gradient(70% 60% at 50% 30%,' + PAL[(k + 3) % PAL.length][0] + '66,transparent 70%),linear-gradient(160deg,' + PAL[(k + 3) % PAL.length][1] + ',#0b0d14 80%)' });
     });
     tiles.push(TPL.find(a => a.i === 'lib'), TPL.find(a => a.i === 'pc'));
@@ -264,9 +269,9 @@
     const p = (r.ok && r.result) || {};
     HOMEPINS = Array.isArray(p.homePins) ? p.homePins : [];
     FAVS = Array.isArray(p.libFav) ? p.libFav : [];
-    U.apps(applyApps);
+    window.uraxCommon.catalogApps(applyApps);
   });
-  setInterval(() => { if (!appOpen && !document.hidden) U.apps(applyApps); }, 30000);
+  setInterval(() => { if (!appOpen && !document.hidden) window.uraxCommon.catalogApps(applyApps); }, 30000);
   if (!WIN) {
     libPin = function (it) {
       if (it.pin) { toast('Already pinned to Home'); return; }
@@ -275,7 +280,7 @@
       HOMEPINS.push({ n: it.n, exec: it.exec, sid: it.sid || null, key: it.key || null, game: it.k === 'game' });
       pref('homePins', HOMEPINS);
       toast('Pinned “' + it.n + '” to Home');
-      U.apps(applyApps);
+      window.uraxCommon.catalogApps(list => applyApps(list, true));
       libDetDraw();
     };
     // The design's Favorite button only changes the item in memory: save the set when it changes.
@@ -1027,7 +1032,7 @@
       LIBX = r.result; mergeLib();
       // Re-pick the Home games when what was played last changes.
       const o = LIBX.steam.slice().sort((a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0)).slice(0, 2).map(g => g.sid).join();
-      if (o !== homeOrder) { const first = !homeOrder; homeOrder = o; if (!first && !appOpen) U.apps(applyApps); }
+      if (o !== homeOrder) { const first = !homeOrder; homeOrder = o; if (!first && !appOpen) window.uraxCommon.catalogApps(list => applyApps(list, true)); }
     });
   }
   setTimeout(loadLib, 2000);

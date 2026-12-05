@@ -32,6 +32,7 @@
           jobs[id] = p;
           if (p.done) {
             delete jobs[id];
+            if (p.ok) delete icons[id];
             const name = (STORE.find(s => s.id === id) || (results || []).find(s => s.id === id) || inst[id] || { n: id }).n;
             toast(p.ok ? name + (p.action === 'install' ? ' installed' : ' removed') : 'Could not ' + p.action + ' ' + name + (p.error ? ': ' + p.error : ''));
             refresh();
@@ -52,7 +53,7 @@
       w.body.innerHTML = '<div class="pst"><div class="pstn">' + cats.map(c => '<div class="pstc' + (c === cat && q.trim().length < 2 ? ' on' : '') + '">' + c + '</div>').join('') + '</div><div class="pstm"><div class="psts">' + PSV(PI.search) + '<input placeholder="Search Flathub" value="' + esc(q) + '"></div><div class="pstg">'
         + L.map((s, k) => {
           const j = jobs[s.id], on = !!inst[s.id], col = s.col || PAL[k % PAL.length];
-          const ico = icons[s.id] ? '<span class="pai" style="background:none"><img src="' + fileUrl(icons[s.id]) + '" alt="" style="width:100%;height:100%"></span>' : '<span class="pai" style="background:linear-gradient(150deg,' + col[0] + ',' + col[1] + ')"><b>' + esc(s.n[0] || '?') + '</b></span>';
+          const ico = icons[s.id] ? '<span class="pai" style="background:none"><img src="' + esc(fileUrl(icons[s.id])) + '" alt="" style="width:100%;height:100%;object-fit:contain"></span>' : '<span class="pai" style="background:linear-gradient(150deg,' + col[0] + ',' + col[1] + ')"><b>' + esc(s.n[0] || '?') + '</b></span>';
           return '<div class="psta">' + ico + '<span class="pstt"><b>' + esc(s.n) + '</b><small>' + esc(s.d || '') + '</small><small>' + esc(s.c || 'Flathub') + ' • Flatpak</small></span>'
             + (j ? '<span class="pstp"><i style="width:' + Math.max(4, j.pct) + '%"></i></span>'
               : '<button class="bt' + (on ? ' sc' : '') + '" data-k="' + esc(s.id) + '">' + (on ? 'Uninstall' : 'Install') + '</button>') + '</div>';
