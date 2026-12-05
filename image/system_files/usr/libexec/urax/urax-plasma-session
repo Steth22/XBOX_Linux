@@ -3,11 +3,13 @@
 if [ -r /usr/share/icons/Urax/index.theme ] && [ -r /usr/share/icons/Urax/cursors/default ]; then
   theme=$(kreadconfig6 --file kcminputrc --group Mouse --key cursorTheme --default Urax 2>/dev/null)
   case "$theme" in
-    ''|default|breeze_cursors)
+    ''|default|Breeze|breeze_cursors)
       theme=Urax
-      kwriteconfig6 --file kcminputrc --group Mouse --key cursorTheme "$theme"
       ;;
   esac
+  if [ "$theme" = Urax ]; then
+    kwriteconfig6 --file kcminputrc --group Mouse --key cursorTheme Urax
+  fi
   export XCURSOR_THEME="$theme"
 fi
 exec /usr/bin/startplasma-wayland
