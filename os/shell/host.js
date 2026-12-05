@@ -19,14 +19,27 @@
   const me = (U.sys() || {}).user;
   // urax-shell --window (e.g. Settings as its own PC Mode window): same wiring, no console screens.
   const WIN = U.mode() === 'window';
-  U.svc('accounts', { op: 'list' }).then(r => {
+  const startupPrefs = U.svc('session', { op: 'prefs-get' }).then(r => (r.ok && r.result) || {}, () => ({}));
+  const startupAccounts = U.svc('accounts', { op: 'list' }).catch(() => ({ ok: false }));
+  const launchScreen = window.uraxCommon.splash;
+  if (!WIN) launchScreen.show('Launching…');
+  login = function (user) {
+    cu = user;
+    $('#boot').classList.add('gone');
+    stage.classList.add('ready');
+    go(1, true);
+    launchScreen.hide();
+  };
+  Promise.all([startupAccounts, startupPrefs]).then(([r, p]) => {
     const a = r.ok && r.result.find(x => x.user === me);
-    if (!a && !me) return;
+    if (!a && !me) { launchScreen.hide(); return; }
     const u = a ? { n: a.name, c: AVC[a.color % AVC.length], pin: a.has_pin ? '****' : '', user: a.user,
       guest: !!a.guest, admin: !!a.admin } : { n: me === 'guest' ? 'Guest' : me, c: AVC[0], user: me, guest: me === 'guest' };
     users.splice(0, users.length, u);
+    if (p.bootMode) S.bootMode = p.bootMode;
     if (WIN) { cu = u; return; }  // no welcome animation inside an app window
     login(u);
+    if (S.bootMode === 'PC Mode' || (S.bootMode === 'Last used' && p.lastMode === 'pc')) U.pcMode();
   });
 
   // The console's own PIN screen (after a restart from Console Mode) checks the PIN with the
@@ -55,11 +68,7 @@
 
   // Start in Console Mode, PC Mode, or whichever was used last (Settings › Accounts).
   const pref = (k, v) => U.svc('session', { op: 'prefs-set', key: k, value: v });
-  U.svc('session', { op: 'prefs-get' }).then(r => {
-    const p = (r.ok && r.result) || {};
-    if (p.bootMode) S.bootMode = p.bootMode;
-    const pc = S.bootMode === 'PC Mode' || (S.bootMode === 'Last used' && p.lastMode === 'pc');
-    if (pc) setTimeout(() => U.pcMode(), 2500);
+  startupPrefs.then(() => {
     let seen = S.bootMode;
     setInterval(() => { if (S.bootMode !== seen) { seen = S.bootMode; pref('bootMode', seen); } }, 1000);
   });
@@ -97,7 +106,7 @@
     { n: 'Rest mode', f() { restEnter(); } },
     { n: 'Switch user', f() { switchUser(); } },
     { n: power.ps4 ? 'Restart UraxOS' : 'Restart', f() { qpClose(); power.restart(); } },
-    { n: 'Shut down', f() { U.quit(); } },
+    { n: 'Shut down', f() { window.uraxCommon.power.shutdown(); } },
     ...(power.ps4 ? [{ n: 'Reboot', cls: 'ux-reboot', f() { qpClose(); power.reboot(); } }] : [])
   ] });
 
@@ -229,7 +238,7 @@
     dgOpen({ t: 'Power', x: 'What do you want to do?', list: true, btns: [
       { t: 'Rest mode', f() { dgClose(); restEnter(); } },
       { t: power.ps4 ? 'Restart UraxOS' : 'Restart', f() { dgClose(); power.restart(); } },
-      { t: 'Shut down', f() { dgClose(); U.quit(); } },
+      { t: 'Shut down', f() { dgClose(); window.uraxCommon.power.shutdown(); } },
       ...(power.ps4 ? [{ t: 'Reboot', danger: true, f() { dgClose(); power.reboot(); } }] : []),
       { t: 'Cancel', dn: 1, f() { dgClose(); } }] });
   });
@@ -523,6 +532,7 @@
     if (ps4UpdateBusy) return;
     ps4UpdateBusy = true;
     ps4ApplyProgress = action === 'apply' ? {} : null;
+    if (action === 'apply') launchScreen.show('Updating…');
     let polling = false;
     const timer = action === 'apply' ? setInterval(async () => {
       if (polling) return;
@@ -533,6 +543,8 @@
           const next = reply.result;
           if (next.pct !== ps4ApplyProgress.pct || next.phase !== ps4ApplyProgress.phase || next.paused !== ps4ApplyProgress.paused) {
             ps4ApplyProgress = next;
+            if (next.phase === 'install') launchScreen.show('Updating…', Number.isFinite(next.pct) ? next.pct + '%' : '');
+            else launchScreen.hide();
             redraw();
           }
         }
@@ -560,6 +572,7 @@
       toast('The PS4 update service did not respond');
     } finally {
       clearInterval(timer);
+      if (action === 'apply') launchScreen.hide();
       ps4ApplyProgress = null;
       ps4UpdateBusy = false;
       redraw();

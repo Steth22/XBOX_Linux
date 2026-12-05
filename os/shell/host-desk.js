@@ -173,7 +173,7 @@
     { t: 'Sign out', ic: 'back', f: () => { pcStartT(false); switchUser(); } },
     { sep: 1 },
     { t: power.ps4 ? 'Restart UraxOS' : 'Restart', ic: 'refresh', f: () => { pcStartT(false); power.restart(); } },
-    { t: 'Shut down', ic: 'power', f: () => U.quit() },
+    { t: 'Shut down', ic: 'power', f: () => window.uraxCommon.power.shutdown() },
     ...(power.ps4 ? [{ t: 'Reboot', ic: 'refresh', danger: true, f: () => power.reboot() }] : [])
   ];
 

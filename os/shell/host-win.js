@@ -10,7 +10,7 @@
   css.textContent =
     'html,body{background:#0f1729!important}' +
     '#boot,#pcxf,#kb,#fw,#rest,#nwrap{display:none!important}' +
-    '#stage>*:not(#pc):not(#toast):not(#dg){display:none!important}' +
+    '#stage>*:not(#pc):not(#toast):not(#dg):not(.ux-transition){display:none!important}' +
     '#pc>*:not(#pcwins):not(#pcctx){display:none!important}' +
     '#pc.on{animation:none}#pcctx{max-width:calc(100vw - 8px);min-width:min(280px,calc(100vw - 8px));max-height:calc(100vh - 8px);overflow:auto}' +
     '#dg{padding-top:min(8vh,64px)}#dg .dgb{max-width:calc(100vw - 24px);max-height:calc(92vh - 12px);overflow-y:auto}' +

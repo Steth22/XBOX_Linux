@@ -198,27 +198,65 @@
     });
   }
 
+  const transition = document.createElement('div');
+  transition.className = 'ux-transition';
+  transition.setAttribute('role', 'status');
+  transition.setAttribute('aria-hidden', 'true');
+  const mark = document.querySelector('.s-boot .lg').cloneNode(true);
+  const caption = document.createElement('div');
+  caption.className = 'cap';
+  const detail = document.createElement('span');
+  transition.append(mark, caption, detail);
+  stage.append(transition);
+  document.head.insertAdjacentHTML('beforeend', '<style>' +
+    '.ux-transition{position:absolute;inset:0;z-index:30000;display:grid;place-content:center;justify-items:center;gap:24px;background:#000;color:#e8f1fb;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .38s,visibility 0s .38s}' +
+    '.ux-transition.on{opacity:1;visibility:visible;pointer-events:auto;transition-delay:0s}.ux-transition .lg{height:220px;animation:none;filter:drop-shadow(0 0 26px #4fb3f6aa)}.ux-transition .lg path{fill-opacity:1;stroke-opacity:0;animation:none}' +
+    '.ux-transition span{min-height:1.4em;font-size:20px}.ux-transition[aria-hidden=true]{pointer-events:none}' +
+    '@media(prefers-reduced-motion:reduce){.ux-transition{transition:none}}</style>');
+
+  const splash = {
+    get active() { return transition.classList.contains('on'); },
+    show(label, message = '') {
+      caption.textContent = label;
+      detail.textContent = message;
+      transition.setAttribute('aria-hidden', 'false');
+      transition.classList.add('on');
+    },
+    hide() {
+      transition.setAttribute('aria-hidden', 'true');
+      transition.classList.remove('on');
+    },
+    paint() { return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))); }
+  };
+
   const power = {
     ps4: false,
     async restart() {
       const state = await U.svc('settings', { op: 'update-status' });
       if (!state.ok) { toast('Could not determine how to restart this device'); return; }
+      splash.show('Restarting…');
+      await splash.paint();
       if (!state.result.ps4) { U.reboot(); return; }
-      toast('Restarting UraxOS…');
       const result = await U.svc('settings', { op: 'update', action: 'restart' });
-      if (!result.ok) toast(result.error || 'Could not restart UraxOS');
+      if (!result.ok) { splash.hide(); toast(result.error || 'Could not restart UraxOS'); }
+    },
+    async shutdown() {
+      splash.show('Shutting down…');
+      await splash.paint();
+      U.quit();
     },
     reboot() {
       dgOpen({ t: 'Reboot to PS4?', x: 'Open apps and games will close.', list: true, btns: [
         { t: 'Cancel', dn: 1, f() { dgClose(); } },
-        { t: 'Reboot', danger: true, f() { dgClose(); U.reboot(); } }] });
+        { t: 'Reboot', danger: true, async f() { dgClose(); splash.show('Restarting…'); await splash.paint(); U.reboot(); } }] });
     },
     async signOut() {
       if (power.leaving) return;
       power.leaving = true;
-      toast('Signing out…');
+      splash.show('Launching…');
+      await splash.paint();
       const result = await U.svc('session', { op: 'logout' });
-      if (!result.ok) toast(result.error || 'Could not sign out');
+      if (!result.ok) { splash.hide(); toast(result.error || 'Could not sign out'); }
       setTimeout(() => { power.leaving = false; }, 4000);
     }
   };
@@ -251,5 +289,5 @@
       document.head.append(cursors);
     }
   });
-  window.uraxCommon = { notifications, privacy, nsvc, esc, safe, wrong, checkInstaller, power };
+  window.uraxCommon = { notifications, privacy, nsvc, esc, safe, wrong, checkInstaller, power, splash };
 })();

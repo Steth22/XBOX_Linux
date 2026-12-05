@@ -8,6 +8,34 @@ if [ -r /usr/share/icons/Urax/index.theme ] && [ -r /usr/share/icons/Urax/cursor
       ;;
   esac
   if [ "$theme" = Urax ]; then
+    data_dir=${XDG_DATA_HOME:-$HOME/.local/share}
+    source=/usr/share/icons/Urax
+    local_theme=$data_dir/icons/Urax
+    if mkdir -p "$local_theme/cursors"; then
+      # KWin uses directional names on native window edges and corners.
+      [ -e "$local_theme/index.theme" ] || ln -s "$source/index.theme" "$local_theme/index.theme"
+      for file in "$source"/cursors/*; do
+        name=${file##*/}
+        [ -e "$local_theme/cursors/$name" ] || ln -sf "$file" "$local_theme/cursors/$name"
+      done
+      while read -r shape aliases; do
+        for name in $aliases; do
+          [ -e "$local_theme/cursors/$name" ] || ln -sf "$source/cursors/$shape" "$local_theme/cursors/$name"
+        done
+      done <<'EOF'
+default left_ptr arrow up-arrow
+ew-resize e-resize w-resize left_side right_side size_hor sb_h_double_arrow
+ns-resize n-resize s-resize top_side bottom_side size_ver sb_v_double_arrow
+nesw-resize ne-resize sw-resize top_right_corner bottom_left_corner size_bdiag fd_double_arrow
+nwse-resize nw-resize se-resize top_left_corner bottom_right_corner size_fdiag bd_double_arrow
+move all-resize all-scroll fleur
+not-allowed no-drop dnd-none dnd-no-drop
+context-menu context_menu
+copy dnd-copy
+alias dnd-link
+EOF
+      export XCURSOR_PATH="$data_dir/icons:${XCURSOR_PATH:-/usr/local/share/icons:/usr/share/icons:/usr/share/pixmaps}"
+    fi
     kwriteconfig6 --file kcminputrc --group Mouse --key cursorTheme Urax
   fi
   # Keep GTK apps consistent with the cursor selected for the Plasma session.

@@ -4,6 +4,23 @@
 (function () {
   if (!window.urax || window.urax.host !== 'uraxos') return;
   const U = window.urax;
+  const boot = $('#boot');
+  const bootArt = boot.querySelector('.s-boot');
+  let launchFade;
+  function showLaunch(label) {
+    clearTimeout(launchFade);
+    bootArt.classList.remove('ux-launch-fade');
+    $('#bs').textContent = label;
+    setS('boot');
+  }
+  function leaveLaunch() {
+    bootArt.classList.add('ux-launch-fade');
+    launchFade = setTimeout(() => bootArt.classList.remove('ux-launch-fade'), 380);
+  }
+  function powerTransition(label, action) {
+    showLaunch(label);
+    requestAnimationFrame(() => requestAnimationFrame(action));
+  }
   let accounts = [];
   // Real profiles only: no simulator state from localStorage, no sample "User1", and no
   // sample game art behind the welcome screen.
@@ -21,6 +38,9 @@
     '.ui .un{white-space:normal;max-width:220px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.15}' +
     '@keyframes uxbounce{0%{transform:translateX(0)}12%{transform:translateX(-22px)}26%{transform:translateX(17px)}40%{transform:translateX(-12px)}54%{transform:translateX(8px)}68%{transform:translateX(-4px)}82%{transform:translateX(2px)}100%{transform:translateX(0)}}' +
     '.uxbounce{display:inline-block;animation:uxbounce .9s cubic-bezier(.22,.61,.36,1);color:#ff8a8a}' +
+    '#boot .s-boot{position:absolute;inset:0;justify-content:center;background:#000}.s-boot .lg path{fill-opacity:1;stroke-opacity:0;animation:none}' +
+    '#boot .s-boot.ux-launch-fade{z-index:2;display:flex;pointer-events:none;animation:uxlaunchfade .38s ease-out forwards}' +
+    '@keyframes uxlaunchfade{to{opacity:0}}@media(prefers-reduced-motion:reduce){#boot .s-boot.ux-launch-fade{opacity:0;animation:none}}' +
     '</style>');
   // Controller button hints (the design showed keyboard keys only).
   const uh = document.querySelector('.s-users .uh');
@@ -136,8 +156,8 @@
   function qmOpen() {
     qmItems = [
       WINLOOK ? { t: 'Switch to Console', i: 'console', f() { setLook(false); } } : { t: 'Switch to PC', i: 'pc', f() { setLook(true); } },
-      { t: 'Shut down', i: 'off', f() { U.quit(); } },
-      { t: profilePasswordRequired ? 'Reboot' : 'Restart', i: 'restart', danger: profilePasswordRequired, f() { U.reboot(); } }];
+      { t: 'Shut down', i: 'off', f() { powerTransition('Shutting down…', () => U.quit()); } },
+      { t: profilePasswordRequired ? 'Reboot' : 'Restart', i: 'restart', danger: profilePasswordRequired, f() { powerTransition('Restarting…', () => U.reboot()); } }];
     qmAt = 0;
     qm.innerHTML = qmItems.map((x, i) => '<b data-i="' + i + '" class="' + (x.danger ? 'ux-reboot' : '') +
       '"><svg viewBox="0 0 24 24">' + ICO[x.i] + '</svg>' + x.t + '</b>').join('');
@@ -218,7 +238,9 @@
   }
 
   // A guest left over from a previous visit keeps nothing (plan 2.2).
-  U.svc('accounts', { op: 'guest_end' });
+  const guestCleanup = U.svc('accounts', { op: 'guest_end' }).catch(() => {});
+  const wallpaper = new Image();
+  wallpaper.src = 'file:///usr/share/uraxos/wallpapers/urax-default.png';
   let profilePasswordRequired = false;
   const ready = Promise.all([loadProfiles(), U.svc('accounts', { op: 'setup_info' }).then(r => {
     profilePasswordRequired = !!(r.ok && r.result && r.result.password_required);
@@ -279,9 +301,12 @@
     dgOpen({ t: 'Create your profile', x: (net ? net + '. ' : '') + 'The first profile is the administrator: it can install updates and manage other profiles.', btns: [
       { t: 'Continue', f() { dgClose(); setTimeout(openNew, 220); } }] });
   }
-  // A real greeter starts at the profile picker on every sign-out.
-  setS('users');
-  showUsers();
+  // Keep the launch art up until the profile service has answered.
+  showLaunch('Launching…');
+  ready.then(() => {
+    leaveLaunch();
+    showUsers();
+  }, () => { leaveLaunch(); _showUsers(); });
 
   // Profile pictures on the picker and the PIN screen.
   const photoUrl = p => "center/cover no-repeat url('file://" + p.split('/').map(encodeURIComponent).join('/') + "')";
@@ -422,8 +447,8 @@
       e.stopPropagation();
       dgOpen({ t: 'Power', list: true, btns: [
         { t: 'Switch to Console', f() { dgClose(); setLook(false); } },
-        { t: 'Shut down', f() { dgClose(); U.quit(); } },
-        { t: profilePasswordRequired ? 'Reboot' : 'Restart', danger: profilePasswordRequired, f() { dgClose(); U.reboot(); } },
+        { t: 'Shut down', f() { dgClose(); powerTransition('Shutting down…', () => U.quit()); } },
+        { t: profilePasswordRequired ? 'Reboot' : 'Restart', danger: profilePasswordRequired, f() { dgClose(); powerTransition('Restarting…', () => U.reboot()); } },
         { t: 'Cancel', dn: 1, f() { dgClose(); } }] });
     };
     document.getElementById('wnet').onclick = e => { e.stopPropagation(); netStep(); };
@@ -538,23 +563,21 @@
       return;
     }
     signingIn = true;
+    showLaunch('Launching…');
     try {
       let name = u.user;
       if (u.guest) {
+        await guestCleanup;
         const guest = await U.svc('accounts', { op: 'guest_start' });
         if (!guest.ok) throw new Error(guest.error || 'Guest is unavailable');
         name = guest.result.user;
       }
       const result = await U.svc('session', { op: 'login', user: name, password: password || '' });
       if (!result.ok) throw new Error(result.error || 'Try signing in again.');
-      // The real session shows the welcome. Keep the greeter in its boot layer
-      // until greetd closes it, without starting the simulator's Home screen.
-      $('#hit').textContent = 'Signing in…';
-      $('#hav').textContent = ini(u);
-      $('#hav').style.background = avBg(u.c || AVC[0]);
-      setS('hi');
+      // greetd closes this surface when the real session takes over.
     } catch (error) {
       signingIn = false;
+      leaveLaunch();
       showUsers();
       dgOpen({ t: 'Could not sign in', x: esc2(error.message || 'Try signing in again.'), btns: [{ t: 'Back', f: dgClose }] });
     }

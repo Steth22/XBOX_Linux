@@ -98,7 +98,7 @@
   const css = document.createElement('style');
   css.textContent =
     '#boot,#pcxf,#pcur,#pcalt,#kb,#fw,#rest{display:none!important}' +
-    '#stage>*:not(#pc):not(#toast):not(#dg):not(#nwrap){display:none!important}' +
+    '#stage>*:not(#pc):not(#toast):not(#dg):not(#nwrap):not(.ux-transition){display:none!important}' +
     (SURF === 'bar'
       ? 'html,body,#fit,#stage,#pc{background:transparent!important}#pcwall,#pcicons,#pcwins,#pcsnap{display:none!important}'
       : '#pctb,#pcstart,#pcfly,#pctv,#pclock,#pcnight{display:none!important}');
@@ -384,7 +384,7 @@
     const vis = el => el && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden';
     const box = el => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; };
     setInterval(() => {
-      const full = pcStart || pcFly || (window.uxFlyOpen && window.uxFlyOpen()) || vis($('#pcctx')) || (typeof dgOn !== 'undefined' && dgOn) ||
+      const full = pcStart || pcFly || window.uraxCommon.splash.active || (window.uxFlyOpen && window.uxFlyOpen()) || vis($('#pcctx')) || (typeof dgOn !== 'undefined' && dgOn) ||
         $('#pclock').classList.contains('on') || $('#pctv').classList.contains('on');
       let rects;
       if (full) rects = [{ x: 0, y: 0, w: innerWidth, h: innerHeight }];

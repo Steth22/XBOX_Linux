@@ -147,6 +147,32 @@ def store_json(path, data):
     os.replace(temp, path)
 
 
+def prepare_quiet_console():
+    files = {
+        'etc/systemd/system.conf.d/80-uraxos-console.conf': '[Manager]\nShowStatus=no\n',
+        'etc/sysctl.d/80-uraxos-console.conf': '# Keep kernel diagnostics in the ring buffer.\nkernel.printk = 3 4 1 7\n',
+    }
+    for relative, contents in files.items():
+        path = ROOT / relative
+        try:
+            if path.read_text() == contents:
+                continue
+        except FileNotFoundError:
+            pass
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, name = tempfile.mkstemp(prefix='.urax-console-', dir=path.parent)
+        pending = Path(name)
+        try:
+            with os.fdopen(fd, 'w') as output:
+                output.write(contents)
+                os.fchmod(output.fileno(), 0o644)
+                output.flush()
+                os.fsync(output.fileno())
+            pending.replace(path)
+        finally:
+            pending.unlink(missing_ok=True)
+
+
 def report_progress(phase, done, total, paused=False):
     with contextlib.suppress(OSError):
         store_json(PROGRESS, {'pid': os.getpid(), 'phase': phase, 'done': done, 'paused': paused,
@@ -293,17 +319,21 @@ def apply(data, changed):
 
 
 def brave_status():
+    from svc._flatpak_progress import brave_unit
+
     installed = subprocess.run(['flatpak', 'info', '--system', 'com.brave.Browser'],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4).returncode == 0
     unit_states = subprocess.run(['systemctl', 'show', '--property=ActiveState', '--value', *BRAVE_UNITS],
                                  capture_output=True, text=True, timeout=4).stdout.split()
-    running = not installed and any(state in ('active', 'activating', 'reloading') for state in unit_states)
+    running = bool(brave_unit()) or (not installed and 'activating' in unit_states)
     return {'installed': installed, 'running': running, 'paused': BRAVE_PAUSED.exists()}
 
 
 def change_brave_installation(action):
-    status = brave_status()
+    from svc._flatpak_progress import SYSTEM_SLICE, brave_unit
+
     if action == 'brave-install':
+        status = brave_status()
         BRAVE_PAUSED.unlink(missing_ok=True)
         if not status['installed'] and not status['running']:
             subprocess.run(['systemd-run', '--unit=urax-brave-install', '--collect', '--no-block',
@@ -312,19 +342,19 @@ def change_brave_installation(action):
             status['running'] = True
         status['paused'] = False
         return status
-    units = [unit for unit in BRAVE_UNITS if subprocess.run(['systemctl', 'is-active', '--quiet', unit],
-                                                           timeout=4).returncode == 0]
+    unit = brave_unit()
     if action == 'brave-cancel':
         BRAVE_PAUSED.parent.mkdir(parents=True, exist_ok=True)
         BRAVE_PAUSED.touch()
-        if units:
-            subprocess.run(['systemctl', 'stop', *units], capture_output=True, timeout=30, check=True)
+        if unit:
+            with contextlib.suppress(FileNotFoundError):
+                (SYSTEM_SLICE / unit / 'cgroup.freeze').write_text('0')
+            subprocess.run(['systemctl', 'stop', unit], capture_output=True, timeout=30, check=True)
         return brave_status()
-    if not status['running'] or not units:
+    if unit is None:
         raise ValueError('Brave is no longer downloading')
-    command = 'freeze' if action == 'brave-pause' else 'thaw'
-    subprocess.run(['systemctl', command, *units], capture_output=True, timeout=12, check=True)
-    return status
+    (SYSTEM_SLICE / unit / 'cgroup.freeze').write_text('1' if action == 'brave-pause' else '0')
+    return brave_status()
 
 
 def main(action):
@@ -354,12 +384,16 @@ def main(action):
             fcntl.flock(lock, fcntl.LOCK_EX)
             recover()
         if action == 'recover':
+            with contextlib.suppress(OSError):
+                prepare_quiet_console()
             return {}
         if action == 'restart':
             result = subprocess.run(['systemctl', 'show', '--property=LoadState', '--value', 'soft-reboot.target'],
                                     capture_output=True, text=True, timeout=10, check=True)
             if result.stdout.strip() != 'loaded':
                 raise ValueError('Restart inside UraxOS is unavailable on this installation')
+            with contextlib.suppress(OSError):
+                prepare_quiet_console()
             subprocess.run(['systemctl', 'soft-reboot'], timeout=15, check=True)
             return {}
         data = manifest()
