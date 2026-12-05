@@ -50,6 +50,34 @@ urax_growth_rollback() {
     urax_growth_ext4_fits_base && truncate -s "$grow_base" "$grow_image" && sync && urax_growth_map
 }
 
+urax_growth_append() {
+    # Keep the framebuffer renderer off the data path. Write directly to the
+    # image in large blocks and let the UI sample its size independently.
+    (
+        grow_batch=$((grow_need / 4194304))
+        grow_tail=$(((grow_need % 4194304) / 4096))
+        if [ "$grow_batch" -gt 0 ]; then
+            dd if=/dev/zero bs=4194304 count="$grow_batch" 2>"${URAX_GROWTH_LOG:-/dev/kmsg}" || exit 1
+        fi
+        if [ "$grow_tail" -gt 0 ]; then
+            dd if=/dev/zero bs=4096 count="$grow_tail" 2>"${URAX_GROWTH_LOG:-/dev/kmsg}" || exit 1
+        fi
+    ) >> "$grow_image" &
+    grow_writer=$!
+    grow_prev=-1
+    while kill -0 "$grow_writer" 2>/dev/null; do
+        grow_written=$(stat -c %s "$grow_image") || break
+        grow_percent=$(((grow_written - grow_base) * 100 / (grow_target - grow_base)))
+        [ "$grow_percent" -lt 100 ] || grow_percent=99
+        if [ "$grow_percent" != "$grow_prev" ]; then
+            ui_step "$grow_percent" "Adding storage to UraxOS..."
+            grow_prev=$grow_percent
+        fi
+        sleep 2
+    done
+    wait "$grow_writer"
+}
+
 urax_growth_apply() {
     grow_size=$(stat -c %s "$grow_image") || return 1
     [ "$grow_size" -ge "$grow_base" ] && [ "$grow_size" -le "$grow_target" ] || return 1
@@ -69,14 +97,21 @@ urax_growth_apply() {
             grow_result=space
         else
             msg "hdd: allocating $((grow_need / 1048576)) MB for UraxOS"
-            head -c "$grow_need" /dev/zero | ui_progress 0 100 "$grow_need" "Adding storage to UraxOS..." >> "$grow_image"
+            if urax_growth_append; then
+                grow_written_ok=1
+            else
+                grow_written_ok=0
+            fi
+            ui_busy "Verifying added storage..."
             sync
-            if [ "$(stat -c %s "$grow_image")" = "$grow_target" ] && urax_growth_map; then
+            if [ "$grow_written_ok" = 1 ] && [ "$(stat -c %s "$grow_image")" = "$grow_target" ] && urax_growth_map; then
                 grow_result=ready
             else
+                ui_busy_end
                 urax_growth_rollback || return 1
                 grow_result=write
             fi
+            ui_busy_end
         fi
     fi
     rm -f "$grow_journal" && sync
