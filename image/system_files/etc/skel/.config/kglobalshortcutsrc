@@ -39,6 +39,15 @@ _launch=Meta+H
 
 [kwin]
 Overview=Meta+Tab,Meta+W,Toggle Overview
+Show Desktop=Meta+D,Meta+D,Peek at Desktop
+Switch One Desktop to the Left=Meta+Ctrl+Left,Meta+Ctrl+Left,Switch One Desktop to the Left
+Switch One Desktop to the Right=Meta+Ctrl+Right,Meta+Ctrl+Right,Switch One Desktop to the Right
+Window Maximize=Meta+Up,Meta+PgUp,Maximize Window
+Window Minimize=Meta+Down,Meta+PgDown,Minimize Window
+Window Quick Tile Left=Meta+Left,Meta+Left,Quick Tile Window to the Left
+Window Quick Tile Right=Meta+Right,Meta+Right,Quick Tile Window to the Right
+Window to Next Screen=Meta+Shift+Right,Meta+Shift+Right,Window to Next Screen
+Window to Previous Screen=Meta+Shift+Left,Meta+Shift+Left,Window to Previous Screen
 
 [services][urax-ocr.desktop]
 _launch=Meta+Shift+T
@@ -62,3 +71,12 @@ _launch=Alt+F1
 [ksmserver]
 Lock Session=none,Meta+L	Screensaver,Lock Session
 
+
+[org_kde_powerdevil]
+_k_friendly_name=Power Management
+
+[kded5]
+
+[org.kde.kscreen.desktop]
+_k_friendly_name=KScreen
+ShowOSD=Meta+P,Display,Show KScreen OSD
