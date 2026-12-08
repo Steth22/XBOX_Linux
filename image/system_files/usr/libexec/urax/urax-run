@@ -19,10 +19,37 @@ get() {  # get KEY DEFAULT
 novk=0
 [ "$(cat "${XDG_RUNTIME_DIR:-/tmp}/urax-vulkan" 2>/dev/null)" = none ] && { novk=1; export PROTON_USE_WINED3D=1; }
 
-[ -f "$PROFILE" ] || exec "$@"
+# A Windows game (Proton) that ends with an error within seconds usually could not start its
+# graphics: say so once and point at the per-game switch (Game settings > Windows graphics).
+d3d=Auto
+run_game() {
+  local start rc
+  start=$(date +%s)
+  "$@"
+  rc=$?
+  if [ "$rc" -ne 0 ] && [ -n "${STEAM_COMPAT_DATA_PATH:-}" ] && [ $(( $(date +%s) - start )) -lt 20 ]; then
+    local log="$HOME/.local/state/uraxos/games.log" tip
+    mkdir -p "${log%/*}"
+    echo "$(date '+%F %T') ${APPID:-?} exited $rc after $(( $(date +%s) - start ))s (graphics: $d3d, vulkan: $novk)" >> "$log"
+    case "$d3d" in
+      WineD3D*) tip='Try Game settings > Compatibility layer: Proton-GE.' ;;
+      *) tip='Try Game settings > Windows graphics: WineD3D (OpenGL).' ;;
+    esac
+    command -v notify-send >/dev/null && notify-send -a UraxOS -i dialog-warning 'The game closed right after starting' "$tip" 2>/dev/null
+  fi
+  return "$rc"
+}
+
+[ -f "$PROFILE" ] || { run_game "$@"; exit $?; }
 
 perf=$(get perf Balanced); fps=$(get fps 'No limit'); overlay=$(get overlay Off)
 res=$(get res Auto); fsr=$(get fsr Off); fg=$(get fg Off)
+d3d=$(get d3d Auto)
+# Windows graphics for this game: DXVK (Direct3D over Vulkan) or WineD3D (over OpenGL).
+case "$d3d" in
+  DXVK*) unset PROTON_USE_WINED3D ;;
+  WineD3D*) export PROTON_USE_WINED3D=1 ;;
+esac
 
 # Performance mode for this game only (tuned-ppd / power-profiles-daemon over D-Bus).
 PPD=(net.hadess.PowerProfiles /net/hadess/PowerProfiles net.hadess.PowerProfiles ActiveProfile)
@@ -79,8 +106,8 @@ EOF
   [ "$w" -gt 0 ] && gs+=(-w "$w" -h "$h")
   [ "$fsr" = "On" ] && gs+=(-F fsr)
   [ "$fps" != "No limit" ] && gs+=(-r "$fps")
-  "${gs[@]}" -- "${wrap[@]}" "$@"
+  run_game "${gs[@]}" -- "${wrap[@]}" "$@"
   exit $?
 fi
 
-"${wrap[@]}" "$@"
+run_game "${wrap[@]}" "$@"

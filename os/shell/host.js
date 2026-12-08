@@ -1207,10 +1207,11 @@
   setTimeout(() => loadFriends(), 5000);
 
   // 17) Per-game settings (App Library > Game settings), applied by urax-run at launch.
-  LCFG.push(['overlay', 'Performance overlay', ['Off', 'FPS', 'Full']],
+  LCFG.push(['d3d', 'Windows graphics', ['Auto', 'DXVK (Vulkan)', 'WineD3D (OpenGL)']],
+    ['overlay', 'Performance overlay', ['Off', 'FPS', 'Full']],
     ['fsr', 'FSR upscaling', ['Off', 'On']],
     ['fg', 'Frame generation', ['Off', '2x', '3x']]);
-  const GDEF = { pad: 'Default', perf: 'Balanced', res: 'Auto', fps: 'No limit', proton: 'Proton (official)', overlay: 'Off', fsr: 'Off', fg: 'Off' };
+  const GDEF = { pad: 'Default', perf: 'Balanced', res: 'Auto', fps: 'No limit', proton: 'Proton (official)', d3d: 'Auto', overlay: 'Off', fsr: 'Off', fg: 'Off' };
   const gid = it => it.sid || it.key || it.n;
   let GCAPS = null;
   setTimeout(() => U.svc('games', { op: 'caps' }).then(r => { if (r.ok) GCAPS = r.result; }).catch(() => {}), 6000);

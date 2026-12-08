@@ -19,7 +19,7 @@ from pathlib import Path
 HOME = Path.home()
 DIR = HOME / '.config' / 'uraxos' / 'games'
 STEAM = next((p for p in (HOME / '.local/share/Steam', HOME / '.steam/steam') if (p / 'config').exists()), None)
-KEYS = {'pad', 'perf', 'res', 'fps', 'proton', 'overlay', 'fsr', 'fg'}
+KEYS = {'pad', 'perf', 'res', 'fps', 'proton', 'd3d', 'overlay', 'fsr', 'fg'}
 LAUNCH = '/usr/libexec/urax/urax-run %command%'
 OLD_LAUNCH = re.compile(r'(?<![/\w-])urax-run(?=\s)')
 PROTON = {'Proton (official)': '', 'Proton-GE': 'GE-Proton', 'Native': 'native'}
