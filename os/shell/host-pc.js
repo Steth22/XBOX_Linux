@@ -510,7 +510,8 @@
     fly.className = 'uxp uxw';
     fly.style.cssText = 'right:12px;bottom:76px;max-height:calc(100% - 100px);overflow:auto;display:none';
     $('#pc').appendChild(fly);
-    window.uxFlyOpen = () => fly.style.display !== 'none';
+    const flyPrev = window.uxFlyOpen;
+    window.uxFlyOpen = () => (flyPrev && flyPrev()) || getComputedStyle(fly).display !== 'none';
     let flyKind = null;
     const flyShow = (kind, html) => { flyKind = kind; fly.innerHTML = html; fly.style.display = 'block'; };
     const flyHide = () => { flyKind = null; fly.style.display = 'none'; };
@@ -870,9 +871,12 @@
     const pop = document.createElement('div');
     pop.id = 'uxtbp';
     pop.className = 'uxp uxw';
+    // Hidden by the stylesheet only, the inline display was '' and read as "open": the bar
+    // kept the whole screen and every click on a window landed on the bar instead.
+    pop.style.display = 'none';
     $('#pc').appendChild(pop);
     const prevOpen = window.uxFlyOpen;
-    window.uxFlyOpen = () => (prevOpen && prevOpen()) || pop.style.display !== 'none';
+    window.uxFlyOpen = () => (prevOpen && prevOpen()) || getComputedStyle(pop).display !== 'none';
     let popKind = null, STAT = null, TASKS = [];
     const LAUNCH = new Map();  // apps opening: id -> {name, since, wins}
     // Keep the taskbar clear of the buttons when tasks are left-aligned.

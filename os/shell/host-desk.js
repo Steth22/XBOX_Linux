@@ -13,7 +13,7 @@
   const show = (k, html, pos) => { kind = k; panel.innerHTML = html; panel.style.cssText = pos; panel.className = 'uxp'; panel.style.display = 'block'; };
   const hide = () => { kind = null; panel.style.display = 'none'; };
   const prevOpen = window.uxFlyOpen;
-  window.uxFlyOpen = () => (prevOpen && prevOpen()) || panel.style.display !== 'none';
+  window.uxFlyOpen = () => (prevOpen && prevOpen()) || getComputedStyle(panel).display !== 'none';
   document.addEventListener('click', e => { if (kind && !panel.contains(e.target)) hide(); });
   document.addEventListener('keydown', e => { if (kind && e.key === 'Escape') hide(); });
 
