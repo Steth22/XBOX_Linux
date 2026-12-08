@@ -1,0 +1,75 @@
+#!/usr/bin/python3
+"""urax-memguard: watch this profile's memory use (started with the Plasma session).
+
+Every minute: stop a UraxOS helper (svc/*) that grew past 400 MB (a stuck or leaking helper),
+and every 10 minutes write the largest processes and how much each grew since the previous
+record to ~/.local/state/uraxos/memory.log (last 1000 lines), so a process whose memory keeps
+rising can be named from the log (Settings > Developer, or over FTP).
+"""
+import os
+import signal
+import time
+from pathlib import Path
+
+LOG = Path.home() / '.local/state/uraxos/memory.log'
+PAGE = os.sysconf('SC_PAGE_SIZE')
+ME = os.getuid()
+HELPER_LIMIT = 400 * 1024 * 1024
+
+
+def processes():
+    for pid in os.listdir('/proc'):
+        if not pid.isdigit():
+            continue
+        try:
+            if os.stat(f'/proc/{pid}').st_uid != ME:
+                continue
+            rss = int(Path(f'/proc/{pid}/statm').read_text().split()[1]) * PAGE
+            cmd = Path(f'/proc/{pid}/cmdline').read_bytes().split(b'\0')
+        except (OSError, ValueError, IndexError):
+            continue
+        args = [a.decode(errors='replace') for a in cmd if a]
+        if not args:
+            continue
+        name = os.path.basename(args[0])
+        if name.startswith('python') and len(args) > 1:
+            name = os.path.basename(args[1])
+        yield int(pid), name, args, rss
+
+
+def write(lines):
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        old = LOG.read_text().splitlines()[-1000 + len(lines):]
+    except OSError:
+        old = []
+    LOG.write_text('\n'.join(old + lines) + '\n')
+
+
+def main():
+    os.nice(15)
+    before = {}
+    tick = 0
+    while True:
+        procs = list(processes())
+        for pid, name, args, rss in procs:
+            if rss > HELPER_LIMIT and any(a.startswith('/usr/libexec/urax/svc/') for a in args[:2]):
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                    write([time.strftime('%F %T') + f' stopped helper {name} (pid {pid}) at {rss >> 20} MB'])
+                except OSError:
+                    pass
+        if tick % 10 == 0:
+            now = {}
+            for pid, name, args, rss in procs:
+                now[name] = now.get(name, 0) + rss
+            top = sorted(now.items(), key=lambda x: -x[1])[:8]
+            stamp = time.strftime('%F %T')
+            write([f'{stamp} {name} {rss >> 20} MB ({(rss - before.get(name, rss)) >> 20:+d})' for name, rss in top])
+            before = now
+        tick += 1
+        time.sleep(60)
+
+
+if __name__ == '__main__':
+    main()

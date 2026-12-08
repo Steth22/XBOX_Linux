@@ -69,9 +69,12 @@
     subscribeStarted = true;
     (async function loop() {
       let delay = 500;
+      const started = Date.now();
       try {
         const reply = await nsvc('subscribe', notificationVersion);
-        if (reply.ok) { applyNotifications(reply.result); delay = 0; }
+        // A long poll that answers at once (nothing new to wait for) must not turn into a
+        // loop that starts a helper process back to back.
+        if (reply.ok) { applyNotifications(reply.result); delay = Date.now() - started < 400 ? 1000 : 0; }
       } catch (_) { delay = 2000; }
       setTimeout(loop, delay);
     })();

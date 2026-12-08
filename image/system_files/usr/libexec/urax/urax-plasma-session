@@ -83,4 +83,7 @@ if [ -z "$(kreadconfig6 --file kxkbrc --group Layout --key LayoutList 2>/dev/nul
   kwriteconfig6 --file kxkbrc --group Layout --key ResetOldOptions true
   kwriteconfig6 --file kxkbrc --group Layout --key Options grp:alt_shift_toggle
 fi
+# Memory watch for this profile (one per profile, also across sign-ins).
+pkill -u "$(id -u)" -f '^/usr/bin/python3 /usr/libexec/urax/urax-memguard' 2>/dev/null
+[ -x /usr/libexec/urax/urax-memguard ] && setsid /usr/libexec/urax/urax-memguard >/dev/null 2>&1 < /dev/null &
 exec /usr/bin/startplasma-wayland
