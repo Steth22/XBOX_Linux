@@ -130,8 +130,11 @@ def console_apps(on: bool) -> dict:
     rules = [r for r in read.split(',') if r and r != RULE]
     if on:
         for key, value in (('Description', 'UraxOS: apps started from Console Mode open full screen'),
-                           ('types', '1'), ('fullscreen', 'true'), ('fullscreenrule', '3'),
-                           ('noborder', 'true'), ('noborderrule', '3')):
+                           # Never the UraxOS shell's own surfaces (console, PC desktop, taskbar).
+                           ('wmclass', '^(?!uraxos-shell$).*$'), ('wmclassmatch', '3'), ('wmclasscomplete', 'false'),
+                           # "Apply initially": the app opens full screen, and nothing stays forced afterwards.
+                           ('types', '1'), ('fullscreen', 'true'), ('fullscreenrule', '2'),
+                           ('noborder', 'true'), ('noborderrule', '2')):
             kwin_rules(['--group', RULE, '--key', key, value])
         rules.append(RULE)
     kwin_rules(['--group', 'General', '--key', 'rules', ','.join(rules)])

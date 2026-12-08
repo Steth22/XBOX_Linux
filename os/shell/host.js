@@ -199,6 +199,8 @@
     const steamGame = exec.match(/^steam (steam:\/\/rungameid\/\d+)$/);
     toast('Starting ' + name + '…');
     consoleApps(true);
+    // Only windows that open soon after this launch are made full screen; then the rule is off again.
+    clearTimeout(run.off); run.off = setTimeout(() => consoleApps(false), 60000);
     U.launch(steamGame && steamClient ? steamClient.game + ' ' + steamGame[1] : exec);
   };
   const _launch = launch;

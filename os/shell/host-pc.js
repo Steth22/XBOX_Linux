@@ -915,7 +915,9 @@
   }
 
   // Start PC Mode only after every override is in place.
-  pcOpen();
+  // PC Mode never keeps the Console Mode full-screen rule (it may be left on if the console was closed).
+U.svc('session', { op: 'console-apps', on: false });
+pcOpen();
   if (SURF === 'bar') U.svc('accounts', { op: 'set_mode', mode: 'pc' });  // sign-in screen: Windows style next time
   const xf = document.getElementById('pcxf');
   if (xf) xf.className = '';
