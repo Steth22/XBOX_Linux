@@ -421,7 +421,17 @@
         document.querySelectorAll('#nwrap > *').forEach(n => { if (vis(n)) rects.push(box(n)); });
       }
       const key = JSON.stringify(rects.map(r => [r.x, r.y, r.w, r.h].map(Math.round)));
-      if (key !== last) { last = key; U.setInput(rects); }
+      if (key !== last) {
+        last = key;
+        U.setInput(rects);
+        // Gauge: the whole screen taking clicks hides every window below from the mouse.
+        if (full) {
+          const why = [pcStart && 'start', pcFly && 'flyout', window.uraxCommon.splash.active && 'splash', window.uxFlyOpen && window.uxFlyOpen() && 'fly2',
+            vis($('#pcctx')) && 'menu', typeof dgOn !== 'undefined' && dgOn && 'dialog', $('#pclock').classList.contains('on') && 'lock',
+            $('#pctv').classList.contains('on') && 'taskview'].filter(Boolean).join(',');
+          console.warn('[urax-slow] bar takes the whole screen: ' + why);
+        } else console.warn('[urax-slow] bar takes the taskbar only');
+      }
     };
     // The polling alone was late or stopped (Chromium slows timers of pages it thinks are
     // covered), and until the clickable area was updated a click on a just-opened menu or

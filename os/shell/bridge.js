@@ -9,7 +9,7 @@
     return new Promise(res => {
       const id = ++seq;
       const t0 = performance.now(), op = (req && req.op) || '';
-      pending.set(id, r => { const ms = performance.now() - t0; if (ms > 4000) slow('svc ' + name + ' ' + op, ms); res(r); });
+      pending.set(id, r => { const ms = performance.now() - t0; if (ms > 4000 && !(name === 'notify' && op === 'subscribe')) slow('svc ' + name + ' ' + op, ms); res(r); });
       call('svc', [id, name, JSON.stringify(req || {})]);
     });
   }
@@ -32,6 +32,16 @@
     const done = r => { const ms = performance.now() - t0; if (ms > 700 && m !== 'svc' && m !== 'call') slow(m, ms); if (cb) cb(r); };
     if (api) api[m](...args, done); else q.push([m, args, done]);
   }
+  // Where clicks land (one line a second at most): tells "the page is stuck" apart from
+  // "another surface took the click".
+  let lastClick = 0;
+  addEventListener('pointerdown', e => {
+    const now = performance.now();
+    if (now - lastClick < 1000) return;
+    lastClick = now;
+    const t = e.target || {};
+    console.warn('[urax-slow] ' + where() + ' click ' + (t.tagName || '') + '.' + String(t.className || '').split(' ')[0] + ' @' + Math.round(e.clientX) + ',' + Math.round(e.clientY));
+  }, true);
   (function () {
     let last = performance.now();
     setInterval(() => {
