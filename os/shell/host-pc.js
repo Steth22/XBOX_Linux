@@ -923,3 +923,13 @@ pcOpen();
   if (xf) xf.className = '';
   refresh();
 })();
+
+// Alt+F4 on the desktop or taskbar does nothing (a slip must never shut down or end the
+// session; quitting the shell here used to take the whole PS4 down).
+(function () {
+  const U = window.urax;
+  if (!U || !U.onAltF4) return;
+  U.onAltF4(() => {
+    if (typeof pcOn !== 'undefined' && pcOn && typeof pcAct !== 'undefined' && pcAct && typeof pcCloseWin === 'function') pcCloseWin(pcAct);
+  });
+})();
