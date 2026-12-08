@@ -58,6 +58,11 @@ if [ "$(cat /etc/uraxos/platform 2>/dev/null)" = ps4 ]; then
   kwriteconfig6 --file kwinrc --group Plugins --key contrastEnabled false
   kwriteconfig6 --file baloofilerc --group 'Basic Settings' --key 'Indexing-Enabled' false
   export mesa_glthread=true
+  # Games showed black horizontal bands and stale blocks (Minecraft's title screen most of all):
+  # buffers handed out without being cleared, and copies done by the PS4 GPU's DMA engine, which
+  # is unreliable on this old GPU family. Clear new GPU memory and copy with the 3D engine.
+  export radeonsi_zerovram=true
+  export AMD_DEBUG="${AMD_DEBUG:+$AMD_DEBUG,}nodma"
   # Background helpers that slow sign-in and eat memory on the PS4: the store's update
   # notifier (UraxOS updates itself), phone pairing, the welcome tour and calendar reminders
   # (which start a whole database server).
