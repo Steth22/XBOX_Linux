@@ -453,6 +453,10 @@ def system_report():
         ('Steam', ['sh', '-c', 'command -v steam; ls "$HOME/.local/share/Steam/compatibilitytools.d" 2>/dev/null; '
                                'ls "$HOME/.local/share/Steam/steamapps/common" 2>/dev/null | head -n 40']),
         ('Apps (Flatpak)', ['flatpak', 'list', '--app', '--columns=application,version,installation']),
+        ('Games: sign-in Vulkan check, quick exits, Windows apps', ['sh', '-c',
+            'echo "vulkan: $(cat "${XDG_RUNTIME_DIR:-/tmp}/urax-vulkan" 2>/dev/null || echo not checked)"; '
+            'command -v umu-run; tail -n 20 "$HOME/.local/state/uraxos/games.log" 2>/dev/null; '
+            'for f in "$HOME"/.local/share/urax-apps/windows/*/runner; do [ -f "$f" ] && echo "$f: $(cat "$f")"; done']),
     ]
     blocks = []
     for title, command in steps:

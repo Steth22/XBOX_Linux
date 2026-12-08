@@ -175,7 +175,7 @@ def check(p: Path) -> dict:
     if ext == 'exe':
         if not windows_executable(p):
             raise NotInstallable('This is not a supported x86 or x64 Windows executable')
-        if not shutil.which('wine') and not shutil.which('flatpak'):
+        if not shutil.which('umu-run') and not shutil.which('wine') and not shutil.which('flatpak'):
             raise NotInstallable('Windows programs need Wine, which this system cannot get')
         return {'how': 'wine', 'name': ' '.join(p.stem.split()) or 'Windows app'}
     if ext in NOT_APPS:
@@ -500,6 +500,35 @@ def wine_environment(prefix: Path) -> dict:
     return dict(os.environ, WINEPREFIX=str(prefix), WINEDLLOVERRIDES='winemenubuilder.exe=d')
 
 
+# Proton outside Steam (umu-run): Direct3D 9-12 through DXVK / VKD3D like Steam games, which
+# plain Wine lacks. Used for new installs when umu-run exists; an app keeps the runner that
+# installed it (a prefix made by one Wine build is not moved to another).
+def proton_path() -> str:
+    """A Proton already on this profile (no download), else 'GE-Proton' (umu fetches it once)."""
+    steam = HOME / '.local/share/Steam'
+    num = lambda p: [int(n) for n in re.findall(r'\d+', p.name)]
+    for found in (sorted((steam / 'compatibilitytools.d').glob('GE-Proton*'), key=num),
+                  sorted((p for p in (steam / 'steamapps/common').glob('Proton *') if p.name[7:8].isdigit()), key=num),
+                  list((steam / 'steamapps/common').glob('Proton - Experimental'))):
+        good = [p for p in found if (p / 'proton').is_file()]
+        if good:
+            return str(good[-1])
+    return 'GE-Proton'
+
+
+def runner_of(folder: Path) -> str:
+    try:
+        return (folder / 'runner').read_text().strip()
+    except OSError:
+        return 'wine'
+
+
+def proton_environment(prefix: Path) -> dict:
+    env = wine_environment(prefix)
+    env.update(GAMEID='umu-default', PROTONPATH=proton_path(), STORE='none')
+    return env
+
+
 def install_windows(job: Path, installer: Path):
     import fcntl
 
@@ -511,10 +540,20 @@ def install_windows(job: Path, installer: Path):
     prefix = folder / 'prefix'
     with (folder / 'lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        ensure_wine(job, ' '.join(installer.stem.split()) or 'Windows app')
-        log(job, name=' '.join(installer.stem.split()) or 'Windows app', pct=15)
-        result = subprocess.run(wine(prefix, 'start', '/wait', '/unix', str(installer.resolve())),
-                                cwd=installer.parent, env=wine_environment(prefix), timeout=3600)
+        app = ' '.join(installer.stem.split()) or 'Windows app'
+        # A new app runs on Proton when umu-run exists; one installed before keeps its runner.
+        runner = runner_of(folder) if prefix.exists() else ('proton' if shutil.which('umu-run') else 'wine')
+        if runner == 'proton':
+            env = proton_environment(prefix)
+            first = env['PROTONPATH'] == 'GE-Proton'
+            log(job, name=f'{app}: getting Proton first (only once, about 1 GB)' if first else app, pct=5 if first else 15)
+            command = ['umu-run', 'start', '/wait', '/unix', str(installer.resolve())]
+        else:
+            ensure_wine(job, app)
+            log(job, name=app, pct=15)
+            env, command = wine_environment(prefix), wine(prefix, 'start', '/wait', '/unix', str(installer.resolve()))
+        (folder / 'runner').write_text(runner)
+        result = subprocess.run(command, cwd=installer.parent, env=env, timeout=7200)
         if result.returncode:
             raise NotInstallable(f'The Windows installer exited with code {result.returncode}')
 
@@ -552,8 +591,12 @@ def launch_windows(key: str, link_key: str):
     launch = (drive / json.loads((folder / f'{link_key}.json').read_text())).resolve()
     if not launch.is_relative_to(drive) or launch.suffix.lower() != '.lnk' or not launch.is_file():
         raise SystemExit(1)
-    command = wine(prefix, 'start', '/unix', str(launch))
-    os.execvpe(command[0], command, wine_environment(prefix))
+    if runner_of(folder) == 'proton' and shutil.which('umu-run'):
+        # No /wait here: Proton returns an error code for "start /wait" on a shortcut.
+        command, env = ['umu-run', 'start', '/unix', str(launch)], proton_environment(prefix)
+    else:
+        command, env = wine(prefix, 'start', '/unix', str(launch)), wine_environment(prefix)
+    os.execvpe(command[0], command, env)
 
 
 QUARANTINE = HOME / '.local/share/uraxos/quarantine'
