@@ -63,6 +63,10 @@ if [ "$(cat /etc/uraxos/platform 2>/dev/null)" = ps4 ]; then
   # is unreliable on this old GPU family. Clear new GPU memory and copy with the 3D engine.
   export radeonsi_zerovram=true
   export AMD_DEBUG="${AMD_DEBUG:+$AMD_DEBUG,}nodma"
+  # A full-screen game's frames went straight to the screen (direct scanout), sometimes before
+  # the PS4 GPU had finished drawing them: half-drawn frames looked like black bands. KWin now
+  # always composes them (a finished copy is shown; costs very little on a 1080p screen).
+  export KWIN_DRM_NO_DIRECT_SCANOUT=1
   # Minecraft (Prism Launcher): Zink (OpenGL over Vulkan) showed a black screen on the PS4, so
   # it is undone. Test instead: no OpenGL worker thread for Minecraft only (black bands could be
   # frames shown before the worker finished them).

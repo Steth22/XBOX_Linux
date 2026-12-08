@@ -357,6 +357,33 @@ int main(int argc, char *argv[]) {
     views << view;
   }
 
+  // A surface hidden for a while (the console behind a game, the taskbar during a full-screen
+  // game) is frozen: its timers and polling stop and the game gets the PS4's few CPU cores.
+  // Shown again, it continues where it was. Chromium only freezes pages that are not visible.
+  auto freezeWhenHidden = [](ShellView *v) {
+    auto *t = new QTimer(v);
+    t->setSingleShot(true);
+    t->setInterval(10000);
+    QObject::connect(t, &QTimer::timeout, v, [v] {
+      if (!v->isVisible() && v->page()->lifecycleState() == QWebEnginePage::LifecycleState::Active)
+        v->page()->setLifecycleState(QWebEnginePage::LifecycleState::Frozen);
+    });
+    v->winId();
+    QObject::connect(v->windowHandle(), &QWindow::visibleChanged, v, [v, t](bool shown) {
+      if (shown) {
+        t->stop();
+        if (v->page()->lifecycleState() != QWebEnginePage::LifecycleState::Active)
+          v->page()->setLifecycleState(QWebEnginePage::LifecycleState::Active);
+      } else t->start();
+    });
+  };
+  if (desktop) freezeWhenHidden(views.value(1));
+  else if (!greeter && !appwin) freezeWhenHidden(views.first());
+  auto wake = [](ShellView *v) {
+    if (v && v->page()->lifecycleState() != QWebEnginePage::LifecycleState::Active)
+      v->page()->setLifecycleState(QWebEnginePage::LifecycleState::Active);
+  };
+
   QObject::connect(&server, &QLocalServer::newConnection, [&]() {
     while (auto *c = server.nextPendingConnection()) {
       c->waitForReadyRead(200);
@@ -380,6 +407,7 @@ int main(int argc, char *argv[]) {
         const QString name = line.mid(4);
         if (!safe.match(name).hasMatch()) continue;
         ShellView *target = desktop ? views.value(1) : views.first();
+        wake(target);
         if (target) target->page()->runJavaScript("window.uxCommand && window.uxCommand('" + name + "')");
         continue;
       }
@@ -390,6 +418,7 @@ int main(int argc, char *argv[]) {
       if (!appwin && (line == "guide" || line == "guide-hold" || line == "share")) {
         const bool onScreen = v->isVisible() && v->windowHandle() && v->windowHandle()->isActive();
         if (onScreen) continue;
+        wake(v);
         if (line == "share") { v->page()->runJavaScript("window.galAddShot && galAddShot()"); continue; }
         v->showFullScreen();
         v->raise();
