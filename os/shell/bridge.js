@@ -29,7 +29,9 @@
     quit: () => call('quit', []),
     reboot: () => call('reboot', []),
     pcMode: () => call('pcMode', []),
-    launch: c => call('launch', [c]),
+    // What apps print goes to ~/.local/state/uraxos/apps.log (trimmed at sign-in), so a game or
+    // Steam that fails to start leaves a reason behind. The exit status is still the app's.
+    launch: c => call('launch', [c + ' >>"$HOME/.local/state/uraxos/apps.log" 2>&1']),
     setVolume: v => call('setVolume', [v]),
     volume: cb => ask('vol', '', '', t => cb && cb(parseInt(t, 10))),
     setWifi: b => call('setWifi', [!!b]),

@@ -69,6 +69,12 @@ if [ "$(cat /etc/uraxos/platform 2>/dev/null)" = ps4 ]; then
       "$entry" > "$autostart/$entry.desktop"
   done
 fi
+# Keep the app output log small: only its last 2 MB survive a sign-in.
+applog=$HOME/.local/state/uraxos/apps.log
+mkdir -p "${applog%/*}"
+if [ -f "$applog" ] && [ "$(stat -c %s "$applog" 2>/dev/null || echo 0)" -gt 2097152 ]; then
+  tail -c 2097152 "$applog" > "$applog.new" && mv -f "$applog.new" "$applog"
+fi
 # Typing languages: English and Arabic, switched with Alt+Shift, until the profile picks
 # something else in Settings > Time and language.
 if [ -z "$(kreadconfig6 --file kxkbrc --group Layout --key LayoutList 2>/dev/null)" ]; then

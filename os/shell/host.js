@@ -75,7 +75,36 @@
     profileBadge.id = 'ux-home-profile';
     $('#status').prepend($('#clock'));
     stage.append(profileBadge);
+    // Connected devices next to the clock: an icon per device and its battery, like a console.
+    const devBox = document.createElement('span');
+    devBox.id = 'ux-devs';
+    $('#status').prepend(devBox);
+    const DEV_ICON = {
+      pad: '<path d="M6 9h12a4 4 0 0 1 0 8c-1.5 0-2.3-1-3-2H9c-.7 1-1.5 2-3 2a4 4 0 0 1 0-8zM8 11v3M6.5 12.5h3"/>',
+      kb: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M9 10h.01M12 10h.01M15 10h.01M18 10h.01M7 14h10"/>',
+      mouse: '<rect x="7" y="3" width="10" height="18" rx="5"/><path d="M12 7v3"/>',
+      audio: '<path d="M4 14v-2a8 8 0 0 1 16 0v2M4 14h3v5H4zM17 14h3v5h-3z"/>',
+      phone: '<rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/>',
+      other: '<circle cx="12" cy="12" r="3"/><path d="M7 7l10 10L12 22V2l5 5L7 17"/>'
+    };
+    let devKey = '';
+    const loadDevs = () => !document.hidden && U.svc('devices', { op: 'batteries' }).then(r => {
+      const list = ((r.ok && r.result) || []).filter(d => d.mac || d.ty !== 'other');
+      const key = JSON.stringify(list.map(d => [d.ty, d.pct, d.charging, d.n]));
+      if (key === devKey) return;
+      devKey = key;
+      devBox.innerHTML = list.map(d => {
+        const low = d.pct != null && d.pct < 15 && !d.charging;
+        const title = String(d.n || '').replace(/[&<>"']/g, '') + (d.pct == null ? '' : ' ' + d.pct + '%');
+        return '<span class="uxdv' + (low ? ' low' : '') + '" title="' + title + '"><svg viewBox="0 0 24 24">' + (DEV_ICON[d.ty] || DEV_ICON.other) + '</svg>' +
+          (d.pct == null ? '' : '<small>' + (d.charging ? '⚡' : '') + d.pct + '%</small>') + '</span>';
+      }).join('');
+    });
+    loadDevs();
+    setInterval(loadDevs, 20000);
+    document.addEventListener('visibilitychange', loadDevs);
     document.head.insertAdjacentHTML('beforeend', '<style>' +
+      '#ux-devs{display:flex;align-items:center;gap:18px}#ux-devs .uxdv{display:flex;align-items:center;gap:6px;font-size:22px;color:var(--mist)}#ux-devs .uxdv svg{height:28px}#ux-devs .uxdv.low{color:#ff7a66}#ux-devs .uxdv.low svg{stroke:#ff7a66}' +
       '#status #clock{position:static;opacity:1;font-variant-numeric:tabular-nums;margin-inline-end:4px}' +
       '#ux-home-profile{position:absolute;top:36px;left:56px;display:flex;align-items:center;gap:12px;color:var(--mist);font-size:27px;font-weight:700;max-width:36%;opacity:0;pointer-events:none;transition:opacity .25s}' +
       '.ready #ux-home-profile:not(:empty){opacity:1}#ux-home-profile .ux-home-avatar{width:42px;height:42px;border-radius:50%;flex:none;display:grid;place-items:center;overflow:hidden;font-size:20px;background:#38516a}' +
@@ -1030,6 +1059,7 @@
     const c = LIBX.customArt[(it.key || it.n || '').replace(/[^\w.-]/g, '_')];
     return c ? fileUrl(c) : null;
   };
+  const ART_ASKED = new Set();
   function mergeLib() {
     const now = Date.now() / 1000;
     LIBX.steam.forEach(g => {
@@ -1038,7 +1068,8 @@
       it.hrs = g.hrs;
       it.last = g.lastPlayed ? Math.round((now - g.lastPlayed) / 60) : 99999;
       if (g.compat) it.compat = g.compat;
-      if (!g.art || !g.art.cover) lib('art', { appid: g.sid }).then(r => { if (r.ok) g.art = r.result; });
+      // Ask for a missing cover once per session: games without art asked again every refresh.
+      if ((!g.art || !g.art.cover) && !ART_ASKED.has(g.sid)) { ART_ASKED.add(g.sid); lib('art', { appid: g.sid }).then(r => { if (r.ok) g.art = r.result; }); }
     });
     LIBX.heroic.forEach((h, k) => {
       if (LIB.some(x => x.key === h.key)) return;

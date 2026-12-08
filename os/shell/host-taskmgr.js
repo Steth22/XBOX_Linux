@@ -17,7 +17,9 @@
 
   pcTaskMgr = function () {
     let tab = 'proc', sortK = 'cpu', sel = null, pm = 'cpu', w;
-    w = pcWin({ app: 'taskmgr', t: 'Task Manager', w: 1220, h: 740, render: ww => { w = ww; tick(); } });
+    let timer = 0;
+    w = pcWin({ app: 'taskmgr', t: 'Task Manager', w: 1220, h: 740, render: ww => { w = ww; tick(); },
+      onClose: () => { clearInterval(timer); timer = 0; w = null; } });
     const graph = (arr, col) => '<svg viewBox="0 0 600 200" preserveAspectRatio="none"><polyline points="' + arr.map((v, i) => (i * 600 / (N - 1)).toFixed(1) + ',' + (200 - v * 2).toFixed(1)).join(' ') + ' 600,200 0,200" fill="' + col + '33" stroke="' + col + '" stroke-width="2"/></svg>';
 
     function tick() {
@@ -31,7 +33,9 @@
         draw();
       });
     }
-    setInterval(tick, 2000);
+    // One refresh timer per window, stopped when the window closes (each open used to add
+    // another timer that kept reading every process for the rest of the session).
+    timer = setInterval(() => { if (w && !w.min && !document.hidden) tick(); }, 2000);
     const load = () => { ps('startup').then(r => { startup = r.ok ? r.result : []; draw(); }); ps('services').then(r => { services = r.ok ? r.result : []; draw(); }); };
     load();
 

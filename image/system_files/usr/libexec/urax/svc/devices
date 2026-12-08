@@ -154,7 +154,7 @@ def route_connected_audio(mac, required=False):
 # ---------- batteries (UPower) ----------
 
 KIND = {'gaming-input': 'pad', 'keyboard': 'kb', 'mouse': 'mouse', 'headset': 'audio',
-        'headphones': 'audio', 'touchpad': 'mouse', 'tablet': 'other', 'phone': 'other'}
+        'headphones': 'audio', 'touchpad': 'mouse', 'tablet': 'other', 'phone': 'phone'}
 
 
 def upower_batteries() -> list:

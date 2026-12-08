@@ -477,7 +477,8 @@
       kb: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M9 10h.01M12 10h.01M15 10h.01M18 10h.01M7 14h10"/>',
       mouse: '<rect x="7" y="3" width="10" height="18" rx="5"/><path d="M12 7v3"/>',
       audio: '<path d="M4 14v-2a8 8 0 0 1 16 0v2M4 14h3v5H4zM17 14h3v5h-3z"/>',
-      other: '<rect x="7" y="2.5" width="10" height="19" rx="2"/>'
+      phone: '<rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/>',
+      other: '<circle cx="12" cy="12" r="3"/><path d="M7 7l10 10L12 22V2l5 5L7 17"/>'
     };
     const ico = (ty, s) => '<svg viewBox="0 0 24 24" width="' + (s || 20) + '" height="' + (s || 20) + '" fill="none" stroke="#E8F1FB" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + (ICON[ty] || ICON.other) + '</svg>';
     let DL = [], BATS = [];
