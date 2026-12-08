@@ -79,17 +79,37 @@ def nightlight_get():
     return ok({'on': out.strip() == 'true'})
 
 
+def _screens():
+    code, out = sh('kscreen-doctor', '-j')
+    try:
+        return [o for o in json.loads(out).get('outputs', []) if o.get('enabled')] if code == 0 else []
+    except ValueError:
+        return []
+
+
 def brightness_get():
     code, out = sh('brightnessctl', '-m')  # name,class,current,percent,max
     try:
         return ok({'pct': int(out.split(',')[3].rstrip('%')), 'available': True})
     except (IndexError, ValueError):
-        return ok({'pct': None, 'available': False})
+        pass
+    # TVs and monitors (the PS4's HDMI): no backlight device. KWin dims the picture itself.
+    for o in _screens():
+        if isinstance(o.get('brightness'), (int, float)):
+            return ok({'pct': round(o['brightness'] * 100), 'available': True})
+    return ok({'pct': None, 'available': False})
 
 
 def brightness(pct):
-    code, out = sh('brightnessctl', '-q', 'set', f'{max(1, min(100, int(pct)))}%')
-    return ok() if code == 0 else {'ok': False, 'error': 'no adjustable backlight (desktop monitor?)'}
+    pct = max(1, min(100, int(pct)))
+    code, out = sh('brightnessctl', '-q', 'set', f'{pct}%')
+    if code == 0 and sh('brightnessctl', '-m')[0] == 0:
+        return ok()
+    done = False
+    for o in _screens():
+        if re.fullmatch(r'[\w.-]+', str(o.get('name', ''))):
+            done = sh('kscreen-doctor', f"output.{o['name']}.brightness.{pct}")[0] == 0 or done
+    return ok() if done else {'ok': False, 'error': 'This display does not support brightness changes'}
 
 
 # ---------- sound (WirePlumber) ----------
