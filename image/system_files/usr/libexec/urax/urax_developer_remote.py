@@ -436,7 +436,7 @@ def log_snapshot():
                                           '-u', 'urax-brave-install.service', '-u', 'urax-ps4-update-recover.service']),
                ('UraxOS profile services', args + ['--user', '-u', 'urax-notifyd.service', '-u', 'urax-guide.service']),
                # Graphics problems in games: the GPU driver (kernel) and the compositor/game side.
-               ('GPU driver (kernel)', args + ['-k'] + grep + ['amdgpu|drm|radeon|gpu|ring|fault|hang|oom']),
+               ('GPU driver (kernel)', args + ['-k', '-p', 'warning'] + grep + ['amdgpu|drm|radeon|gpu|ring|fault|hang|oom']),
                ('Games and compositor', args + ['--user'] + grep +
                 ['kwin|xwayland|radeonsi|mesa|amdgpu|opengl|glx|egl|java|minecraft|prism|steam|wine|proton'])]
     blocks = []

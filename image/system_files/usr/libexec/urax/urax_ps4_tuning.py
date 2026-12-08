@@ -90,7 +90,20 @@ def file_swap():
     return run('swapon', '-p', '10', str(SWAPFILE)).returncode == 0
 
 
+def quiet_gpu_debug():
+    # The PS4 boot arguments turn on DRM debugging (drm.debug=0x4): the kernel then logs two
+    # lines for every frame shown, ~120 lines a second into the journal, which costs CPU and
+    # disk time all the time. Turn it off for this boot (the boot arguments live on the PS4 side).
+    knob = Path('/sys/module/drm/parameters/debug')
+    try:
+        if knob.read_text().strip() not in ('0', ''):
+            knob.write_text('0')
+    except OSError:
+        pass
+
+
 def apply():
+    quiet_gpu_debug()
     # Signing out waited up to 90 s for any app that hangs while closing: cap it so the
     # sign-in screen comes back quickly (read by systemd at the next start).
     for manager in ('system', 'user'):

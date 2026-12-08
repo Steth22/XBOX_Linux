@@ -508,6 +508,12 @@ def main(action, argument=None):
             try:
                 REQUEST.unlink(missing_ok=True)
                 apply(data, changed)
+                # New tuning steps take effect now, not only after the next start.
+                with contextlib.suppress(Exception):
+                    import importlib
+                    import urax_ps4_tuning
+
+                    importlib.reload(urax_ps4_tuning).quiet_gpu_debug()
             except DownloadCancelled:
                 return {'cancelled': True}
             finally:
