@@ -104,6 +104,14 @@ export QTWEBENGINE_CHROMIUM_FLAGS="${QTWEBENGINE_CHROMIUM_FLAGS:+$QTWEBENGINE_CH
 urax_session_env() {
   eval "$(systemctl --user show-environment 2>/dev/null     | grep -E '^(WAYLAND_DISPLAY|DISPLAY|XAUTHORITY|QT_QPA_PLATFORM|XDG_SESSION_TYPE|XDG_CURRENT_DESKTOP)='     | sed 's/^/export /')"
 }
+# Plasma's foreground booster (gives the app in front the GPU memory first, useful for games)
+# starts before KWin's display exists and aborts on the PS4. Start it again once the display
+# is up, if it is installed and not running.
+( sleep 20; urax_session_env
+  if ! pgrep -u "$(id -u)" -x foreground_boos >/dev/null 2>&1; then
+    fb=$(command -v foreground_booster 2>/dev/null || ls /usr/libexec/foreground_booster /usr/lib/*/libexec/foreground_booster /usr/lib64/libexec/foreground_booster 2>/dev/null | head -n 1)
+    [ -n "$fb" ] && [ -x "$fb" ] && setsid "$fb" >/dev/null 2>&1 < /dev/null &
+  fi ) &
 # Bring the desktop back if its process dies (one watcher per profile, also across sign-ins).
 pkill -u "$(id -u)" -f '^/usr/bin/python3 /usr/libexec/urax/urax-desk-watch' 2>/dev/null
 [ -x /usr/libexec/urax/urax-desk-watch ] && setsid /usr/libexec/urax/urax-desk-watch >/dev/null 2>&1 < /dev/null &
