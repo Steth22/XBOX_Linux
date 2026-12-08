@@ -424,7 +424,11 @@ def log_snapshot():
     args = ['journalctl', '-b', '--no-pager', '--no-hostname', '-n', '60', '-o', 'short-monotonic']
     journal = [args + ['-u', 'greetd.service', '-u', 'urax-accountsd.service', '-u', 'urax-first-apps.service',
                        '-u', 'urax-brave-install.service', '-u', 'urax-ps4-update-recover.service'],
-               args + ['--user', '-u', 'urax-notifyd.service', '-u', 'urax-guide.service']]
+               args + ['--user', '-u', 'urax-notifyd.service', '-u', 'urax-guide.service'],
+               # Graphics problems in games: the GPU driver (kernel) and the compositor/game side.
+               args + ['-k', '--case-sensitive=false', '--grep', 'amdgpu|drm|radeon|gpu|ring|fault|hang|oom'],
+               args + ['--user', '--case-sensitive=false', '--grep',
+                       'kwin|xwayland|radeonsi|mesa|amdgpu|opengl|glx|egl|java|minecraft|prism|steam|wine|proton']]
     blocks = []
     for command in journal:
         try:
