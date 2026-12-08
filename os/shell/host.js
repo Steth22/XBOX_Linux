@@ -974,11 +974,11 @@
       inf('Today (Hijri)', PRAY ? PRAY.hijri : '…'), hd('Prayer times'),
       se('City', 'pcity', PRAY ? PRAY.cities : ['Riyadh']), tg('Prayer time notifications', 'pnotif'),
       ...(PRAY ? Object.entries(PRAY.times).map(([k, v]) => inf(k, v)) : []),
-      hd('Typing languages'), se('Keyboard languages', 'kblang', KB.choices), se('Switch language with', 'kbswitch', KB.switches),
+      hd('Typing languages'), se('Keyboard languages', 'kblang', TYPING.choices), se('Switch language with', 'kbswitch', TYPING.switches),
       inf('Tip', 'Press ' + (S.kbswitch || 'Alt+Shift') + ' to switch while typing')]
   });
   // Typing languages: the shell keeps the choice in kxkbrc, so KWin applies it to every app.
-  const KB = { choices: ['English', 'English + Arabic', 'Arabic + English'], switches: ['Alt+Shift', 'Win+Space', 'Ctrl+Shift'] };
+  const TYPING = { choices: ['English', 'English + Arabic', 'Arabic + English'], switches: ['Alt+Shift', 'Win+Space', 'Ctrl+Shift'] };
   let kbReady = false;
   st('keyboard-get').then(r => { if (r.ok) { put({ kblang: r.result.layouts, kbswitch: r.result.switch }); redraw(); } kbReady = true; });
   const kbSave = () => kbReady && st('keyboard-set', { layouts: S.kblang || 'English + Arabic', switch: S.kbswitch || 'Alt+Shift' })
