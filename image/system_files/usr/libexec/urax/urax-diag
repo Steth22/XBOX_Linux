@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Read-only hardware/software inventory for UraxOS (step 1 of the compat plan).
+
+Changes nothing. Writes a report to ~/.local/state/uraxos/diag-<time>.txt and prints its path.
+Every section is best effort: a missing tool is reported, never fatal.
+"""
+import os, re, shutil, subprocess, time
+from pathlib import Path
+
+
+def sh(cmd, timeout=20):
+    exe = cmd[0]
+    if not shutil.which(exe):
+        return f'(missing: {exe})'
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return (r.stdout + r.stderr).strip()
+    except Exception as e:
+        return f'(error: {e})'
+
+
+def read(p):
+    try:
+        return Path(p).read_text(errors='replace').strip()
+    except OSError:
+        return '(unavailable)'
+
+
+def vulkan_section():
+    out = sh(['vulkaninfo', '--summary'])
+    devices = re.findall(r'deviceName\s*=\s*(.+)', out)
+    apis = re.findall(r'apiVersion\s*=\s*(\S+)', out)
+    drivers = re.findall(r'driverName\s*=\s*(\S+)', out)
+    notes = []
+    for i, name in enumerate(devices):
+        soft = 'llvmpipe' in name.lower() or (i < len(drivers) and drivers[i] == 'llvmpipe')
+        api = apis[i] if i < len(apis) else '?'
+        notes.append(f'device {i}: {name} | api {api} | driver {drivers[i] if i < len(drivers) else "?"}'
+                     + ('  <-- SOFTWARE (Lavapipe, CPU rendering)' if soft else ''))
+    if len(devices) > 1:
+        notes.append('More than one Vulkan device: check which one each game picks (DXVK_HUD=devinfo).')
+    if devices and all('llvmpipe' in d.lower() for d in devices):
+        notes.append('No hardware Vulkan: DXVK/vkd3d-proton will not be usable; WineD3D (OpenGL) only.')
+    return '\n'.join(notes) + '\n\n' + out
+
+
+def main():
+    state = Path.home() / '.local/state/uraxos'
+    state.mkdir(parents=True, exist_ok=True)
+    report = state / time.strftime('diag-%Y%m%d-%H%M%S.txt')
+    sections = [
+        ('UraxOS', read('/usr/share/uraxos/image.env')),
+        ('OS', read('/etc/os-release')),
+        ('Kernel', sh(['uname', '-a'])),
+        ('CPU / RAM', sh(['lscpu']) + '\n\n' + sh(['free', '-h'])),
+        ('GPU (PCI)', sh(['lspci', '-nnk']) if shutil.which('lspci') else '(missing: lspci)'),
+        ('OpenGL', sh(['glxinfo', '-B'])),
+        ('Vulkan', vulkan_section()),
+        ('Wine / Proton', sh(['flatpak', 'list', '--app', '--columns=application,version'])
+         + '\n' + sh(['wine', '--version'])
+         + '\nProton dirs: ' + ', '.join(p.name for p in (Path.home() / '.local/share/Steam/steamapps/common').glob('Proton*'))),
+        ('Session', f"XDG_SESSION_TYPE={os.environ.get('XDG_SESSION_TYPE')} DESKTOP={os.environ.get('XDG_CURRENT_DESKTOP')}"),
+        ('Audio', sh(['pactl', 'info']) + '\n\n' + sh(['pactl', 'list', 'short', 'sinks'])),
+        ('Controllers', '\n'.join(b for b in read('/proc/bus/input/devices').split('\n\n') if 'js' in b or 'event' in b and ('Controller' in b or 'Gamepad' in b or 'Wireless' in b))),
+        ('Bluetooth', sh(['bluetoothctl', 'devices', 'Connected'])),
+        ('Storage', sh(['lsblk', '-o', 'NAME,SIZE,FSTYPE,MOUNTPOINTS,ROTA']) + '\n\n' + sh(['df', '-h', '/', '/var', str(Path.home())])),
+        ('Swap / zram', read('/proc/swaps') + '\n' + sh(['zramctl'])),
+        ('Pressure (PSI)', '\n'.join(f'{k}: {read(f"/proc/pressure/{k}")}' for k in ('cpu', 'memory', 'io'))),
+        ('cgroups', 'v2' if Path('/sys/fs/cgroup/cgroup.controllers').exists() else 'v1 or unknown'),
+    ]
+    with report.open('w') as f:
+        for title, body in sections:
+            f.write(f'===== {title} =====\n{body}\n\n')
+    print(report)
+
+
+if __name__ == '__main__':
+    main()
