@@ -408,7 +408,7 @@
     let last = '';
     const vis = el => el && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden';
     const box = el => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; };
-    setInterval(() => {
+    const update = () => {
       const full = pcStart || pcFly || window.uraxCommon.splash.active || (window.uxFlyOpen && window.uxFlyOpen()) || vis($('#pcctx')) || (typeof dgOn !== 'undefined' && dgOn) ||
         $('#pclock').classList.contains('on') || $('#pctv').classList.contains('on');
       let rects;
@@ -422,7 +422,20 @@
       }
       const key = JSON.stringify(rects.map(r => [r.x, r.y, r.w, r.h].map(Math.round)));
       if (key !== last) { last = key; U.setInput(rects); }
-    }, 120);
+    };
+    // The polling alone was late or stopped (Chromium slows timers of pages it thinks are
+    // covered), and until the clickable area was updated a click on a just-opened menu or
+    // notification fell through to the desktop below: "the button does nothing". Update
+    // right away when anything on the page changes, and keep the poll as a fallback.
+    let queued = false;
+    new MutationObserver(() => {
+      if (queued) return;
+      queued = true;
+      queueMicrotask(() => { queued = false; update(); });
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'style'] });
+    addEventListener('resize', update);
+    setInterval(update, 120);
+    update();
     let ex = -1;
     const reserve = () => { const px = Math.ceil(innerHeight - $('#pctb').getBoundingClientRect().top); if (px !== ex) { ex = px; U.setExclusive(px); } };
     setInterval(reserve, 1000);

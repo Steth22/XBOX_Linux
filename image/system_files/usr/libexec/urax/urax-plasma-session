@@ -95,7 +95,9 @@ if [ -z "$(kreadconfig6 --file kxkbrc --group Layout --key LayoutList 2>/dev/nul
 fi
 # Qt WebEngine memory: one page process per urax-shell instead of spare ones, the network
 # service inside the browser process (one process less per instance), and a smaller V8 heap.
-export QTWEBENGINE_CHROMIUM_FLAGS="${QTWEBENGINE_CHROMIUM_FLAGS:+$QTWEBENGINE_CHROMIUM_FLAGS }--renderer-process-limit=1 --process-per-site --enable-features=NetworkServiceInProcess2 --disable-features=SpareRendererForSitePerProcess,BackForwardCache --js-flags=--max-old-space-size=256"
+# The shell's surfaces (taskbar layer, desktop) must never be slowed as "hidden": their timers
+# keep the clickable areas and menus up to date.
+export QTWEBENGINE_CHROMIUM_FLAGS="${QTWEBENGINE_CHROMIUM_FLAGS:+$QTWEBENGINE_CHROMIUM_FLAGS }--renderer-process-limit=1 --process-per-site --enable-features=NetworkServiceInProcess2 --disable-features=SpareRendererForSitePerProcess,BackForwardCache --js-flags=--max-old-space-size=256 --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows"
 # Bring the desktop back if its process dies (one watcher per profile, also across sign-ins).
 pkill -u "$(id -u)" -f '^/usr/bin/python3 /usr/libexec/urax/urax-desk-watch' 2>/dev/null
 [ -x /usr/libexec/urax/urax-desk-watch ] && setsid /usr/libexec/urax/urax-desk-watch >/dev/null 2>&1 < /dev/null &
