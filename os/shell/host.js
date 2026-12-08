@@ -1847,6 +1847,12 @@
   };
 })();
 
+// In a PC Mode window (Settings > Power > Rest now) there is no console rest screen to show:
+// rest straight away (a PC sleeps; the PS4 turns the screen off until a key or the mouse moves).
+if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'function') {
+  window.restEnter = () => window.urax.svc('settings', { op: 'rest-now' });
+}
+
 // Console Mode feedback: interface sounds (Settings > Sound), controller vibration
 // (Settings > Devices > Vibration), and keeping rest mode away while the controller is used
 // (Plasma does not count controller input as activity).
