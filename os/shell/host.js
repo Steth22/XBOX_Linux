@@ -864,7 +864,7 @@
     }
     if (!info.maxGB) { toast('There is no space available to add'); return; }
     let submitting = false;
-    dgOpen({ t: 'Add Storage', x: 'Enter a whole number from 1 to ' + info.maxGB + ' GB. The space is added on the next Multiboot start.',
+    dgOpen({ t: 'Add Storage', x: 'Enter a whole number from 1 to ' + info.maxGB + ' GB. The space is added on the next Multiboot start and takes about 3 minutes per GB (the PS4 drive is slow to allocate), so 20 GB is about an hour.',
       input: { ph: 'Additional GB' }, btns: [{ t: 'OK', async f() {
         if (submitting) return;
         const value = $('#dgin').value.trim(), gib = Number(value);

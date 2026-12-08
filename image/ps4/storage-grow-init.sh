@@ -64,16 +64,27 @@ urax_growth_append() {
         fi
     ) >> "$grow_image" &
     grow_writer=$!
-    grow_prev=-1
+    # The PS4 kernel's UFS driver zeroes every new block synchronously, so this is
+    # disk-bound (~5 MB/s). Show GB done, speed and time left so it never looks stuck.
+    grow_start=$(cut -d. -f1 /proc/uptime)
+    grow_first=$(stat -c %s "$grow_image") || grow_first=$grow_base
+    grow_total_gb=$(((grow_target - grow_base) / 1073741824))
     while kill -0 "$grow_writer" 2>/dev/null; do
         grow_written=$(stat -c %s "$grow_image") || break
         grow_percent=$(((grow_written - grow_base) * 100 / (grow_target - grow_base)))
         [ "$grow_percent" -lt 100 ] || grow_percent=99
-        if [ "$grow_percent" != "$grow_prev" ]; then
-            ui_step "$grow_percent" "Adding storage to UraxOS..."
-            grow_prev=$grow_percent
+        grow_done_mb=$(((grow_written - grow_base) / 1048576))
+        grow_secs=$(($(cut -d. -f1 /proc/uptime) - grow_start))
+        grow_note="$((grow_done_mb / 1024)).$(((grow_done_mb % 1024) * 10 / 1024)) of $grow_total_gb GB"
+        if [ "$grow_secs" -ge 20 ]; then
+            grow_rate=$(((grow_written - grow_first) / grow_secs))
+            if [ "$grow_rate" -gt 0 ]; then
+                grow_left=$(((grow_target - grow_written) / grow_rate / 60))
+                grow_note="$grow_note - $((grow_rate / 1048576)) MB/s - about $((grow_left / 60))h $((grow_left % 60))m left"
+            fi
         fi
-        sleep 2
+        ui_step "$grow_percent" "Adding storage: $grow_note"
+        sleep 5
     done
     wait "$grow_writer"
 }
