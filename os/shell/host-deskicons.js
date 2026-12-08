@@ -268,6 +268,7 @@
     }
     const n = selFiles().length;
     pcCtx(e, [{ t: 'Open', f: () => open(i) },
+      ...(n === 1 && !i.f.dir ? [{ t: 'Open with…', f: () => uraxCommon.openWith(i.f.path) }] : []),
       ...(i.f.kind === 'zip' ? [{ t: 'Extract here', ic: 'zip', f: () => fsv('extract', { path: i.f.path }).then(done) }] : []),
       ...(n === 1 && !i.f.dir ? [{ t: 'Check Installer', ic: 'store', f: () => uraxCommon.checkInstaller(i.f.path) }] : []),
       { sep: 1 },

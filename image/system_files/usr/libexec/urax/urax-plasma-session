@@ -121,5 +121,9 @@ pkill -u "$(id -u)" -f '^/usr/bin/python3 /usr/libexec/urax/urax-memguard' 2>/de
 # Every sign-in starts with no ConsoleScreen leftovers (an older saved window rule made every
 # app open full screen, PC Mode included).
 ( sleep 8; echo '{"op":"console-apps","on":false}' | /usr/libexec/urax/svc/session >/dev/null 2>&1 ) &
+# Videos open in the UraxOS Video Player when the profile has not chosen a player (otherwise
+# KDE asks "which app?" with every installed app in the list).
+( sleep 6; [ -z "$(xdg-mime query default video/mp4 2>/dev/null)" ] &&
+  xdg-mime default uraxos-video.desktop video/mp4 video/x-matroska video/webm video/quicktime video/x-msvideo ) &
 # Nothing is preloaded any more: a hidden Files cost a whole Chromium all session long.
 exec /usr/bin/startplasma-wayland

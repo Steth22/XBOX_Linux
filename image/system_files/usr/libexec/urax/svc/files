@@ -17,6 +17,8 @@ Ops:
   empty                       -> empties the Trash
   info {path}                 -> size (folders: total), item count, owner, permissions
   open {path}                 -> opens a file with its default app (folders: in the Files window)
+  apps-for {path}             -> {mime, default, apps: [{id, n, icon}]} for "Open with"
+  open-with {path, app, always?} -> opens it with that app (always: keep it as the default)
   read {path}                 -> text of a file (up to 4 MB) for the Text Editor
   write {path, text, new?}    -> saves text (new: picks a free name in that folder) -> path
   images {path}               -> the pictures in the same folder as path, sorted by name (Photos)
@@ -233,6 +235,12 @@ def file_clipboard(request):
             return {}
         clip['paths'] = [path for path in clip.get('paths', []) if os.path.lexists(path)]
         return clip if clip['paths'] else None
+
+
+def apps_mod():
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    import urax_apps
+    return urax_apps
 
 
 def main():
@@ -540,8 +548,47 @@ def main():
         path = Path(r['path'])
         if path.suffix.lower() == '.exe':
             raise ValueError('Use Check Installer to run Windows installers')
-        command = '/usr/libexec/urax/urax-video' if kind(path, False) == 'vid' else 'xdg-open'
-        subprocess.Popen([command, str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        if kind(path, False) == 'vid':
+            subprocess.Popen(['/usr/libexec/urax/urax-video', str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+            return {}
+        # No default app for this type yet: use the first installed app that opens it (and keep
+        # it as the default), instead of KDE's "choose an application" list of every app.
+        ua = apps_mod()
+        mime = ua.mime_of(path)
+        if not ua.default_for(mime):
+            found = ua.apps_for(mime)
+            if found:
+                ua.set_default(found[0]['id'], [mime])
+                ua.launch(found[0], path)
+                return {}
+        subprocess.Popen(['xdg-open', str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        return {}
+    if op == 'apps-for':
+        # "Open with": the apps that open this type, the default first.
+        ua = apps_mod()
+        path = Path(r['path'])
+        mime = ua.mime_of(path)
+        apps = ua.all_apps()
+        found = ua.apps_for(mime, apps)
+        if kind(path, False) == 'vid' and ua.OWN_VIDEO in apps and apps[ua.OWN_VIDEO] not in found:
+            found.insert(0, apps[ua.OWN_VIDEO])
+        default = ua.default_for(mime)
+        found.sort(key=lambda a: (a['id'] != default, a['n'].lower()))
+        return {'mime': mime, 'default': default,
+                'apps': [{'id': a['id'], 'n': a['n'], 'icon': icon_file(a['icon'])} for a in found[:30]]}
+    if op == 'open-with':
+        ua = apps_mod()
+        path = Path(r['path'])
+        if not path.exists():
+            raise FileNotFoundError
+        apps = ua.all_apps()
+        app = apps.get(str(r.get('app', '')))
+        if not app:
+            raise ValueError('That app is not installed')
+        if r.get('always'):
+            ua.set_default(app['id'], [ua.mime_of(path)])
+        ua.launch(app, path)
         return {}
     raise ValueError('unknown op')
 

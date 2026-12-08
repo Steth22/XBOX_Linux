@@ -250,6 +250,21 @@
   }
 
   // Check the file first. Windows executables need confirmation before Wine runs them.
+  // "Open with": the installed apps for this file type, the default first. Picking one opens the
+  // file once; "Always use..." keeps the picked app as the default for this type.
+  function openWith(path, always) {
+    const fsv = (op, x) => window.urax.svc('files', Object.assign({ op }, x));
+    fsv('apps-for', { path }).then(r => {
+      if (!r.ok) { toast(r.error); return; }
+      const apps = r.result.apps;
+      const pick = a => { dgClose(); fsv('open-with', { path, app: a.id, always: !!always }).then(x => { if (!x.ok) toast(x.error); else if (always) toast(a.n + ' now opens these files'); }); };
+      dgOpen({ t: always ? 'Always open this kind of file with' : 'Open with', x: apps.length ? '' : 'No installed app opens this kind of file', list: 1,
+        btns: apps.map(a => ({ t: a.n + (a.id === r.result.default ? ' (default)' : ''), f() { pick(a); } }))
+          .concat(always || !apps.length ? [] : [{ t: 'Always use an app…', f() { dgClose(); openWith(path, true); } }])
+          .concat([{ t: 'Cancel', dn: 1, f() { dgClose(); } }]) });
+    });
+  }
+
   function checkInstaller(path) {
     const isv = (op, x) => U.svc('installer', Object.assign({ op }, x || {}));
     isv('check', { path }).then(r => {
@@ -369,5 +384,5 @@
       document.head.append(cursors);
     }
   });
-  window.uraxCommon = { notifications, clearNotifications, approvalButtons, privacy, nsvc, catalogApps, steamClient, esc, safe, wrong, checkInstaller, power, splash };
+  window.uraxCommon = { notifications, clearNotifications, approvalButtons, privacy, nsvc, catalogApps, steamClient, esc, safe, wrong, checkInstaller, openWith, power, splash };
 })();

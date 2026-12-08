@@ -49,6 +49,11 @@
       fsv('list', { path: st.loc, hidden: st.hidden }).then(r => {
         st.busy = false;
         if (!r.ok) { toast(r.error); st.items = []; } else st.items = r.result;
+        // The desktop's own shortcuts (This PC, Trash, apps) are not files: show them in the
+        // Desktop folder too, so it matches what the desktop shows.
+        const dk = PLACES && PLACES.folders.find(f => f.n === 'Desktop');
+        if (dk && st.loc === dk.path && typeof DESK !== 'undefined')
+          st.items = DESK.map(d => ({ n: d.n, path: 'urax-desk:' + d.n, dir: false, size: 0, mod: 0, kind: 'app', ext: '', virt: d })).concat(st.items);
         draw();
       });
       fsv('stamp', { path: st.loc }).then(r => { st.stamp = r.ok ? r.result : ''; });
@@ -61,7 +66,7 @@
       a.sort((x, y) => (y.dir - x.dir) || (k === 'date' ? y.mod - x.mod : k === 'size' ? y.size - x.size : k === 'type' ? x.kind.localeCompare(y.kind) : x.n.localeCompare(y.n, undefined, { numeric: true, sensitivity: 'base' })));
       return a;
     }
-    const sel = () => items().filter(x => st.sel.has(x.path));
+    const sel = () => items().filter(x => st.sel.has(x.path) && !x.virt);
     const inTrash = () => st.loc === 'trash:///';
     const title = () => st.loc === 'pc' ? 'This PC' : inTrash() ? 'Trash' : st.loc === PLACES.home ? 'Home' : base(st.loc);
 
@@ -182,7 +187,7 @@
       if (pane && st.loc && st.loc[0] === '/') dropOn(pane, st.loc, false);
       B.querySelectorAll('.fxi').forEach(d => {
         const x = it[+d.dataset.i];
-        if (!inTrash()) {
+        if (!inTrash() && !x.virt) {
           d.draggable = true;
           d.ondragstart = e => {
             if (!st.sel.has(x.path)) { st.sel.clear(); st.sel.add(x.path); }
@@ -208,10 +213,10 @@
           e.preventDefault(); e.stopPropagation();
           if (!st.sel.has(x.path)) { st.sel.clear(); st.sel.add(x.path); draw(); }
           pcCtx(e, inTrash() ? [{ t: 'Restore', ic: 'restore', f: () => act('restore') }, { t: 'Delete permanently', ic: 'trash', f: () => act('del') }]
-            : [{ t: 'Open', f: () => open(x) }, ...(st.found && x.where ? [{ t: 'Open file location', ic: 'folder', f: () => go(x.where) }] : []), { sep: 1 }, { t: 'Cut', ic: 'cut', k: 'Ctrl+X', f: () => act('cut') }, { t: 'Copy', ic: 'copy', k: 'Ctrl+C', f: () => act('copy') },
+            : [{ t: 'Open', f: () => open(x) }, ...(x.virt ? [] : [...(!x.dir && st.sel.size === 1 ? [{ t: 'Open with…', f: () => uraxCommon.openWith(x.path) }] : []), ...(st.found && x.where ? [{ t: 'Open file location', ic: 'folder', f: () => go(x.where) }] : []), { sep: 1 }, { t: 'Cut', ic: 'cut', k: 'Ctrl+X', f: () => act('cut') }, { t: 'Copy', ic: 'copy', k: 'Ctrl+C', f: () => act('copy') },
               { t: 'Compress to ZIP', ic: 'zip', f: () => act('zip') }, ...(x.kind === 'zip' ? [{ t: 'Extract here', ic: 'zip', f: () => act('unzip') }] : []),
               ...(!x.dir && st.sel.size === 1 ? [{ t: 'Check Installer', ic: 'store', f: () => uraxCommon.checkInstaller(x.path) }] : []),
-              { t: 'Rename', ic: 'rename', k: 'F2', f: () => act('ren') }, { t: 'Delete', ic: 'trash', k: 'Del', f: () => act('del') }, { sep: 1 }, { t: 'Properties', ic: 'info', f: () => props(x) }]);
+              { t: 'Rename', ic: 'rename', k: 'F2', f: () => act('ren') }, { t: 'Delete', ic: 'trash', k: 'Del', f: () => act('del') }, { sep: 1 }, { t: 'Properties', ic: 'info', f: () => props(x) }])]);
         };
       });
       const r = B.querySelector('.fxr');
@@ -229,6 +234,15 @@
     }
 
     function open(x) {
+      if (x.virt) {
+        // This window has no taskbar wiring (host-pc.js): start the real apps directly.
+        const run = { files: () => go(PLACES.home), brave: () => U.spawn('flatpak run com.brave.Browser'), steam: () => U.spawn('steam'),
+          console: () => U.consoleMode && U.consoleMode() }[x.virt.app];
+        if (run) run();
+        else if (x.virt.n === 'This PC') go('pc');
+        else if (x.virt.n === 'Trash') go('trash:///');
+        return;
+      }
       if (inTrash()) { props(x); return; }
       if (x.dir) go(x.path);
       else if (x.ext === 'exe') uraxCommon.checkInstaller(x.path);

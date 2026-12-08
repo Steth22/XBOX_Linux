@@ -1,36 +1,70 @@
 #!/usr/bin/python3
-"""Open a local video with the UraxOS Video Player."""
+"""Open a local video with the UraxOS Video Player: straight away, never an "which app?" list.
+
+Order: mpv in the image, Flathub's mpv, another installed player (the profile's choice
+first), and when no player is installed at all, Flathub's mpv is installed for this profile
+once (a notification says so) and the video opens when it is ready.
+"""
 
 import os
 import shutil
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import urax_apps  # noqa: E402
+
+MPV = 'io.mpv.Mpv'
+TITLE = 'UraxOS Video Player'
+
+
+def notify(text, icon='video-x-generic'):
+    subprocess.run(['notify-send', '-a', 'UraxOS', '-i', icon, TITLE, text], capture_output=True)
+
+
+def has_flatpak_mpv():
+    return bool(shutil.which('flatpak')) and subprocess.run(['flatpak', 'info', MPV], capture_output=True).returncode == 0
+
+
+def install_mpv():
+    """Flathub's mpv for this profile only (no admin password needed)."""
+    if not shutil.which('flatpak'):
+        return False
+    notify('Getting the video player ready. Your video opens in a moment.')
+    subprocess.run(['flatpak', 'remote-add', '--user', '--if-not-exists', 'flathub', 'https://dl.flathub.org/repo/flathub.flatpakrepo'],
+                   capture_output=True)
+    r = subprocess.run(['flatpak', 'install', '--user', '-y', '--noninteractive', 'flathub', MPV], capture_output=True, text=True)
+    return r.returncode == 0
 
 
 def main():
     paths = sys.argv[1:]
     if not paths:
-        result = subprocess.run([
-            'kdialog', '--title', 'UraxOS Video Player', '--getopenfilename',
-            str(Path.home()), '*.mp4 *.mkv *.webm *.mov *.avi | Video files',
-        ], capture_output=True, text=True)
+        result = subprocess.run(['kdialog', '--title', TITLE, '--getopenfilename', str(Path.home()),
+                                 '*.mp4 *.mkv *.webm *.mov *.avi | Video files'], capture_output=True, text=True)
         if result.returncode:
             return result.returncode
         paths = [result.stdout.rstrip('\n')]
 
     files = [Path(path).resolve() for path in paths]
     if not all(file.is_file() for file in files):
-        subprocess.run(['kdialog', '--title', 'UraxOS Video Player', '--error', 'Select a local video file.'])
+        subprocess.run(['kdialog', '--title', TITLE, '--error', 'Select a local video file.'])
         return 1
-    options = ['--no-config', '--osc=yes', '--hwdec=auto-safe', '--title=UraxOS Video Player', '--',
-               *(str(file) for file in files)]
+    options = ['--no-config', '--osc=yes', '--hwdec=auto-safe', f'--title={TITLE}', '--', *(str(file) for file in files)]
     if shutil.which('mpv'):
         os.execvp('mpv', ['mpv', *options])
-    # Builds without mpv (the PS4 package): Flathub's mpv when present, else the default player.
-    if shutil.which('flatpak') and subprocess.run(['flatpak', 'info', 'io.mpv.Mpv'], capture_output=True).returncode == 0:
-        os.execvp('flatpak', ['flatpak', 'run', '--filesystem=host:ro', 'io.mpv.Mpv', *options])
-    os.execvp('xdg-open', ['xdg-open', str(files[0])])
+    if has_flatpak_mpv():
+        os.execvp('flatpak', ['flatpak', 'run', '--filesystem=host:ro', MPV, *options])
+    other = urax_apps.video_player()
+    if other and other['id'] != 'io.mpv.Mpv.desktop':
+        urax_apps.launch(other, files[0])
+        return 0
+    # Never xdg-open here: this launcher is the default for videos, so it would only come back.
+    if install_mpv():
+        os.execvp('flatpak', ['flatpak', 'run', '--filesystem=host:ro', MPV, *options])
+    notify('Could not get a video player. Check the internet connection and try again.', 'dialog-error')
+    return 1
 
 
 if __name__ == '__main__':

@@ -97,10 +97,15 @@
     }
     return result;
   };
+})();
 
+(function () {
   // Files and Settings hide instead of closing, so the next open is instant. A hidden one still
   // holds a whole Chromium (about 300-500 MB on the PS4): after 5 minutes out of sight, end it.
   // Opening it again starts a fresh one (a few seconds).
+  const U = window.urax;
+  if (!U || U.mode() !== 'window') return;
+  const NAME = (U.sys() || {}).window;
   if (NAME === 'files' || NAME === 'settings') {
     let gone = null;
     document.addEventListener('visibilitychange', () => {
