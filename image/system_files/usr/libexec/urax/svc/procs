@@ -106,6 +106,19 @@ FRIENDLY = {'urax-shell': 'UraxOS', 'qtwebengine_dictionaries': 'UraxOS (web con
             'steamwebhelper': 'Steam (web)', 'steam': 'Steam', 'dolphin': 'Dolphin', 'konsole': 'Terminal'}
 
 
+def pss_bytes(pid, rss):
+    """Proportional memory: a page shared by N processes counts 1/N in each. RSS counted the
+    Qt/Chromium libraries and the GPU buffers once per process, so the UraxOS rows added up to
+    more than the whole system used."""
+    try:
+        for line in open(f'/proc/{pid}/smaps_rollup'):
+            if line.startswith('Pss:'):
+                return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return rss
+
+
 def snapshot():
     now = time.monotonic()
     total, idle = cpu_total()
@@ -134,7 +147,7 @@ def snapshot():
             except KeyError:
                 users[uid] = str(uid)
         procs.append({'pid': int(d), 'n': name_of(d, comm), 'user': users[uid], 'mine': uid == ME,
-                      'mem': round(rss * PAGE / 1048576, 1), 'threads': threads, 'app': uid == ME and app_of(d),
+                      'mem': round(pss_bytes(d, rss * PAGE) / 1048576, 1), 'threads': threads, 'app': uid == ME and app_of(d),
                       'sys': uid != ME, 't': ticks[d]})
     rd, wr = disk_bytes()
     rx, tx = net_bytes()
@@ -206,6 +219,15 @@ def main():
         if pid <= 1 or os.stat(f'/proc/{pid}').st_uid != ME:
             raise ValueError('This is a system process and cannot be ended')
         os.kill(pid, signal.SIGKILL if r.get('force') else signal.SIGTERM)
+        return {}
+    if op == 'release-window':
+        # Called by a hidden Files/Settings window (this helper is its child): end that window's
+        # process so its whole Chromium (browser, GPU and page processes) gives the memory back.
+        ppid = os.getppid()
+        argv = read(f'/proc/{ppid}/cmdline').split('\0')
+        if os.stat(f'/proc/{ppid}').st_uid != ME or not argv or os.path.basename(argv[0]) != 'urax-shell' or '--window' not in argv:
+            raise ValueError('Only a UraxOS window can release itself')
+        os.kill(ppid, signal.SIGTERM)
         return {}
     if op == 'startup':
         return autostart_entries()
