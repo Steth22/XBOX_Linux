@@ -9,6 +9,8 @@ Ops:
                       config on exit); runs at sign-in before Steam starts.
 """
 import json
+import shutil
+import os
 import re
 import subprocess
 import sys
@@ -165,6 +167,13 @@ def main():
         else:
             steam_prep()
         out = {'ok': True, 'result': {'cfg': cfg, 'note': note}}
+    elif op == 'caps':
+        # What this machine can do for the per-game options (written at sign-in, see urax-plasma-session).
+        try:
+            vk = (Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp')) / 'urax-vulkan').read_text().strip()
+        except OSError:
+            vk = 'unknown'
+        out = {'ok': True, 'result': {'vulkan': vk, 'gamescope': shutil.which('gamescope') is not None}}
     elif op == 'steam-prep':
         out = steam_prep()
     else:

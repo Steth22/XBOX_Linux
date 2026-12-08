@@ -1212,6 +1212,8 @@
     ['fg', 'Frame generation', ['Off', '2x', '3x']]);
   const GDEF = { pad: 'Default', perf: 'Balanced', res: 'Auto', fps: 'No limit', proton: 'Proton (official)', overlay: 'Off', fsr: 'Off', fg: 'Off' };
   const gid = it => it.sid || it.key || it.n;
+  let GCAPS = null;
+  setTimeout(() => U.svc('games', { op: 'caps' }).then(r => { if (r.ok) GCAPS = r.result; }).catch(() => {}), 6000);
   const _libToggleSet = libToggleSet;
   libToggleSet = function () {
     const it = libDet;
@@ -1226,7 +1228,10 @@
     _libSetCycle(dx);
     const it = libDet, row = LCFG[libSi];
     if (!it || !it.cfg) return;
-    if (row[0] === 'fg' && it.cfg.fg !== 'Off') toast('Frame generation needs Lossless Scaling on Steam');
+    const needVk = (row[0] === 'fg' && it.cfg.fg !== 'Off') || (row[0] === 'fsr' && it.cfg.fsr !== 'Off') || (row[0] === 'res' && it.cfg.res !== 'Auto');
+    if (needVk && GCAPS && GCAPS.vulkan === 'none') toast('This option needs Vulkan graphics, which this system does not have. The game still starts without it.');
+    else if (needVk && row[0] !== 'fg' && GCAPS && !GCAPS.gamescope) toast('This option needs gamescope, which is not installed');
+    else if (row[0] === 'fg' && it.cfg.fg !== 'Off') toast('Frame generation needs Lossless Scaling on Steam');
     if (row[0] === 'pad' && it.cfg.pad !== 'Default') toast('Controller layouts are edited in Steam Input for now');
     clearTimeout(libSetCycle.t);
     libSetCycle.t = setTimeout(() => U.svc('games', { op: 'set', id: gid(it), cfg: it.cfg }).then(r => {
