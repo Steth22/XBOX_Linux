@@ -34,9 +34,11 @@ class ShellView : public QWebEngineView {
 public:
   Bridge *bridge = nullptr;
   bool appWindow = false;  // --window: an ordinary app window that closes like any other
+  bool keepWarm = false;   // Files/Settings: closing hides the window so the next open is instant
 protected:
   // Alt+F4 / compositor close requests go to the UI first (it decides what to close).
   void closeEvent(QCloseEvent *e) override {
+    if (appWindow && keepWarm) { e->ignore(); hide(); return; }
     if (appWindow) { e->accept(); return; }
     if (qEnvironmentVariableIsSet("URAX_DEV") && e->spontaneous() == false) { e->accept(); return; }
     e->ignore();
@@ -244,6 +246,9 @@ int main(int argc, char *argv[]) {
   } else if (appwin) {
     auto *view = makeView("window");
     view->appWindow = true;
+    // Files and Settings stay loaded in the background after closing (and can be preloaded at
+    // sign-in with --preload): starting Qt WebEngine and the UI on a PS4 takes seconds.
+    view->keepWarm = winName == "files" || winName == "settings";
     // window.close() in the page (the design window's own Close) closes this window only.
     QObject::connect(view->page(), &QWebEnginePage::windowCloseRequested, view, &QWidget::close);
     static const QHash<QString, QString> titles = {{"settings", "Settings"}, {"files", "Files"}, {"taskmgr", "Task Manager"}, {"store", "Urax Store"},
@@ -256,8 +261,7 @@ int main(int argc, char *argv[]) {
     });
     static const QHash<QString, QSize> sizes = {{"calc", QSize(400, 600)}, {"notes", QSize(900, 640)}, {"photos", QSize(1100, 720)}};
     view->resize(sizes.value(winName, QSize(1280, 760)));
-    view->show();
-    view->setFocus();
+    if (!(view->keepWarm && app.arguments().contains("--preload"))) { view->show(); view->setFocus(); }
     views << view;
   } else {
     auto *view = makeView("console");

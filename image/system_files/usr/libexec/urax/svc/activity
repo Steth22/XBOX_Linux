@@ -1,0 +1,139 @@
+#!/usr/bin/python3
+"""svc/activity: data for the taskbar's Activity and Status buttons (runs as the signed-in user).
+
+Ops:
+  status -> {model, kind, temp, used, total, speed, level}
+  tasks  -> [{id, kind, name, pct}]   running installs/removals and system jobs (not file downloads)
+"""
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+
+SPEEDS = ['Very Slow', 'Slow', 'Normal', 'Fast', 'Fastest']
+RUN = Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp'))
+
+
+def pci_ids():
+    ids = set()
+    for dev in Path('/sys/bus/pci/devices').glob('*'):
+        try:
+            ids.add((dev / 'vendor').read_text().strip()[2:] + ':' + (dev / 'device').read_text().strip()[2:])
+        except OSError:
+            pass
+    return ids
+
+
+def model():
+    """PS4 family from PCI ids: Neo GPU = Pro; Aeolia southbridge = original; Belize/Baikal = Slim."""
+    ids = pci_ids()
+    if '1002:9924' in ids:
+        return 'PS4 Pro', 'ps4pro'
+    if '104d:908f' in ids:
+        return 'PS4', 'ps4'
+    if ids & {'104d:90a3', '104d:90d7'}:
+        return 'PS4 Slim', 'ps4slim'
+    try:
+        platform = Path('/etc/uraxos/platform').read_text().strip()
+    except OSError:
+        platform = ''
+    if platform == 'ps4':
+        return 'PS4', 'ps4'
+    try:
+        name = Path('/sys/class/dmi/id/product_name').read_text().strip()
+    except OSError:
+        name = ''
+    return name or 'PC', 'pc'
+
+
+def temperature():
+    best = None
+    for f in list(Path('/sys/class/hwmon').glob('hwmon*/temp*_input')) + list(Path('/sys/class/thermal').glob('thermal_zone*/temp')):
+        try:
+            c = int(f.read_text()) / 1000
+        except (OSError, ValueError):
+            continue
+        if 5 < c < 130 and (best is None or c > best):
+            best = c
+    return round(best) if best is not None else None
+
+
+def pressure(kind):
+    try:
+        line = Path(f'/proc/pressure/{kind}').read_text().splitlines()[0]
+        return float(line.split('avg10=')[1].split()[0])
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def speed(temp):
+    cpu, mem, io = (pressure(k) for k in ('cpu', 'memory', 'io'))
+    if cpu is None:
+        try:
+            load = os.getloadavg()[0] / (os.cpu_count() or 1)
+        except OSError:
+            load = 0
+        stall = load * 50
+    else:
+        stall = max(cpu, (mem or 0) * 2, (io or 0))
+    level = 4 if stall < 5 else 3 if stall < 15 else 2 if stall < 35 else 1 if stall < 60 else 0
+    if temp is not None and temp >= 85:
+        level = max(0, level - 1)
+    return level
+
+
+def status():
+    name, kind = model()
+    temp = temperature()
+    disk = shutil.disk_usage('/var' if Path('/var').is_dir() else '/')
+    level = speed(temp)
+    return {'model': name, 'kind': kind, 'temp': temp, 'used': disk.used, 'total': disk.total,
+            'level': level, 'speed': SPEEDS[level]}
+
+
+def tasks():
+    out = []
+    store = RUN / 'urax-store'
+    if store.is_dir():
+        sys.path.insert(0, str(Path(__file__).parent))
+        try:
+            from importlib.machinery import SourceFileLoader
+            jobs = SourceFileLoader('urax_store', str(Path(__file__).with_name('store'))).load_module().progress()
+        except Exception:
+            jobs = {}
+        for jid, j in jobs.items():
+            if not j.get('done'):
+                out.append({'id': 'store:' + jid, 'kind': j.get('action', 'install'), 'name': j.get('name') or jid,
+                            'pct': j.get('pct')})
+    for job in (RUN / 'urax-installer').glob('*.json') if (RUN / 'urax-installer').is_dir() else []:
+        try:
+            j = json.loads(job.read_text())
+        except (OSError, ValueError):
+            continue
+        if not j.get('done'):
+            out.append({'id': 'inst:' + job.stem, 'kind': 'install', 'name': j.get('name') or 'App', 'pct': j.get('pct')})
+    try:
+        grow = json.loads(Path('/var/lib/urax/storage-growth/status.json').read_text())
+        if grow.get('state') in ('queued', 'finishing'):
+            out.append({'id': 'storage', 'kind': 'system', 'name': f"Adding {grow.get('gb')} GB of storage",
+                        'pct': None, 'note': 'Finishes on the next Multiboot start' if grow['state'] == 'queued' else ''})
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def main():
+    op = json.load(sys.stdin).get('op')
+    if op == 'status':
+        return status()
+    if op == 'tasks':
+        return tasks()
+    raise ValueError('unknown op')
+
+
+if __name__ == '__main__':
+    try:
+        print(json.dumps({'ok': True, 'result': main()}))
+    except (ValueError, OSError) as e:
+        print(json.dumps({'ok': False, 'error': str(e)}))

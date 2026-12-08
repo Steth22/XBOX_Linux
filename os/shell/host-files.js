@@ -143,19 +143,43 @@
           fsv('thumb', { path: x.path }).then(r => { if (r.ok && r.result) { THUMB[x.path] = r.result; clearTimeout(draw.tt); draw.tt = setTimeout(draw, 150); } });
         }
       });
-      // Drag and drop: onto a folder (or a sidebar place) moves; hold Ctrl to copy.
-      const dropOn = (el, dest) => {
-        el.ondragover = e => { if (!dest || inTrash()) return; e.preventDefault(); e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move'; el.classList.add('drop'); };
-        el.ondragleave = () => el.classList.remove('drop');
+      // Drag and drop like Windows: same drive moves, another drive copies; Ctrl forces copy,
+      // Shift forces move. Drops from other apps (file:// links) work too, onto a folder, a
+      // sidebar place or the empty part of the folder. Hovering a folder for a moment opens it.
+      const driveOf = p => (String(p).match(/^\/run\/media\/[^/]+\/[^/]+|^\/media\/[^/]+|^\/mnt\/[^/]+/) || ['/'])[0];
+      const dragPaths = e => {
+        try { const own = JSON.parse(e.dataTransfer.getData('text/x-urax-paths') || '[]'); if (own.length) return own; } catch (err) { /* fall through */ }
+        return (e.dataTransfer.getData('text/uri-list') || '').split(/\r?\n/).filter(u => u.startsWith('file://'))
+          .map(u => { try { return decodeURIComponent(new URL(u).pathname); } catch (err) { return ''; } }).filter(Boolean);
+      };
+      const effect = (e, dest, paths) => e.ctrlKey ? 'copy' : e.shiftKey ? 'move'
+        : (paths && paths.length && paths.every(p => driveOf(p) === driveOf(dest)) ? 'move' : paths && paths.length ? 'copy' : 'move');
+      let spring = null;
+      const dropOn = (el, dest, isFolder) => {
+        el.ondragover = e => {
+          if (!dest || inTrash()) return;
+          e.preventDefault(); e.stopPropagation();
+          e.dataTransfer.dropEffect = effect(e, dest, window.uxDragPaths);
+          el.classList.add('drop');
+          if (isFolder && (!spring || spring.el !== el)) {
+            clearTimeout(spring && spring.t);
+            spring = { el, t: setTimeout(() => { spring = null; go(dest); }, 1100) };
+          }
+        };
+        el.ondragleave = () => { el.classList.remove('drop'); if (spring && spring.el === el) { clearTimeout(spring.t); spring = null; } };
         el.ondrop = e => {
-          e.preventDefault(); el.classList.remove('drop');
-          let paths = [];
-          try { paths = JSON.parse(e.dataTransfer.getData('text/x-urax-paths') || '[]'); } catch (err) { paths = []; }
-          paths = paths.filter(p => p !== dest);
-          if (paths.length) pasteInto(dest, e.ctrlKey ? 'copy' : 'cut', paths);
+          e.preventDefault(); e.stopPropagation(); el.classList.remove('drop');
+          if (spring) { clearTimeout(spring.t); spring = null; }
+          const all = dragPaths(e).filter(p => p !== dest && !dest.startsWith(p + '/'));
+          const mode = effect(e, dest, all) === 'copy' ? 'copy' : 'cut';
+          // Moving an item into the folder it is already in does nothing (like Windows).
+          const paths = mode === 'cut' ? all.filter(p => parent(p) !== dest) : all;
+          if (paths.length) pasteInto(dest, mode, paths);
         };
       };
-      B.querySelectorAll('.fxsi').forEach(x => { const d = x.dataset.s; if (d && d[0] === '/') dropOn(x, d); });
+      B.querySelectorAll('.fxsi').forEach(x => { const d = x.dataset.s; if (d && d[0] === '/') dropOn(x, d, false); });
+      const pane = B.querySelector('.fxc');
+      if (pane && st.loc && st.loc[0] === '/') dropOn(pane, st.loc, false);
       B.querySelectorAll('.fxi').forEach(d => {
         const x = it[+d.dataset.i];
         if (!inTrash()) {
@@ -166,8 +190,17 @@
             // file:// links too, so the desktop and other apps accept the drop.
             e.dataTransfer.setData('text/uri-list', [...st.sel].map(p => fileUrl(p)).join(String.fromCharCode(13, 10)));
             e.dataTransfer.effectAllowed = 'copyMove';
+            window.uxDragPaths = [...st.sel];
+            // A small "N items" badge under the pointer instead of the whole row.
+            const badge = document.createElement('div');
+            badge.textContent = st.sel.size > 1 ? st.sel.size + ' items' : x.n;
+            badge.style.cssText = 'position:fixed;top:-100px;left:0;padding:6px 10px;border-radius:8px;background:#4FB3F6;color:#0B1220;font:600 13px sans-serif;max-width:240px;overflow:hidden;white-space:nowrap';
+            document.body.appendChild(badge);
+            e.dataTransfer.setDragImage(badge, -12, -12);
+            setTimeout(() => badge.remove(), 0);
           };
-          if (x.dir) dropOn(d, x.path);
+          d.ondragend = () => { window.uxDragPaths = null; };
+          if (x.dir) dropOn(d, x.path, true);
         }
         d.onclick = e => { e.stopPropagation(); if (e.ctrlKey) { st.sel.has(x.path) ? st.sel.delete(x.path) : st.sel.add(x.path); } else if (e.shiftKey && st.sel.size) { const a = it.findIndex(q => st.sel.has(q.path)), b = it.indexOf(x); it.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(q => st.sel.add(q.path)); } else { st.sel.clear(); st.sel.add(x.path); } draw(); };
         d.ondblclick = () => open(x);

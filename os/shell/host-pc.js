@@ -798,6 +798,122 @@
       loadNets(); pcTray();
     });
   };
+  // ---- taskbar Activity + Status buttons (empty side of the taskbar; flips with the UI direction) ----
+  // Icons are PNG artwork in ui/tb/ (no SVG). Activity = things in progress (apps opening,
+  // installs/removals, system jobs), not file downloads (those have their own tray button).
+  if (SURF === 'bar') {
+    const E = window.uraxCommon.esc;
+    document.head.insertAdjacentHTML('beforeend', '<style>' +
+      '#uxtbx{position:absolute;inset-inline-start:12px;top:50%;transform:translateY(-50%);display:flex;gap:8px;align-items:center}' +
+      '#uxtbx button{border:0;color:#E8F1FB;font:600 13px/1 inherit;cursor:pointer;display:flex;align-items:center;gap:8px;height:44px;border-radius:12px;padding:0 12px;background:rgba(232,241,251,.06);transition:background .6s}' +
+      '#uxtbx button:hover,#uxtbx button:focus-visible{outline:2px solid #5EE6F0;outline-offset:1px}' +
+      '#uxtbx img{width:30px;height:30px;object-fit:contain}' +
+      '#uxact .n{min-width:18px;height:18px;border-radius:9px;background:#5EE6F0;color:#0B1220;font-size:11px;display:none;align-items:center;justify-content:center;padding:0 5px}' +
+      '#uxact.busy .n{display:flex}#uxact.busy img{animation:uxspin 1.6s linear infinite}@keyframes uxspin{to{transform:rotate(360deg)}}' +
+      '#uxstat{min-width:150px}#uxstat .t{display:flex;flex-direction:column;gap:3px;text-align:start}#uxstat small{font-weight:500;opacity:.85}' +
+      '#uxtbp{position:absolute;inset-inline-start:12px;bottom:76px;width:330px;display:none}' +
+      '#uxtbp .row{display:flex;gap:10px;align-items:center;padding:8px 4px}#uxtbp .row img{width:64px;height:64px;object-fit:contain}' +
+      '#uxtbp progress{width:100%}#uxtbp .k{opacity:.7;font-size:12px}' +
+      '</style>');
+    const box = document.createElement('div');
+    box.id = 'uxtbx';
+    box.innerHTML = '<button id="uxact" type="button" title="Activity"><img src="tb/activity.png" alt=""><span class="n">0</span></button>' +
+      '<button id="uxstat" type="button" title="Status"><img alt=""><span class="t"><span>--°C</span><small>--</small></span></button>';
+    $('#pctb').appendChild(box);
+    // Until the PNG artwork is installed, show the button's name instead of an empty image.
+    box.querySelectorAll('img').forEach(i => { i.onerror = () => { i.style.display = 'none'; if (i.parentNode.id === 'uxact' && !i.parentNode.querySelector('.lb')) i.insertAdjacentHTML('afterend', '<span class="lb">Activity</span>'); }; });
+    const pop = document.createElement('div');
+    pop.id = 'uxtbp';
+    pop.className = 'uxp uxw';
+    $('#pc').appendChild(pop);
+    const prevOpen = window.uxFlyOpen;
+    window.uxFlyOpen = () => (prevOpen && prevOpen()) || pop.style.display !== 'none';
+    let popKind = null, STAT = null, TASKS = [];
+    const LAUNCH = new Map();  // apps opening: id -> {name, since, wins}
+    // Keep the taskbar clear of the buttons when tasks are left-aligned.
+    const place = () => {
+      const tasks = $('#pctbc');
+      box.style.insetInlineStart = tasks?.classList.contains('left') ? (tasks.getBoundingClientRect().width + 24) + 'px' : '12px';
+    };
+
+    // Temperature -> colour: normal surface up to 60°C, then towards red at 90°C.
+    const heat = t => {
+      const k = t == null ? 0 : Math.max(0, Math.min(1, (t - 60) / 30));
+      return 'rgba(' + Math.round(232 - 22 * k) + ',' + Math.round(241 - 191 * k) + ',' + Math.round(251 - 201 * k) + ',' + (0.06 + 0.5 * k).toFixed(2) + ')';
+    };
+    const gb = n => (n / 1e9).toFixed(n >= 1e11 ? 0 : 1) + ' GB';
+    function drawStatus() {
+      if (!STAT) return;
+      const b = $('#uxstat');
+      b.querySelector('img').src = 'tb/' + STAT.kind + '.png';
+      b.querySelector('.t span').textContent = STAT.temp == null ? '--' : STAT.temp + '°C';
+      b.querySelector('small').textContent = STAT.speed;
+      b.style.background = heat(STAT.temp);
+      b.title = STAT.model + ' - ' + STAT.speed;
+      if (popKind === 'stat') statPop();
+    }
+    function statPop() {
+      const s = STAT || {};
+      const pct = s.total ? Math.round(s.used * 100 / s.total) : 0;
+      pop.innerHTML = '<div class="row"><img src="tb/' + E(s.kind || 'pc') + '.png" alt=""><div><b>' + E(s.model || '') + '</b>' +
+        '<div class="k">Speed: ' + E(s.speed || '') + '</div></div></div>' +
+        '<div class="row"><div style="flex:1"><div class="k">Temperature</div><b>' + (s.temp == null ? 'Unavailable' : s.temp + '°C') + '</b></div></div>' +
+        '<div class="row"><div style="flex:1"><div class="k">Storage used</div><b>' + gb(s.used || 0) + ' of ' + gb(s.total || 0) + ' (' + pct + '%)</b>' +
+        '<progress max="100" value="' + pct + '"></progress></div></div>';
+    }
+    function actPop() {
+      const all = allTasks();
+      const label = { open: 'Opening', install: 'Installing', remove: 'Removing', system: 'System' };
+      pop.innerHTML = '<b>Activity</b>' + (all.length ? all.map(t => '<div class="row"><div style="flex:1"><div class="k">' + E(label[t.kind] || 'Working') + '</div><b>' + E(t.name) + '</b>' +
+        (t.note ? '<div class="k">' + E(t.note) + '</div>' : '') +
+        (Number.isFinite(t.pct) && t.pct > 0 ? '<progress max="100" value="' + Math.round(t.pct) + '"></progress>' : '<progress></progress>') + '</div></div>').join('')
+        : '<div class="row k">Nothing is running right now</div>');
+    }
+    const allTasks = () => [...LAUNCH.values()].map(l => ({ kind: 'open', name: l.name })).concat(TASKS);
+    function drawActivity() {
+      const n = allTasks().length, b = $('#uxact');
+      b.classList.toggle('busy', n > 0);
+      b.querySelector('.n').textContent = n;
+      if (popKind === 'act') actPop();
+    }
+    const toggle = kind => {
+      if (popKind === kind) { popKind = null; pop.style.display = 'none'; return; }
+      popKind = kind;
+      kind === 'act' ? actPop() : statPop();
+      pop.style.display = 'block';
+    };
+    $('#uxact').onclick = e => { e.stopPropagation(); toggle('act'); };
+    $('#uxstat').onclick = e => { e.stopPropagation(); toggle('stat'); };
+    document.addEventListener('click', e => { if (popKind && !pop.contains(e.target)) { popKind = null; pop.style.display = 'none'; } });
+    document.addEventListener('keydown', e => { if (popKind && e.key === 'Escape') { popKind = null; pop.style.display = 'none'; } });
+
+    // Apps opening: from the launch call until a new window shows up (or 30 s).
+    const launch = U.launch;
+    U.launch = function (exec) {
+      const word = String(exec || '').trim().split(/\s+/).find(w => !/^(env|flatpak|run|-\S*|\w+=\S*)$/.test(w)) || 'App';
+      const name = word.split('/').pop().split('.').pop().replace(/^\w/, c => c.toUpperCase());
+      const id = Math.random().toString(36).slice(2);
+      LAUNCH.set(id, { name, since: Date.now(), wins: (typeof WINS !== 'undefined' ? WINS.length : 0) });
+      drawActivity();
+      return launch.apply(this, arguments);
+    };
+    setInterval(() => {
+      const now = Date.now(), wins = typeof WINS !== 'undefined' ? WINS.length : 0;
+      let changed = false;
+      for (const [id, l] of LAUNCH) if (wins > l.wins || now - l.since > 30000) { LAUNCH.delete(id); changed = true; }
+      if (changed) drawActivity();
+      place();
+    }, 1000);
+
+    const poll = () => {
+      if (document.hidden) return;
+      U.svc('activity', { op: 'status' }).then(r => { if (r.ok) { STAT = r.result; drawStatus(); } });
+      U.svc('activity', { op: 'tasks' }).then(r => { if (r.ok) { TASKS = r.result || []; drawActivity(); } });
+    };
+    setTimeout(poll, 1200);
+    setInterval(poll, 5000);
+  }
+
   // Start PC Mode only after every override is in place.
   pcOpen();
   if (SURF === 'bar') U.svc('accounts', { op: 'set_mode', mode: 'pc' });  // sign-in screen: Windows style next time

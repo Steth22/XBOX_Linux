@@ -86,4 +86,9 @@ fi
 # Memory watch for this profile (one per profile, also across sign-ins).
 pkill -u "$(id -u)" -f '^/usr/bin/python3 /usr/libexec/urax/urax-memguard' 2>/dev/null
 [ -x /usr/libexec/urax/urax-memguard ] && setsid /usr/libexec/urax/urax-memguard >/dev/null 2>&1 < /dev/null &
+# Preload Files and Settings hidden after sign-in settles, so opening them is instant
+# (only with a urax-shell that knows --preload; an older one would show the windows).
+if grep -q -- '--preload' /usr/bin/urax-shell 2>/dev/null; then
+  ( sleep 25; for w in files settings; do setsid /usr/bin/urax-shell --window "$w" --preload >/dev/null 2>&1 < /dev/null & sleep 8; done ) &
+fi
 exec /usr/bin/startplasma-wayland
