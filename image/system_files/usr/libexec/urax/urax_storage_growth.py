@@ -146,6 +146,12 @@ def finish_growth():
                            'write': 'The PS4 drive could not finish allocating space.'}.get(code, 'The PS4 loader could not expand the disk.')
                 finish(job, 'failed', message)
                 return
+            # The loader journal may have been edited to a smaller target (e.g. 100 GB -> 10 GB);
+            # accept whatever whole-GB size the loader actually finished.
+            capacity = disk_capacity()
+            if token == job['id'] and code == 'ready' and capacity and job['base'] < capacity < job['target'] \
+                    and (capacity - job['base']) % GIB == 0:
+                job['target'], job['gb'] = capacity, (capacity - job['base']) // GIB
         if disk_capacity() != job['target']:
             if not (DIRECTORY / 'request').exists():
                 finish(job, 'failed', 'The expansion request was interrupted before it was saved.')
