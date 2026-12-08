@@ -239,3 +239,18 @@ bundle, last release pack, pack tools).
 - New workflow `uraxos-shell-check`: push to branch `shell-check` compiles urax-shell only
   (~6 min) and publishes the binary to release `shell-check`; quick packs can carry it
   (mkpack.py 6th argument). The builder uses the image's Qt (6.11, same as the PS4 binary).
+- Fallback: the pack keeps the previous urax-shell as `/usr/libexec/urax/urax-shell.prev`; the
+  greeter and the desktop watcher start it when the new one cannot start at all.
+- PS4 Settings > Updates > "Undo last update": the files the last quick update replaced are kept
+  (`/var/lib/urax/ps4-updates/undo`) and put back crash-safely (same journal as an update).
+- Devices: button mapping (swap confirm/back, Steam controller page). Storage: "Move games" opens
+  Steam's storage manager. Rest mode now also turns the PS4 screen off (`rest-now`).
+- Games without hardware Vulkan: the sign-in checks `vulkaninfo` once per boot
+  (`$XDG_RUNTIME_DIR/urax-vulkan`); with none, Proton uses WineD3D (`PROTON_USE_WINED3D=1`) and
+  urax-run skips gamescope / lsfg-vk so the game still starts. Game settings say so.
+- urax-run moved to `/usr/libexec/urax/urax-run` (quick packs can update it); `/usr/bin/urax-run`
+  is a shim, and Steam launch options are rewritten to the new path by `steam-prep`.
+- PS4: `KWIN_USE_OVERLAYS=0` (the kernel log shows alpha planes without a blend mode; keep all
+  windows in KWin's composited picture).
+- Verify on the PS4: the system report (Vulkan present? `urax-vulkan` file), Minecraft bands,
+  PC Mode window memory, Undo last update, a Proton game start.
