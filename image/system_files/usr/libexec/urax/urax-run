@@ -1,0 +1,86 @@
+#!/bin/bash
+# urax-run: starts a game with its UraxOS per-game settings (App Library > Game settings).
+# Steam games get it automatically as their launch option:  urax-run %command%
+#   performance mode -> power profile while the game runs (restored after)
+#   frame limit / overlay -> MangoHud;  resolution / FSR -> gamescope;  frame generation -> lsfg-vk
+set -u
+# Steam sets SteamAppId; Heroic and UraxOS's own launcher set URAX_GAME_ID (e.g. heroic_<id>).
+APPID="${SteamAppId:-${STEAM_COMPAT_APP_ID:-${URAX_GAME_ID:-}}}"
+PROFILE="$HOME/.config/uraxos/games/${APPID:-none}.json"
+
+get() {  # get KEY DEFAULT
+  [ -f "$PROFILE" ] || { echo "$2"; return; }
+  python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], sys.argv[3]))' "$PROFILE" "$1" "$2" 2>/dev/null || echo "$2"
+}
+
+# No hardware Vulkan (checked once per boot at sign-in, see urax-plasma-session): Proton then
+# draws through OpenGL, and the Vulkan-only helpers below (gamescope, lsfg-vk) are skipped so
+# the game still starts instead of failing before its first frame.
+novk=0
+[ "$(cat "${XDG_RUNTIME_DIR:-/tmp}/urax-vulkan" 2>/dev/null)" = none ] && { novk=1; export PROTON_USE_WINED3D=1; }
+
+[ -f "$PROFILE" ] || exec "$@"
+
+perf=$(get perf Balanced); fps=$(get fps 'No limit'); overlay=$(get overlay Off)
+res=$(get res Auto); fsr=$(get fsr Off); fg=$(get fg Off)
+
+# Performance mode for this game only (tuned-ppd / power-profiles-daemon over D-Bus).
+PPD=(net.hadess.PowerProfiles /net/hadess/PowerProfiles net.hadess.PowerProfiles ActiveProfile)
+ppd_get() { busctl get-property --system "${PPD[@]}" 2>/dev/null | cut -d'"' -f2; }
+ppd_set() { busctl set-property --system "${PPD[@]}" s "$1" 2>/dev/null; }
+prev=$(ppd_get); prev=${prev:-balanced}
+case "$perf" in
+  Saver) ppd_set power-saver ;;
+  Performance) ppd_set performance ;;
+  *) ppd_set balanced ;;
+esac
+trap 'ppd_set "$prev"' EXIT
+
+# Frame limit and overlay through MangoHud.
+mh=()
+[ "$fps" != "No limit" ] && mh+=("fps_limit=$fps")
+case "$overlay" in
+  FPS) mh+=("preset=1") ;;
+  Full) mh+=("preset=3") ;;
+  *) mh+=("no_display") ;;
+esac
+wrap=()
+if [ "$fps" != "No limit" ] || [ "$overlay" != "Off" ]; then
+  MANGOHUD_CONFIG=$(IFS=,; echo "${mh[*]}"); export MANGOHUD_CONFIG
+  # The mangohud wrapper (--dlsym) covers OpenGL games too; MANGOHUD=1 only loads the Vulkan layer.
+  if command -v mangohud >/dev/null; then wrap=(mangohud --dlsym); else export MANGOHUD=1; fi
+fi
+
+# Frame generation (lsfg-vk; needs Lossless Scaling owned on Steam, and Vulkan).
+[ "$novk" = 1 ] && fg=Off
+case "$fg" in
+  2x) export ENABLE_LSFG=1 LSFG_MULTIPLIER=2 ;;
+  3x) export ENABLE_LSFG=1 LSFG_MULTIPLIER=3 ;;
+esac
+
+# Resolution / FSR through gamescope (the game renders smaller, gamescope scales to the screen).
+if [ "$novk" = 0 ] && command -v gamescope >/dev/null && { [ "$res" != "Auto" ] || [ "$fsr" = "On" ]; }; then
+  # Output size = the screen; the game renders at the chosen size (or 2/3 of the screen for FSR).
+  read -r W H < <(python3 - <<'EOF' 2>/dev/null
+import json, subprocess
+try:
+    outs = json.loads(subprocess.run(['kscreen-doctor', '-j'], capture_output=True, text=True, timeout=5).stdout)['outputs']
+    o = next(x for x in outs if x.get('enabled'))
+    m = next(x for x in o['modes'] if x['id'] == o['currentModeId'])
+    print(m['size']['width'], m['size']['height'])
+except Exception:
+    print(1920, 1080)
+EOF
+)
+  W=${W:-1920}; H=${H:-1080}
+  case "$res" in 720p) w=1280 h=720 ;; 1080p) w=1920 h=1080 ;; 1440p) w=2560 h=1440 ;; *) w=0 h=0 ;; esac
+  if [ "$w" -eq 0 ] && [ "$fsr" = "On" ]; then w=$((W * 2 / 3)); h=$((H * 2 / 3)); fi
+  gs=(gamescope -f -W "$W" -H "$H")
+  [ "$w" -gt 0 ] && gs+=(-w "$w" -h "$h")
+  [ "$fsr" = "On" ] && gs+=(-F fsr)
+  [ "$fps" != "No limit" ] && gs+=(-r "$fps")
+  "${gs[@]}" -- "${wrap[@]}" "$@"
+  exit $?
+fi
+
+"${wrap[@]}" "$@"

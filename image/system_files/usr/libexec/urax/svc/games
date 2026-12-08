@@ -18,7 +18,8 @@ HOME = Path.home()
 DIR = HOME / '.config' / 'uraxos' / 'games'
 STEAM = next((p for p in (HOME / '.local/share/Steam', HOME / '.steam/steam') if (p / 'config').exists()), None)
 KEYS = {'pad', 'perf', 'res', 'fps', 'proton', 'overlay', 'fsr', 'fg'}
-LAUNCH = 'urax-run %command%'
+LAUNCH = '/usr/libexec/urax/urax-run %command%'
+OLD_LAUNCH = re.compile(r'(?<![/\w-])urax-run(?=\s)')
 PROTON = {'Proton (official)': '', 'Proton-GE': 'GE-Proton', 'Native': 'native'}
 
 
@@ -123,6 +124,9 @@ def steam_prep():
             cur = a.get('LaunchOptions', '')
             if 'urax-run' not in cur:  # keep the person's own options, wrapped by ours
                 a['LaunchOptions'] = LAUNCH if not cur else cur.replace('%command%', LAUNCH) if '%command%' in cur else f'{LAUNCH} {cur}'
+                changed += 1
+            elif OLD_LAUNCH.search(cur):  # written before urax-run moved to /usr/libexec/urax
+                a['LaunchOptions'] = OLD_LAUNCH.sub('/usr/libexec/urax/urax-run', cur)
                 changed += 1
         cfg.with_suffix('.vdf.urax-bak').write_text(cfg.read_text(errors='ignore'))
         cfg.write_text(vdf_dump(data))
