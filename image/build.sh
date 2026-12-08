@@ -43,6 +43,8 @@ done < /tmp/urax-cursor-aliases.txt
 rm -f /tmp/urax-cursor-aliases.txt
 kwriteconfig6 --file /etc/xdg/kcminputrc --group Mouse --key cursorTheme Urax
 chmod 755 /usr/libexec/urax/svc/* /usr/libexec/urax/urax-notifyd
+# Ready bytecode for the shared Python modules: profiles cannot write it next to them.
+python3 -m compileall -q /usr/libexec/urax || true
 # Our notification server replaces Plasma's (plasmashell is masked below).
 systemctl --global enable urax-notifyd.service
 # Per-game settings: Steam games start through urax-run (prepared at sign-in, before Steam).

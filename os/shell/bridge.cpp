@@ -24,6 +24,7 @@
 #include <QElapsedTimer>
 #include <memory>
 #include <QTimer>
+#include <unistd.h>
 
 static QString shotsDir();
 static bool devMode() { return qEnvironmentVariableIsSet("URAX_DEV"); }
@@ -61,6 +62,9 @@ void Bridge::svc(int id, const QString &name, const QString &json) {
     if (!longOps.contains(op))
       QTimer::singleShot(120000, p, [p] { if (p->state() != QProcess::NotRunning) p->kill(); });
   }
+  // Services are short helper processes the shell runs every few seconds: run them at a lower
+  // CPU priority so a game in front never waits for a background check.
+  p->setChildProcessModifier([] { if (nice(10) == -1) {} });
   p->start("/usr/libexec/urax/svc/" + name, {});
   p->write(json.toUtf8());
   p->closeWriteChannel();

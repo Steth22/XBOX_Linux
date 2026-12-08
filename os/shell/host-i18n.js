@@ -202,6 +202,9 @@
   // The profile's choice (Settings > Personalization > Language), shared by every surface.
   const check = () => U.svc('session', { op: 'prefs-get' }).then(r => setLang(!!(r.ok && r.result && r.result.lang && r.result.lang !== 'English')));
   check();
-  setInterval(check, 3000);
+  // Language changes are rare: check now and then, and whenever this surface comes back into view.
+  setInterval(() => { if (!document.hidden) check(); }, 15000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+  window.addEventListener('focus', check);
   window.uraxI18n = { setLang, tr };
 })();

@@ -170,10 +170,10 @@
   });
   // Live: something changed ~/Desktop (a download, a save, another window).
   setInterval(() => {
-    if (!st.desk || st.ren || drag) return;
+    if (!st.desk || st.ren || drag || document.hidden) return;
     fsv('stamp', { path: st.desk }).then(r => { if (r.ok && r.result !== st.stamp) load(); });
     fsv('places').then(r => { if (r.ok && r.result.trash !== st.trash) { st.trash = r.result.trash; pcIcons(); } });
-  }, 3000);
+  }, 5000);
   // Redraw when the icon area changes size (resolution change, first show).
   let lastSize = '';
   new ResizeObserver(() => { const s = el.clientWidth + 'x' + el.clientHeight; if (s !== lastSize) { lastSize = s; pcIcons(); } }).observe(el);

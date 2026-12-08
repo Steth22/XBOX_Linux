@@ -765,7 +765,8 @@
     });
   }
   applyLook();
-  setInterval(applyLook, 5000);
+  setInterval(() => { if (!document.hidden) applyLook(); }, 10000);
+  window.addEventListener('focus', applyLook);
 
   // ---- system state (same switches as Console Mode) ----
   let st = { vol, wifi, bt };

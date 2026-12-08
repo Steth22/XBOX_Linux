@@ -19,7 +19,8 @@ output.mkdir(parents=True, exist_ok=True)
 with (output / f'uraxos-ps4-update-{version}.pack').open('wb') as pack:
     for path in sorted(paths):
         name = path.relative_to(source).as_posix()
-        if path.is_symlink() or not path.is_file() or not updater['managed'](name):
+        # Bytecode is rebuilt on the PS4 at boot; shipping it would resend it with every update.
+        if path.is_symlink() or not path.is_file() or '__pycache__' in path.parts or not updater['managed'](name):
             continue
         raw = path.read_bytes()
         if len(raw) > updater['LIMIT']:

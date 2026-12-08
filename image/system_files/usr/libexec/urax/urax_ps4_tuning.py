@@ -98,6 +98,10 @@ def apply():
                          '[Manager]\nDefaultTimeoutStopSec=10s\n')
     write_if_changed(SYSCTL, SYSCTL_TEXT)
     run('sysctl', '-q', '-p', str(SYSCTL))
+    # The shell starts small Python helpers every few seconds. Profiles cannot write next to
+    # them, so without ready bytecode every start compiles the shared modules again. Updates
+    # replace sources in place: refresh the bytecode once per boot (only changed files).
+    run('/usr/bin/python3', '-m', 'compileall', '-q', '-j', '0', '/usr/libexec/urax', timeout=120)
     if not swap_active() and not zram_swap():
         # The first swap file takes a while on the PS4 drive: never hold up the sign-in screen.
         # A transient unit outlives this one-shot boot step (its leftover processes are stopped).

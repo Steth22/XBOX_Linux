@@ -1241,7 +1241,7 @@
       });
     });
   }
-  setInterval(loadPhones, 5000);
+  setInterval(() => { if (!document.hidden) loadPhones(); }, 8000);
   loadPhones();
   function phonePage(d) {
     dgOpen({ t: d.n, x: (d.reachable ? 'Connected' : 'Not nearby') + (d.battery != null ? ' • battery ' + d.battery + '%' : ''), list: true, btns: [
@@ -1500,7 +1500,7 @@
   KEEP.push('autoplay');
   const seenDrives = new Set();
   let firstDrives = true;
-  setInterval(() => hw('drives').then(r => {
+  setInterval(() => !document.hidden && hw('drives').then(r => {
     const list = ((r.ok && r.result) || []).map(d => Object.assign({}, d, { label: safe(d.label) }));
     list.forEach(d => {
       if (seenDrives.has(d.dev)) return;
@@ -1514,7 +1514,7 @@
     });
     [...seenDrives].forEach(dev => { if (!list.some(d => d.dev === dev)) seenDrives.delete(dev); });
     firstDrives = false;
-  }), 5000);
+  }), 8000);
 
   // About: rename the PC. Time and language: automatic time, or set the clock by hand.
   const _about = cat('About').r;
