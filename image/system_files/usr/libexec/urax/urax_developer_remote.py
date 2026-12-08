@@ -438,7 +438,7 @@ def log_snapshot():
                # Graphics problems in games: the GPU driver (kernel) and the compositor/game side.
                ('GPU driver (kernel)', args + ['-k', '-p', 'warning'] + grep + ['amdgpu|drm|radeon|gpu|ring|fault|hang|oom']),
                ('Games and compositor', args + ['--user'] + grep +
-                ['kwin|xwayland|radeonsi|mesa|amdgpu|opengl|glx|egl|java|minecraft|prism|steam|wine|proton'])]
+                ['urax-slow|kwin|xwayland|radeonsi|mesa|amdgpu|opengl|glx|egl|java|minecraft|prism|steam|wine|proton'])]
     blocks = []
     for title, command in journal:
         try:

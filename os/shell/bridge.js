@@ -8,7 +8,8 @@
   function svc(name, req) {
     return new Promise(res => {
       const id = ++seq;
-      pending.set(id, res);
+      const t0 = performance.now(), op = (req && req.op) || '';
+      pending.set(id, r => { const ms = performance.now() - t0; if (ms > 4000) slow('svc ' + name + ' ' + op, ms); res(r); });
       call('svc', [id, name, JSON.stringify(req || {})]);
     });
   }
@@ -22,7 +23,23 @@
   }
   let launchFail = null;
   const J = cb => r => { if (!cb) return; try { cb(typeof r === 'string' && r ? JSON.parse(r) : r); } catch (e) { cb(r); } };
-  function call(m, args, cb) { if (api) api[m](...args, cb || (() => {})); else q.push([m, args, cb]); }
+  // Stall gauge: a click that "does nothing" is usually the page waiting. Slow round trips and
+  // frozen stretches go to the journal as "[urax-slow] ..." (read with Log live).
+  const where = () => ((window.__URAX_SYS || {}).surface || '') + ((window.__URAX_SYS || {}).window ? ':' + window.__URAX_SYS.window : '');
+  const slow = (what, ms) => console.warn('[urax-slow] ' + where() + ' ' + what + ' ' + Math.round(ms) + 'ms');
+  function call(m, args, cb) {
+    const t0 = performance.now();
+    const done = r => { const ms = performance.now() - t0; if (ms > 700 && m !== 'svc' && m !== 'call') slow(m, ms); if (cb) cb(r); };
+    if (api) api[m](...args, done); else q.push([m, args, done]);
+  }
+  (function () {
+    let last = performance.now();
+    setInterval(() => {
+      const now = performance.now(), late = now - last - 500;
+      last = now;
+      if (late > 700 && !document.hidden) slow('page froze', late);
+    }, 500);
+  })();
   window.urax = {
     host: 'uraxos',
     sys: () => window.__URAX_SYS,
