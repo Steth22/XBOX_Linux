@@ -72,6 +72,21 @@ if [ "$(cat /etc/uraxos/platform 2>/dev/null)" = ps4 ]; then
   # frames shown before the worker finished them).
   flatpak override --user --unset-env=MESA_LOADER_DRIVER_OVERRIDE org.prismlauncher.PrismLauncher >/dev/null 2>&1
   flatpak override --user --env=mesa_glthread=false org.prismlauncher.PrismLauncher >/dev/null 2>&1
+  # Windows games: Proton draws Direct3D through Vulkan (DXVK). When the PS4 kernel offers no
+  # hardware Vulkan driver (only the CPU one, or none), those games crash or crawl at start.
+  # Then let Proton draw through OpenGL (WineD3D) instead, which the PS4 GPU does run.
+  # The answer is kept for this boot (vulkaninfo takes a moment on the PS4).
+  vkstate=${XDG_RUNTIME_DIR:-/tmp}/urax-vulkan
+  if [ ! -f "$vkstate" ] && command -v vulkaninfo >/dev/null 2>&1; then
+    if timeout 8 vulkaninfo --summary 2>/dev/null | grep -Eq 'PHYSICAL_DEVICE_TYPE_(INTEGRATED|DISCRETE)_GPU'; then
+      echo gpu > "$vkstate"
+    else
+      echo none > "$vkstate"
+    fi
+  fi
+  if [ "$(cat "$vkstate" 2>/dev/null)" = none ]; then
+    export PROTON_USE_WINED3D=1
+  fi
   # Background helpers that slow sign-in and eat memory on the PS4: the store's update
   # notifier (UraxOS updates itself), phone pairing, the welcome tour and calendar reminders
   # (which start a whole database server).

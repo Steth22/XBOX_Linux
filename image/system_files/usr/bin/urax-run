@@ -13,6 +13,12 @@ get() {  # get KEY DEFAULT
   python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], sys.argv[3]))' "$PROFILE" "$1" "$2" 2>/dev/null || echo "$2"
 }
 
+# No hardware Vulkan (checked once per boot at sign-in, see urax-plasma-session): Proton then
+# draws through OpenGL, and the Vulkan-only helpers below (gamescope, lsfg-vk) are skipped so
+# the game still starts instead of failing before its first frame.
+novk=0
+[ "$(cat "${XDG_RUNTIME_DIR:-/tmp}/urax-vulkan" 2>/dev/null)" = none ] && { novk=1; export PROTON_USE_WINED3D=1; }
+
 [ -f "$PROFILE" ] || exec "$@"
 
 perf=$(get perf Balanced); fps=$(get fps 'No limit'); overlay=$(get overlay Off)
@@ -45,14 +51,15 @@ if [ "$fps" != "No limit" ] || [ "$overlay" != "Off" ]; then
   if command -v mangohud >/dev/null; then wrap=(mangohud --dlsym); else export MANGOHUD=1; fi
 fi
 
-# Frame generation (lsfg-vk; needs Lossless Scaling owned on Steam).
+# Frame generation (lsfg-vk; needs Lossless Scaling owned on Steam, and Vulkan).
+[ "$novk" = 1 ] && fg=Off
 case "$fg" in
   2x) export ENABLE_LSFG=1 LSFG_MULTIPLIER=2 ;;
   3x) export ENABLE_LSFG=1 LSFG_MULTIPLIER=3 ;;
 esac
 
 # Resolution / FSR through gamescope (the game renders smaller, gamescope scales to the screen).
-if [ "$res" != "Auto" ] || [ "$fsr" = "On" ]; then
+if [ "$novk" = 0 ] && command -v gamescope >/dev/null && { [ "$res" != "Auto" ] || [ "$fsr" = "On" ]; }; then
   # Output size = the screen; the game renders at the chosen size (or 2/3 of the screen for FSR).
   read -r W H < <(python3 - <<'EOF' 2>/dev/null
 import json, subprocess
