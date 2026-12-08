@@ -556,10 +556,44 @@ def launch_windows(key: str, link_key: str):
     os.execvpe(command[0], command, wine_environment(prefix))
 
 
+QUARANTINE = HOME / '.local/share/uraxos/quarantine'
+
+
+def virus_check(p: Path):
+    """Scan the file with ClamAV before anything runs it; an infected file goes to quarantine.
+
+    A scanner without signatures (or no scanner) does not block the install."""
+    if not shutil.which('clamscan'):
+        return
+    try:
+        result = subprocess.run(['nice', '-n', '10', 'clamscan', '--no-summary', '--infected', str(p)],
+                                capture_output=True, text=True, timeout=900)
+    except subprocess.TimeoutExpired:
+        return
+    if result.returncode != 1:
+        return
+    found = next((line.rsplit(':', 1)[-1].replace('FOUND', '').strip()
+                  for line in result.stdout.splitlines() if line.endswith('FOUND')), 'malware')
+    QUARANTINE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    target = QUARANTINE / f'{int(time.time())}-{p.name}'
+    try:
+        shutil.move(str(p), target)
+        target.chmod(0o600)
+        where = 'It was moved to quarantine.'
+    except OSError:
+        where = 'Delete it.'
+    subprocess.run(['notify-send', '-a', 'UraxOS Security', '-u', 'critical', 'Threat blocked',
+                    f'{p.name} contains {found}. {where}'], capture_output=True)
+    raise NotInstallable(f'Threat found ({found}). {where}')
+
+
 def run_job(job: Path, path: str):
     p = Path(path)
     try:
         info = check(p)
+        log(job, name=info['name'], pct=2)
+        if info['how'] != 'flatpakref':
+            virus_check(p)
         log(job, name=info['name'], pct=5)
         how = info['how']
         if how == 'flatpakref':
