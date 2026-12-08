@@ -122,25 +122,43 @@ def kwin_rules(cmd: list) -> None:
     subprocess.run(['kwriteconfig6', '--file', 'kwinrulesrc', *cmd], capture_output=True, timeout=10)
 
 
+SCRIPT_NAME = 'urax-console-fullscreen'
+SCRIPT = """// UraxOS: the next app window opened from Console Mode goes full screen (once, then off).
+const until = Date.now() + 60000;
+workspace.windowAdded.connect(function (w) {
+    if (Date.now() > until || !w.normalWindow || String(w.resourceClass).indexOf('uraxos') === 0) return;
+    w.fullScreen = true;
+});
+"""
+
+
+def kwin_call(path: str, method: str, *args: str) -> str:
+    out = subprocess.run(['dbus-send', '--session', '--print-reply', '--type=method_call', '--dest=org.kde.KWin',
+                          path, method, *args], capture_output=True, text=True, timeout=10).stdout
+    return out
+
+
 def console_apps(on: bool) -> dict:
-    """While Console Mode hands the screen to an app or game, KWin opens every new window full
-    screen (like a console) instead of as a desktop window; turned off when the console is back."""
+    """Console Mode only: windows of an app started from the console open full screen. This is a
+    temporary KWin script (nothing saved), so PC Mode and other launches are never affected."""
+    # Clean up the old saved window rule from earlier versions.
     read = subprocess.run(['kreadconfig6', '--file', 'kwinrulesrc', '--group', 'General', '--key', 'rules'],
                           capture_output=True, text=True, timeout=10).stdout.strip()
-    rules = [r for r in read.split(',') if r and r != RULE]
+    if RULE in read.split(','):
+        rules = [r for r in read.split(',') if r and r != RULE]
+        kwin_rules(['--group', 'General', '--key', 'rules', ','.join(rules)])
+        kwin_rules(['--group', 'General', '--key', 'count', str(len(rules))])
+        subprocess.run(['kwriteconfig6', '--file', 'kwinrulesrc', '--group', RULE, '--key', 'Enabled', 'false'],
+                       capture_output=True, timeout=10)
+        kwin_call('/KWin', 'org.kde.KWin.reconfigure')
+    kwin_call('/Scripting', 'org.kde.kwin.Scripting.unloadScript', f'string:{SCRIPT_NAME}')
     if on:
-        for key, value in (('Description', 'UraxOS: apps started from Console Mode open full screen'),
-                           # Never the UraxOS shell's own surfaces (console, PC desktop, taskbar).
-                           ('wmclass', '^(?!uraxos-shell$).*$'), ('wmclassmatch', '3'), ('wmclasscomplete', 'false'),
-                           # "Apply initially": the app opens full screen, and nothing stays forced afterwards.
-                           ('types', '1'), ('fullscreen', 'true'), ('fullscreenrule', '2'),
-                           ('noborder', 'true'), ('noborderrule', '2')):
-            kwin_rules(['--group', RULE, '--key', key, value])
-        rules.append(RULE)
-    kwin_rules(['--group', 'General', '--key', 'rules', ','.join(rules)])
-    kwin_rules(['--group', 'General', '--key', 'count', str(len(rules))])
-    subprocess.run(['dbus-send', '--session', '--type=method_call', '--dest=org.kde.KWin', '/KWin',
-                    'org.kde.KWin.reconfigure'], capture_output=True, timeout=10)
+        path = Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp')) / f'{SCRIPT_NAME}.js'
+        path.write_text(SCRIPT)
+        reply = kwin_call('/Scripting', 'org.kde.kwin.Scripting.loadScript', f'string:{path}', f'string:{SCRIPT_NAME}')
+        num = reply.split()[-1] if reply.split() else ''
+        if num.lstrip('-').isdigit() and int(num) >= 0:
+            kwin_call(f'/Scripting/Script{num}', 'org.kde.kwin.Script.run')
     return {'ok': True}
 
 
