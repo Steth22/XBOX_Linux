@@ -470,11 +470,11 @@ def wine_flatpak_installed() -> bool:
     return subprocess.run(['flatpak', 'info', WINE_FLATPAK], capture_output=True, timeout=30).returncode == 0
 
 
-def ensure_wine(job: Path):
+def ensure_wine(job: Path, app: str = 'Windows app'):
     """Wine from the system when it has one, else Flathub's build (fetched on the first .exe)."""
     if shutil.which('wine') or wine_flatpak_installed():
         return
-    log(job, name='Wine (needed once for Windows apps)', pct=1)
+    log(job, name=f'{app}: getting Wine first (only once)', pct=1)
     for scope in ('--system', '--user'):
         listing = subprocess.run(['flatpak', 'remote-ls', scope, '--app', '--columns=ref', 'flathub'],
                                  capture_output=True, text=True, timeout=120).stdout
@@ -482,9 +482,9 @@ def ensure_wine(job: Path):
                        if line.strip().startswith(f'app/{WINE_FLATPAK}/x86_64/stable')),
                       key=lambda ref: [int(n) for n in re.findall(r'\d+', ref.rsplit('/', 1)[-1])])
         if refs:
-            flatpak(job, ['flathub', refs[-1]], 'Wine')
+            flatpak(job, ['flathub', refs[-1]], f'{app}: getting Wine first (only once)')
             return
-    flatpak(job, ['flathub', WINE_FLATPAK], 'Wine')
+    flatpak(job, ['flathub', WINE_FLATPAK], f'{app}: getting Wine first (only once)')
 
 
 def wine(prefix: Path, *args) -> list:
@@ -511,7 +511,7 @@ def install_windows(job: Path, installer: Path):
     prefix = folder / 'prefix'
     with (folder / 'lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        ensure_wine(job)
+        ensure_wine(job, ' '.join(installer.stem.split()) or 'Windows app')
         log(job, name=' '.join(installer.stem.split()) or 'Windows app', pct=15)
         result = subprocess.run(wine(prefix, 'start', '/wait', '/unix', str(installer.resolve())),
                                 cwd=installer.parent, env=wine_environment(prefix), timeout=3600)

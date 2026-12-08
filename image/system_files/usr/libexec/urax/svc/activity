@@ -32,7 +32,9 @@ def model():
         return 'PS4 Pro', 'ps4pro'
     if '104d:908f' in ids:
         return 'PS4', 'ps4'
-    if ids & {'104d:90a3', '104d:90d7'}:
+    if '104d:90a3' in ids:  # Belize: the owner's console is a regular PS4 (owner decision)
+        return 'PS4', 'ps4'
+    if '104d:90d7' in ids:
         return 'PS4 Slim', 'ps4slim'
     try:
         platform = Path('/etc/uraxos/platform').read_text().strip()

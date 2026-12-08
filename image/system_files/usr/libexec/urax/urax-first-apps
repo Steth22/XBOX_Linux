@@ -12,6 +12,13 @@ mkdir -p /var/lib/urax /run/urax
 exec 9>/run/urax/first-apps.lock
 flock -n 9 || exit 0
 
+# No automatic downloads: apps are installed only when the user asks (Store, or Brave from
+# Settings). The boot-time service run (no arguments) just marks itself done and stops.
+if [ -z "${1:-}" ]; then
+  touch "$STAMP"
+  exit 0
+fi
+
 add_remote() {
   timeout 60 flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 }
