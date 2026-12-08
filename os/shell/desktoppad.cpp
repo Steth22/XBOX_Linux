@@ -8,6 +8,9 @@
 #include <QDBusPendingReply>
 #include <QDir>
 #include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QStandardPaths>
 #include <QUuid>
 #include <algorithm>
 #include <cerrno>
@@ -32,6 +35,15 @@ DesktopPad::DesktopPad(WindowTracker *tracker, QObject *parent) : QObject(parent
 }
 
 DesktopPad::~DesktopPad() { cancel("off"); }
+
+void DesktopPad::readSpeed() {
+  QFile f(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/uraxos/prefs.json");
+  if (!f.open(QIODevice::ReadOnly)) return;
+  const QJsonValue v = QJsonDocument::fromJson(f.readAll()).object().value("sens");
+  if (!v.isDouble()) return;
+  // 50 (the default) keeps the old speed; 0 is half of it, 100 one and a half times.
+  m_speed = 20 * (0.5 + std::clamp(v.toDouble(), 0.0, 100.0) / 100);
+}
 
 void DesktopPad::setStatus(const QString &status) {
   if (m_status == status) return;
@@ -272,7 +284,8 @@ void DesktopPad::poll() {
   for (int i = 0; i < count / int(sizeof(input_event)); ++i) process(events[i], console, fullscreen);
   if (console || fullscreen) return;
   const double x = axis(ABS_X), y = axis(ABS_Y);
-  if (x || y) notify("NotifyPointerMotion", {x * std::abs(x) * 20, y * std::abs(y) * 20});
+  if (--m_prefTick <= 0) { m_prefTick = 180; readSpeed(); }
+  if (x || y) notify("NotifyPointerMotion", {x * std::abs(x) * m_speed, y * std::abs(y) * m_speed});
   const double dx = axis(ABS_RX), dy = axis(ABS_RY);
   if (dx || dy) {
     notify("NotifyPointerAxis", {dx * 8, dy * 8});

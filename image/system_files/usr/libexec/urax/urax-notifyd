@@ -348,6 +348,42 @@ def update_notice():
         time.sleep(600)
 
 
+def downloads_awake():
+    """Settings > Storage and games > Download in rest mode: while Steam or an app install is
+    downloading, a PC does not go to sleep (the PS4 only turns the screen off in rest mode, so
+    its downloads go on anyway). Off: rest mode comes as usual."""
+    try:
+        if Path('/etc/uraxos/platform').read_text().strip() == 'ps4':
+            return
+    except OSError:
+        pass
+    prefs = Path.home() / '.config/uraxos/prefs.json'
+    steam = [Path.home() / '.local/share/Steam/steamapps/downloading',
+             Path.home() / '.var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/downloading']
+
+    def busy():
+        now = time.time()
+        for d in steam:
+            try:
+                for f in d.rglob('*'):
+                    if now - f.stat().st_mtime < 120:
+                        return True
+            except OSError:
+                continue
+        r = subprocess.run(['pgrep', '-u', str(os.getuid()), '-f', 'flatpak (install|update)'], capture_output=True)
+        return r.returncode == 0
+
+    while True:
+        time.sleep(60)
+        try:
+            on = json.loads(prefs.read_text()).get('dlrest', True) if prefs.exists() else True
+            if on and busy():
+                subprocess.Popen(['kde-inhibit', '--power', 'sleep', '90'], stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+        except (OSError, ValueError, AttributeError):
+            pass
+
+
 def main():
     global bus
     load_history()
@@ -359,6 +395,7 @@ def main():
     threading.Thread(target=serve_socket, daemon=True).start()
     GLib.timeout_add_seconds(4, storage_notice)
     threading.Thread(target=update_notice, daemon=True).start()
+    threading.Thread(target=downloads_awake, daemon=True).start()
     GLib.MainLoop().run()
 
 

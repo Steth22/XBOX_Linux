@@ -55,4 +55,8 @@ private:
   QSet<int> m_buttons;
   bool m_modifier = false;
   bool m_scrolling = false;
+  // Settings > Devices > Stick sensitivity (0-100, prefs.json "sens"), read every few seconds.
+  double m_speed = 20;
+  int m_prefTick = 0;
+  void readSpeed();
 };

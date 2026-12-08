@@ -143,6 +143,7 @@ def profiles() -> list:
             'fingerprint': any(Path('/var/lib/fprint', pw.pw_name).glob('*')) if Path('/var/lib/fprint', pw.pw_name).exists() else False,
             'guest': pw.pw_name == GUEST_USER,
             'admin': pw.pw_name != GUEST_USER and in_admin_group(pw),
+            'autolog': bool(meta.get('autolog')),
         })
     return out
 
@@ -451,7 +452,55 @@ def op_last_mode(uid, req):
         return {'mode': 'console', 'user': None}
 
 
+AUTOLOG_DONE = Path('/run/urax/autolog-done')
+GREETER_USER = 'urax-greeter'
+
+
+def op_set_autolog(uid, req):
+    """Settings > Accounts > Auto sign-in for the calling profile. Only one profile signs in by
+    itself: turning it on for one turns it off for the others."""
+    user = pwd.getpwuid(uid).pw_name
+    require_profile(user)
+    on = bool(req.get('on'))
+    if on:
+        for p in profiles():
+            if p['user'] != user and p['autolog']:
+                meta = load_meta(p['user'])
+                meta.pop('autolog', None)
+                save_meta(p['user'], meta)
+    meta = load_meta(user)
+    if on:
+        meta['autolog'] = True
+    else:
+        meta.pop('autolog', None)
+    save_meta(user, meta)
+    me = next((p for p in profiles() if p['user'] == user), {})
+    return {'on': on, 'possible': not me.get('has_pin') and not me.get('password')}
+
+
+def op_autolog_take(uid, req):
+    """The sign-in screen asks once per boot: the profile to sign in by itself, if any. Never
+    after a sign-out or a switch of profile (the marker lives in /run until the next boot), and
+    never for a profile with a PIN or a password."""
+    try:
+        caller = pwd.getpwuid(uid).pw_name
+    except KeyError:
+        caller = ''
+    if uid != 0 and caller != GREETER_USER:
+        raise RequestError('only the sign-in screen may ask')
+    if AUTOLOG_DONE.exists():
+        return {'user': None}
+    AUTOLOG_DONE.parent.mkdir(parents=True, exist_ok=True)
+    AUTOLOG_DONE.write_text(str(int(time.time())))
+    for p in profiles():
+        if p['autolog'] and not p['guest'] and not p['has_pin'] and not p['password']:
+            return {'user': p['user']}
+    return {'user': None}
+
+
 OPS = {
+    'set_autolog': op_set_autolog,
+    'autolog_take': op_autolog_take,
     'set_mode': op_set_mode,
     'last_mode': op_last_mode,
     'set_photo': op_set_photo,

@@ -714,6 +714,31 @@
     KEEP.forEach(k => { if (k in p) put({ [k]: p[k] }); });
     if (typeof applyS === 'function') applyS();
     KEEP.forEach(k => watch(k, v => pref(k, v)));
+    // Rest mode and auto power-off are Plasma power settings: apply what the profile chose
+    // (also at sign-in, through Console Mode) and follow changes.
+    const idle = () => st('power-idle', { rest: S.sleep, off: S.off });
+    if (U.mode() === 'console') idle();
+    watch('sleep', idle);
+    watch('off', idle);
+    // Auto sign-in is kept by the account service (the sign-in screen cannot read prefs).
+    const autolog = (v, said) => U.svc('accounts', { op: 'set_autolog', on: !!v }).then(r => {
+      if (said && v && r.ok && r.result && !r.result.possible) toast('Auto sign-in works only for a profile without a PIN or password');
+    });
+    if (U.mode() === 'console') autolog(S.autolog, false);
+    watch('autolog', v => autolog(v, true));
+    // Console Mode and the PC Mode Settings window share these choices: when this page comes
+    // back to the front, take what the other one changed meanwhile.
+    const refresh = () => U.svc('session', { op: 'prefs-get' }).then(r => {
+      const p = (r.ok && r.result) || {};
+      const diff = KEEP.filter(k => k in p && JSON.stringify(p[k]) !== JSON.stringify(S[k]));
+      if (!diff.length) return;
+      diff.forEach(k => put({ [k]: p[k] }));
+      if (diff.includes('lang') && window.uraxI18n) window.uraxI18n.setLang(S.lang !== 'English');
+      if (typeof applyS === 'function') applyS();
+      redraw();
+    });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+    addEventListener('focus', refresh);
     // Arabic: this page now, and the profile's Linux apps from the next sign-in.
     watch('lang', v => { const ar = v !== 'English'; window.uraxI18n && window.uraxI18n.setLang(ar); U.svc('session', { op: 'set-locale', ar }); if (ar) toast('العربية: التطبيقات الأخرى تتغير بعد تسجيل الدخول القادم'); });
   });
@@ -1791,4 +1816,43 @@
       { t: 'Connect', f() { const v = $('#dgin').value; if (v.length < 8) { dgC.err = 'Wi-Fi passwords have at least 8 characters.'; dgDraw(); return; } dgClose(); connect(n, v); } },
       { t: 'Cancel', dn: 1, f() { dgClose(); } }] });
   };
+})();
+
+// Console Mode feedback: interface sounds (Settings > Sound), controller vibration
+// (Settings > Devices > Vibration), and keeping rest mode away while the controller is used
+// (Plasma does not count controller input as activity).
+(function () {
+  if (!window.urax || window.urax.mode() !== 'console' || typeof S === 'undefined') return;
+  const U = window.urax;
+  let ctx = null;
+  const tone = (f, len, vol) => {
+    if (!S.uis || document.hidden) return;
+    try {
+      ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
+      const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime;
+      o.type = 'sine'; o.frequency.value = f; o.connect(g); g.connect(ctx.destination);
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+      o.start(t); o.stop(t + len + 0.02);
+    } catch (e) { /* no audio device */ }
+  };
+  const buzz = ms => {
+    if (!S.rumble) return;
+    const p = (navigator.getGamepads ? navigator.getGamepads() : [])[0];
+    const a = p && p.vibrationActuator;
+    if (a && a.playEffect) a.playEffect('dual-rumble', { duration: ms, startDelay: 0, strongMagnitude: 0.15, weakMagnitude: 0.45 }).catch(() => {});
+  };
+  let awake = 0;
+  const active = () => {
+    const now = Date.now();
+    if (now - awake > 90000) { awake = now; U.svc('settings', { op: 'stay-awake', seconds: 120 }); }
+  };
+  const wrap = (name, fn) => {
+    const orig = window[name];
+    if (typeof orig !== 'function') return;
+    window[name] = function () { try { fn(); } catch (e) { /* feedback must never break navigation */ } return orig.apply(this, arguments); };
+  };
+  wrap('move', () => { tone(880, 0.05, 0.05); active(); });
+  wrap('qNav', () => { tone(880, 0.05, 0.05); active(); });
+  wrap('ok', () => { tone(1320, 0.09, 0.07); buzz(35); active(); });
+  wrap('back', () => { tone(620, 0.08, 0.06); active(); });
 })();

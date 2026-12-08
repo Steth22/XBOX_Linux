@@ -250,12 +250,23 @@
   // A fresh install (no profiles yet) goes through first-time setup instead.
   const _showUsers = showUsers;
   let setupDone = false;
+  let autologAsked = false;
   showUsers = function () {
     // Back (B) while the on-screen keyboard is open closes the keyboard, not the screen.
     if (typeof kbOn !== 'undefined' && kbOn) { kbClose(); return; }
     ready.then(() => {
       if (!accounts.length && !setupDone) { setupDone = true; firstRun(); return; }
       _showUsers();
+      // Auto sign-in (Settings > Accounts): once per boot, only for a profile without a PIN
+      // or password; the profile list stays on screen if it does not happen.
+      if (!autologAsked) {
+        autologAsked = true;
+        U.svc('accounts', { op: 'autolog_take' }).then(r => {
+          const name = r && r.ok && r.result && r.result.user;
+          const u = name && users.find(x => x.user === name);
+          if (u && !u.pin && !u.password) login(u);
+        }).catch(() => {});
+      }
     });
   };
 

@@ -533,7 +533,7 @@ if(k==='h'||k==='H'||k==='Tab'){e.preventDefault();ubDown()}else if(k==='ArrowUp
 addEventListener('keyup',e=>{if('lLqQ'.includes(e.key))l2Release();if('hH'.includes(e.key)||e.key==='Tab')ubUp()});
 let gp={};function poll(){const p=getPad();
 if(p&&!$('#boot').classList.contains('gone')){const b=i=>p.buttons[i]&&p.buttons[i].pressed,ax=p.axes[0]||0,n={l:b(14)||ax<-.6,r:b(15)||ax>.6,a:b(0)||b(11),b:b(1)},st=$('#boot').dataset.s;if(st==='users'){if(n.l&&!gp.l)uMove(-1);if(n.r&&!gp.r)uMove(1);if(n.a&&!gp.a)uOk()}else if(st==='pin'||st==='new'){if(n.b&&!gp.b)showUsers()}else if(st==='off'){if(n.a&&!gp.a)$('#pw').click()}gp.l=n.l;gp.r=n.r;gp.a=n.a;gp.b=n.b}
-if(p&&$('#boot').classList.contains('gone')){const b=i=>p.buttons[i]&&p.buttons[i].pressed,L2=p.buttons[6]&&p.buttons[6].value>.5,ax=p.axes[0]||0,ay=p.axes[1]||0,n={l:b(14)||ax<-.6,r:b(15)||ax>.6,u:b(12)||ay<-.6,d:b(13)||ay>.6,a:b(0)||b(11),b:b(1),h:b(16)};if(pcOn&&!kbOn&&!dgOn&&!restOn){pcPad(p,n);gp.l=n.l;gp.r=n.r;gp.a=n.a;gp.b=n.b;gp.u=n.u;gp.d=n.d;gp.h=n.h}else{
+if(p&&$('#boot').classList.contains('gone')){const b=i=>p.buttons[i]&&p.buttons[i].pressed,L2=p.buttons[6]&&p.buttons[6].value>.5,ax=p.axes[0]||0,ay=p.axes[1]||0,padT=PT(),n={l:b(14)||ax<-padT,r:b(15)||ax>padT,u:b(12)||ay<-padT,d:b(13)||ay>padT,a:b(0)||b(11),b:b(1),h:b(16)};if(pcOn&&!kbOn&&!dgOn&&!restOn){pcPad(p,n);gp.l=n.l;gp.r=n.r;gp.a=n.a;gp.b=n.b;gp.u=n.u;gp.d=n.d;gp.h=n.h}else{
 if(n.l||n.r||n.u||n.d||n.a||n.b)lastIn='pad';if(n.l&&!gp.l)move(-1);if(n.r&&!gp.r)move(1);if(n.a&&!gp.a)ok();if(n.b&&!gp.b)back();if(n.u&&!gp.u)qNav(0,-1);if(n.d&&!gp.d)qNav(0,1);if(n.h&&!gp.h)ubDown();if(!n.h&&gp.h)ubUp();const sq=!!(p.buttons[2]&&p.buttons[2].pressed);if(sq&&!gp.sq){if(kbOn)kbBack();else if(dgOn){}else if(libOpen&&!libDet&&!nMode)libSortStep();else if(galOpen&&gv<0&&!nMode)gSelT();else fwClose()}{const b4=!!(p.buttons[4]&&p.buttons[4].pressed),b5=!!(p.buttons[5]&&p.buttons[5].pressed);if(!kbOn&&!nMode){if(b4&&!gp.b4){libTabStep(-1);gTabStep(-1)}if(b5&&!gp.b5){libTabStep(1);gTabStep(1)}}gp.b4=b4;gp.b5=b5}if(kbOn){const now=performance.now(),bp=i=>!!(p.buttons[i]&&p.buttons[i].pressed),l1=bp(4),r1=bp(5),r2=bp(7),op=bp(9),tri=bp(3),rx=p.axes[2]||0,ry=p.axes[3]||0;
 const rep=(id,on,f)=>{if(on){if(!gp['t'+id]){gp['t'+id]=now+420}else if(now>gp['t'+id]){gp['t'+id]=now+80;f()}}else gp['t'+id]=0};
 if(l1&&!gp.l1)kbCur(-1);if(r1&&!gp.r1)kbCur(1);rep('l1',l1,()=>kbCur(-1));rep('r1',r1,()=>kbCur(1));
@@ -868,6 +868,7 @@ kbType(kbUp()&&kbLang==='en'&&kbLayer==='abc'?t.toUpperCase():t);if(kbShift)kbSh
 addEventListener('pointerdown',e=>{if(e.pointerType==='touch')lastIn='touch'});
 /* ===== Virtual controller (on-screen remote for testing without a real pad) ===== */
 const VP={b:Array(17).fill(0),t:Array(17).fill(0),a:[0,0,0,0],on:false};
+function PT(){const v=S.sens!=null?+S.sens:50;return .9-.006*Math.max(0,Math.min(100,v))}
 function getPad(){const r=(navigator.getGamepads?navigator.getGamepads():[])[0];if(r)return r;if(!VP.on)return null;return {buttons:VP.b.map(v=>({pressed:!!v,value:v?1:0})),axes:VP.a.slice()}}
 const vpEl=document.createElement('div');vpEl.id='vp';
 vpEl.innerHTML='<div class="vc vl"><div class="vr"><div class="vb trg" data-i="6">L2</div><div class="vb" data-i="4">L1</div></div>'

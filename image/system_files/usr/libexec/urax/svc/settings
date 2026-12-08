@@ -3,7 +3,7 @@
 
 Display  display-get | display-set {output, mode, hdr, vrr} | nightlight {on} | brightness {pct}
 Sound    audio-get | audio-default {id} | audio-volume {id, pct} | mic-test
-Power    power-get | power-set {profile: power-saver|balanced|performance}
+Power    power-get | power-set {profile: power-saver|balanced|performance} | power-idle {rest, off} | stay-awake {seconds}
 Storage  storage
 Updates  update-status | update {action: check|apply|rollback|channel|auto, value}
 Time     time-get | time-zone {zone} | prayer {city, date?}
@@ -400,6 +400,69 @@ def hijri(d):
     return year, m, day
 
 
+# ---------- rest mode and auto power-off (Plasma's power management) ----------
+
+def _ps4():
+    try:
+        return Path('/etc/uraxos/platform').read_text().strip() == 'ps4'
+    except OSError:
+        return False
+
+
+def _minutes(text):
+    m = re.search(r'(\d+)\s*(min|hour)', str(text or ''))
+    if not m:
+        return None
+    return int(m.group(1)) * (60 if m.group(2) == 'hour' else 1)
+
+
+def power_idle(rest, off):
+    """Settings > Power: "Rest mode after" and "Auto power-off".
+
+    Rest mode turns the screen off (the PS4 has no sleep state that Linux can wake from;
+    a PC sleeps). Auto power-off shuts down after that much time with nothing in use.
+    Games, videos and the UraxOS controller navigation keep the system awake."""
+    rest_min, off_min = _minutes(rest), _minutes(off)
+    sleeps = not _ps4() and rest_min is not None
+    for prof in ('AC', 'Battery', 'LowBattery'):
+        disp = ['kwriteconfig6', '--file', 'powerdevilrc', '--group', prof, '--group', 'Display']
+        susp = ['kwriteconfig6', '--file', 'powerdevilrc', '--group', prof, '--group', 'SuspendAndShutdown']
+        if rest_min is None:
+            sh(*disp, '--key', 'TurnOffDisplayWhenIdle', 'false')
+        else:
+            sh(*disp, '--key', 'TurnOffDisplayWhenIdle', 'true')
+            sh(*disp, '--key', 'TurnOffDisplayIdleTimeoutSec', str(rest_min * 60))
+        if sleeps:  # a PC: sleep (an auto power-off would never come while asleep)
+            sh(*susp, '--key', 'AutoSuspendAction', '1')
+            sh(*susp, '--key', 'AutoSuspendIdleTimeoutSec', str(rest_min * 60 + 60))
+        elif off_min is not None:
+            sh(*susp, '--key', 'AutoSuspendAction', '8')
+            sh(*susp, '--key', 'AutoSuspendIdleTimeoutSec', str(off_min * 60))
+        else:
+            sh(*susp, '--key', 'AutoSuspendAction', '0')
+    # Plasma's power daemon reads its settings again.
+    for tool in ('qdbus6', 'qdbus'):
+        if shutil.which(tool):
+            sh(tool, 'org.kde.Solid.PowerManagement', '/org/kde/Solid/PowerManagement', 'org.kde.Solid.PowerManagement.refreshStatus')
+            break
+    return ok({'rest': rest_min, 'off': off_min, 'sleeps': sleeps})
+
+
+def stay_awake(seconds):
+    """Controller use in the UraxOS interface is not seen as activity by Plasma: hold off rest
+    mode for a while (released by itself when the helper ends)."""
+    seconds = max(30, min(600, int(seconds or 120)))
+    if shutil.which('kde-inhibit'):
+        subprocess.Popen(['kde-inhibit', '--power', '--screenSaver', 'sleep', str(seconds)], stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+        return ok(True)
+    if shutil.which('systemd-inhibit'):
+        subprocess.Popen(['systemd-inhibit', '--what=idle:sleep', '--who=UraxOS', '--why=Controller in use', 'sleep', str(seconds)],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        return ok(True)
+    return ok(False)
+
+
 def main():
     r = json.load(sys.stdin)
     op = r.get('op')
@@ -426,6 +489,8 @@ def main():
         'keyboard-get': lambda: keyboard_get(),
         'keyboard-set': lambda: keyboard_set(r.get('layouts'), r.get('switch')),
         'prayer': lambda: prayer(r.get('city', 'Riyadh'), r.get('date')),
+        'power-idle': lambda: power_idle(r.get('rest'), r.get('off')),
+        'stay-awake': lambda: stay_awake(r.get('seconds')),
     }
     print(json.dumps(table[op]() if op in table else {'ok': False, 'error': 'unknown op'}))
 
