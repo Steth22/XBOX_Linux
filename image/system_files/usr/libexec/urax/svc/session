@@ -148,9 +148,12 @@ def console_apps(on: bool) -> dict:
         rules = [r for r in read.split(',') if r and r != RULE]
         kwin_rules(['--group', 'General', '--key', 'rules', ','.join(rules)])
         kwin_rules(['--group', 'General', '--key', 'count', str(len(rules))])
-        subprocess.run(['kwriteconfig6', '--file', 'kwinrulesrc', '--group', RULE, '--key', 'Enabled', 'false'],
+    # Remove every key of the old rule group too, whether or not it is still listed.
+    for key in ('Description', 'wmclass', 'wmclassmatch', 'wmclasscomplete', 'types', 'fullscreen',
+                'fullscreenrule', 'noborder', 'noborderrule', 'Enabled'):
+        subprocess.run(['kwriteconfig6', '--file', 'kwinrulesrc', '--group', RULE, '--key', key, '--delete'],
                        capture_output=True, timeout=10)
-        kwin_call('/KWin', 'org.kde.KWin.reconfigure')
+    kwin_call('/KWin', 'org.kde.KWin.reconfigure')
     kwin_call('/Scripting', 'org.kde.kwin.Scripting.unloadScript', f'string:{SCRIPT_NAME}')
     if on:
         path = Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp')) / f'{SCRIPT_NAME}.js'
