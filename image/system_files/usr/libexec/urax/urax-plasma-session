@@ -98,6 +98,12 @@ fi
 # The shell's surfaces (taskbar layer, desktop) must never be slowed as "hidden": their timers
 # keep the clickable areas and menus up to date.
 export QTWEBENGINE_CHROMIUM_FLAGS="${QTWEBENGINE_CHROMIUM_FLAGS:+$QTWEBENGINE_CHROMIUM_FLAGS }--renderer-process-limit=1 --process-per-site --enable-features=NetworkServiceInProcess2 --disable-features=SpareRendererForSitePerProcess,BackForwardCache --js-flags=--max-old-space-size=256 --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows"
+# Programs started from this script before Plasma is up have no display yet (WAYLAND_DISPLAY
+# is created by KWin): read the session's environment from the user manager once it exists,
+# or Qt aborts with "no Qt platform plugin" and leaves a large core dump on every sign-in.
+urax_session_env() {
+  eval "$(systemctl --user show-environment 2>/dev/null     | grep -E '^(WAYLAND_DISPLAY|DISPLAY|XAUTHORITY|QT_QPA_PLATFORM|XDG_SESSION_TYPE|XDG_CURRENT_DESKTOP)='     | sed 's/^/export /')"
+}
 # Bring the desktop back if its process dies (one watcher per profile, also across sign-ins).
 pkill -u "$(id -u)" -f '^/usr/bin/python3 /usr/libexec/urax/urax-desk-watch' 2>/dev/null
 [ -x /usr/libexec/urax/urax-desk-watch ] && setsid /usr/libexec/urax/urax-desk-watch >/dev/null 2>&1 < /dev/null &
@@ -112,6 +118,6 @@ pkill -u "$(id -u)" -f '^/usr/bin/python3 /usr/libexec/urax/urax-memguard' 2>/de
 # Only Files is preloaded: every urax-shell is a whole Chromium (browser, GPU, network and
 # page processes), and Settings is opened rarely; it still stays warm after its first open.
 if grep -q -- '--preload' /usr/bin/urax-shell 2>/dev/null; then
-  ( sleep 25; for w in files; do setsid /usr/bin/urax-shell --window "$w" --preload >/dev/null 2>&1 < /dev/null & sleep 8; done ) &
+  ( sleep 25; urax_session_env; for w in files; do setsid /usr/bin/urax-shell --window "$w" --preload >/dev/null 2>&1 < /dev/null & sleep 8; done ) &
 fi
 exec /usr/bin/startplasma-wayland

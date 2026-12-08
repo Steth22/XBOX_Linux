@@ -1272,8 +1272,8 @@
   let PHONES = [];
   const asked = new Set();
   function loadPhones() {
-    ph('list').then(r => { if (r.ok) { PHONES = r.result.map(safeN); redraw(); } });
-    ph('requests').then(r => {
+    const a = ph('list').then(r => { if (r.ok) { PHONES = r.result.map(safeN); redraw(); } });
+    const b = ph('requests').then(r => {
       ((r.ok && r.result) || []).map(safeN).forEach(d => {
         if (asked.has(d.id)) return;
         asked.add(d.id);
@@ -1282,9 +1282,20 @@
           { t: 'Not now', dn: 1, f() { dgClose(); ph('reject', { id: d.id }); setTimeout(() => asked.delete(d.id), 60000); } }] });
       });
     });
+    return Promise.all([a, b]);
   }
-  setInterval(() => { if (!document.hidden) loadPhones(); }, 8000);
-  loadPhones();
+  // Each check starts a service that takes seconds on the PS4: only Console Mode and the
+  // Settings window look for phones (not Files, Photos...), not more than one at a time.
+  const phoneSys = U.sys() || {};
+  const phoneHere = phoneSys.mode !== 'window' || phoneSys.window === 'settings';
+  let phoneBusy = false;
+  const pollPhones = () => {
+    if (!phoneHere || phoneBusy || document.hidden) return;
+    phoneBusy = true;
+    loadPhones().finally(() => { phoneBusy = false; });
+  };
+  setInterval(pollPhones, 20000);
+  pollPhones();
   function phonePage(d) {
     dgOpen({ t: d.n, x: (d.reachable ? 'Connected' : 'Not nearby') + (d.battery != null ? ' • battery ' + d.battery + '%' : ''), list: true, btns: [
       { t: 'Send files and photos', f() { dgClose(); toast('Choose files in the window that opens'); ph('send', { id: d.id }).then(r => { if (r.ok) toast('Sent ' + r.result.sent + ' file(s) to ' + d.n); else if (r.error !== 'cancelled') toast('Could not send to ' + d.n); }); } },
