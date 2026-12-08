@@ -67,6 +67,10 @@ if [ "$(cat /etc/uraxos/platform 2>/dev/null)" = ps4 ]; then
   # the PS4 GPU had finished drawing them: half-drawn frames looked like black bands. KWin now
   # always composes them (a finished copy is shown; costs very little on a 1080p screen).
   export KWIN_DRM_NO_DIRECT_SCANOUT=1
+  # The PS4 display engine reports alpha formats on its extra planes with no blend mode set
+  # ("blend mode not setup" in the kernel log): a window placed on such a plane can show wrong
+  # or dark areas. Keep everything in KWin's own composited picture (newer KWin may use them).
+  export KWIN_USE_OVERLAYS=0
   # Minecraft (Prism Launcher): Zink (OpenGL over Vulkan) showed a black screen on the PS4, so
   # it is undone. Test instead: no OpenGL worker thread for Minecraft only (black bands could be
   # frames shown before the worker finished them).
