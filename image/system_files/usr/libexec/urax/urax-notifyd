@@ -13,6 +13,7 @@ local socket $XDG_RUNTIME_DIR/urax/notify.sock:
 import json
 import os
 import socket
+import subprocess
 import threading
 import time
 import uuid
@@ -313,6 +314,40 @@ def storage_notice():
     return True
 
 
+def update_notice():
+    """PS4: check for a new UraxOS update now and then; notify once per new version."""
+    global next_id
+    try:
+        if Path('/etc/uraxos/platform').read_text().strip() != 'ps4':
+            return
+    except OSError:
+        return
+    marker = HISTORY.with_name('last-update-notice')
+    time.sleep(60)
+    while True:
+        try:
+            reply = subprocess.run(['/usr/libexec/urax/urax-ps4-update', 'check'],
+                                   capture_output=True, text=True, timeout=90)
+            result = json.loads(reply.stdout).get('result') or {}
+            version = result.get('version')
+            if result.get('available') and isinstance(version, str) and                     not (marker.exists() and marker.read_text() == version):
+                size = int(result.get('bytes') or 0)
+                amount = f'{max(1, size // 1024)} KB' if size < 1048576 else f'{size / 1048576:.1f} MB'
+                with cond:
+                    items.append({'id': next_id, 'app': 'System', 't': 'UraxOS update available',
+                                  'x': f'Download it from Settings > Updates ({amount}).',
+                                  'ty': 'sys', 'src': 'app', 'actions': {}, 'at': int(time.time() * 1000),
+                                  'quiet': focus_on()})
+                    next_id += 1
+                    trim_history()
+                    changed()
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.write_text(version)
+        except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+            pass
+        time.sleep(600)
+
+
 def main():
     global bus
     load_history()
@@ -323,6 +358,7 @@ def main():
                                    Gio.BusNameOwnerFlags.REPLACE, None, None)
     threading.Thread(target=serve_socket, daemon=True).start()
     GLib.timeout_add_seconds(4, storage_notice)
+    threading.Thread(target=update_notice, daemon=True).start()
     GLib.MainLoop().run()
 
 
