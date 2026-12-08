@@ -35,6 +35,8 @@ run_game() {
       WineD3D*) tip='Try Game settings > Compatibility layer: Proton-GE.' ;;
       *) tip='Try Game settings > Windows graphics: WineD3D (OpenGL).' ;;
     esac
+    # Many recent games need AVX2, which older processors (the PS4's included) do not have.
+    grep -qw avx2 /proc/cpuinfo 2>/dev/null || tip="$tip If it still closes, the game may need a newer processor (AVX2)."
     command -v notify-send >/dev/null && notify-send -a UraxOS -i dialog-warning 'The game closed right after starting' "$tip" 2>/dev/null
   fi
   return "$rc"
