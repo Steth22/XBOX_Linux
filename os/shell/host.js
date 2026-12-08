@@ -968,13 +968,23 @@
   st('time-get').then(r => { if (r.ok) { put({ tz: r.result.zone }); if (!ZONES.includes(S.tz)) ZONES.unshift(S.tz); redraw(); } });
   setTimeout(loadPray, 1500);
   SC.splice(SC.indexOf(cat('Personalization')) + 1, 0, {
-    n: 'Time and language', d: 'Time zone, calendar and prayer times',
+    n: 'Time and language', d: 'Time zone, typing languages, calendar and prayer times',
     i: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
     r: () => [se('Time zone', 'tz', ZONES), se('Calendar', 'cal', ['Gregorian', 'Hijri']),
       inf('Today (Hijri)', PRAY ? PRAY.hijri : '…'), hd('Prayer times'),
       se('City', 'pcity', PRAY ? PRAY.cities : ['Riyadh']), tg('Prayer time notifications', 'pnotif'),
-      ...(PRAY ? Object.entries(PRAY.times).map(([k, v]) => inf(k, v)) : [])]
+      ...(PRAY ? Object.entries(PRAY.times).map(([k, v]) => inf(k, v)) : []),
+      hd('Typing languages'), se('Keyboard languages', 'kblang', KB.choices), se('Switch language with', 'kbswitch', KB.switches),
+      inf('Tip', 'Press ' + (S.kbswitch || 'Alt+Shift') + ' to switch while typing')]
   });
+  // Typing languages: the shell keeps the choice in kxkbrc, so KWin applies it to every app.
+  const KB = { choices: ['English', 'English + Arabic', 'Arabic + English'], switches: ['Alt+Shift', 'Win+Space', 'Ctrl+Shift'] };
+  let kbReady = false;
+  st('keyboard-get').then(r => { if (r.ok) { put({ kblang: r.result.layouts, kbswitch: r.result.switch }); redraw(); } kbReady = true; });
+  const kbSave = () => kbReady && st('keyboard-set', { layouts: S.kblang || 'English + Arabic', switch: S.kbswitch || 'Alt+Shift' })
+    .then(r => toast(r.ok ? 'Typing languages: ' + S.kblang : 'Could not change the typing languages'));
+  watch('kblang', kbSave);
+  watch('kbswitch', kbSave);
   watch('tz', v => st('time-zone', { zone: v }).then(r => toast(r.ok ? 'Time zone: ' + v : 'Could not change the time zone')));
   watch('pcity', loadPray);
   const prayed = {};

@@ -296,6 +296,36 @@ def time_zone(z):
     return ok() if sh('timedatectl', 'set-timezone', z)[0] == 0 else {'ok': False, 'error': 'not allowed'}
 
 
+# ---------- keyboard (typing languages) ----------
+# KWin owns the layouts for every app; the shell only edits kxkbrc and asks KWin to reload it.
+KB_LAYOUTS = {'English': 'us', 'English + Arabic': 'us,ara', 'Arabic + English': 'ara,us'}
+KB_SWITCH = {'Alt+Shift': 'grp:alt_shift_toggle', 'Win+Space': 'grp:win_space_toggle',
+             'Ctrl+Shift': 'grp:ctrl_shift_toggle'}
+
+
+def kxkb(key, value=None):
+    if value is None:
+        return sh('kreadconfig6', '--file', 'kxkbrc', '--group', 'Layout', '--key', key)[1].strip()
+    return sh('kwriteconfig6', '--file', 'kxkbrc', '--group', 'Layout', '--key', key, value)[0] == 0
+
+
+def keyboard_get():
+    layouts = kxkb('LayoutList') or 'us'
+    options = kxkb('Options')
+    return ok({'layouts': next((k for k, v in KB_LAYOUTS.items() if v == layouts), 'English'),
+               'switch': next((k for k, v in KB_SWITCH.items() if v in options), 'Alt+Shift'),
+               'choices': list(KB_LAYOUTS), 'switches': list(KB_SWITCH)})
+
+
+def keyboard_set(layouts, switch):
+    if layouts not in KB_LAYOUTS or switch not in KB_SWITCH:
+        return {'ok': False, 'error': 'unknown keyboard setting'}
+    done = (kxkb('Use', 'true') and kxkb('LayoutList', KB_LAYOUTS[layouts]) and
+            kxkb('ResetOldOptions', 'true') and kxkb('Options', KB_SWITCH[switch]))
+    sh('dbus-send', '--session', '--type=signal', '/Layouts', 'org.kde.keyboard.reloadConfig')
+    return ok() if done else {'ok': False, 'error': 'could not save the keyboard setting'}
+
+
 # Prayer times, Umm al-Qura method (Fajr 18.5 deg, Isha 90 min after Maghrib, 120 in Ramadan).
 CITIES = {
     'Riyadh': (24.7136, 46.6753, 3), 'Jeddah': (21.4858, 39.1925, 3), 'Makkah': (21.3891, 39.8579, 3),
@@ -373,6 +403,8 @@ def main():
         'update': lambda: update(r.get('action'), r.get('value')),
         'time-get': lambda: time_get(),
         'time-zone': lambda: time_zone(r.get('zone')),
+        'keyboard-get': lambda: keyboard_get(),
+        'keyboard-set': lambda: keyboard_set(r.get('layouts'), r.get('switch')),
         'prayer': lambda: prayer(r.get('city', 'Riyadh'), r.get('date')),
     }
     print(json.dumps(table[op]() if op in table else {'ok': False, 'error': 'unknown op'}))
