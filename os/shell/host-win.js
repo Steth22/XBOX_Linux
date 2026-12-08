@@ -72,3 +72,29 @@
   function fill() { const w = pcWins[pcWins.length - 1]; if (w && NAME !== 'calc' && typeof pcMax === 'function' && !w.max) pcMax(w); }
   setTimeout(() => { open(); fill(); }, 0);
 })();
+
+// Settings redraws itself every few seconds (Bluetooth, phones, audio...) by rebuilding the
+// window's HTML, which threw the scroll back to the top. Keep every scrolled area in place.
+(function () {
+  if (typeof pcSetRender !== 'function') return;
+  const draw = pcSetRender;
+  const scrolled = root => [root, ...root.querySelectorAll('*')]
+    .map((el, i) => (el.scrollTop > 0 ? { i, cls: typeof el.className === 'string' ? el.className : '', top: el.scrollTop } : null))
+    .filter(Boolean);
+  pcSetRender = function () {
+    const root = typeof pcSetW !== 'undefined' && pcSetW && pcSetW.body;
+    const saved = root ? scrolled(root) : [];
+    const result = draw.apply(this, arguments);
+    if (root && saved.length) {
+      const all = [root, ...root.querySelectorAll('*')];
+      for (const s of saved) {
+        let el = all[s.i];
+        if (!el || (typeof el.className === 'string' ? el.className : '') !== s.cls) {
+          el = s.cls.trim() ? root.querySelector('.' + s.cls.trim().split(/\s+/).map(c => CSS.escape(c)).join('.')) : null;
+        }
+        if (el) el.scrollTop = s.top;
+      }
+    }
+    return result;
+  };
+})();
