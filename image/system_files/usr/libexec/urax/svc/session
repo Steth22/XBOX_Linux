@@ -138,22 +138,71 @@ def kwin_call(path: str, method: str, *args: str) -> str:
     return out
 
 
+GUARD_NAME = 'urax-window-guard'
+GUARD = """// UraxOS: its own app windows (Files, Settings, ...) are always normal desktop windows with
+// KWin's title bar, never borderless or full screen, and never larger than or off the screen.
+function fix(w) {
+    var c = String(w.resourceClass);
+    if (!w.normalWindow || c.indexOf('uraxos-') !== 0 || c === 'uraxos-shell') return;
+    w.fullScreen = false;
+    w.noBorder = false;
+    var a = workspace.clientArea(KWin.MaximizeArea, w), g = w.frameGeometry;
+    if (g.width > a.width || g.height > a.height) { w.setMaximize(true, true); return; }
+    if (g.x < a.x || g.y < a.y || g.x + g.width > a.x + a.width || g.y + g.height > a.y + a.height)
+        w.frameGeometry = { x: a.x + (a.width - g.width) / 2, y: a.y + (a.height - g.height) / 2, width: g.width, height: g.height };
+}
+workspace.windowAdded.connect(fix);
+workspace.windowList().forEach(fix);
+"""
+
+
+def drop_old_rule() -> None:
+    """Delete the saved full-screen window rule of earlier versions straight from the file."""
+    path = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'kwinrulesrc'
+    try:
+        text = path.read_text()
+    except OSError:
+        return
+    out, skip, general = [], False, False
+    for line in text.splitlines():
+        head = line.strip()
+        if head.startswith('[') and head.endswith(']'):
+            skip = head == f'[{RULE}]'
+            general = head == '[General]'
+            if skip:
+                continue
+        if skip:
+            continue
+        if general and head.startswith('rules='):
+            names = [n for n in head[6:].split(',') if n and n != RULE]
+            line = 'rules=' + ','.join(names)
+            out.append(line)
+            out.append(f'count={len(names)}')
+            continue
+        if general and head.startswith('count='):
+            continue
+        out.append(line)
+    new = chr(10).join(out) + chr(10)
+    if new != text:
+        path.write_text(new)
+        kwin_call('/KWin', 'org.kde.KWin.reconfigure')
+
+
+def load_window_guard() -> None:
+    kwin_call('/Scripting', 'org.kde.kwin.Scripting.unloadScript', f'string:{GUARD_NAME}')
+    path = Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp')) / f'{GUARD_NAME}.js'
+    path.write_text(GUARD)
+    reply = kwin_call('/Scripting', 'org.kde.kwin.Scripting.loadScript', f'string:{path}', f'string:{GUARD_NAME}')
+    num = reply.split()[-1] if reply.split() else ''
+    if num.lstrip('-').isdigit() and int(num) >= 0:
+        kwin_call(f'/Scripting/Script{num}', 'org.kde.kwin.Script.run')
+
+
 def console_apps(on: bool) -> dict:
     """Console Mode only: windows of an app started from the console open full screen. This is a
     temporary KWin script (nothing saved), so PC Mode and other launches are never affected."""
-    # Clean up the old saved window rule from earlier versions.
-    read = subprocess.run(['kreadconfig6', '--file', 'kwinrulesrc', '--group', 'General', '--key', 'rules'],
-                          capture_output=True, text=True, timeout=10).stdout.strip()
-    if RULE in read.split(','):
-        rules = [r for r in read.split(',') if r and r != RULE]
-        kwin_rules(['--group', 'General', '--key', 'rules', ','.join(rules)])
-        kwin_rules(['--group', 'General', '--key', 'count', str(len(rules))])
-    # Remove every key of the old rule group too, whether or not it is still listed.
-    for key in ('Description', 'wmclass', 'wmclassmatch', 'wmclasscomplete', 'types', 'fullscreen',
-                'fullscreenrule', 'noborder', 'noborderrule', 'Enabled'):
-        subprocess.run(['kwriteconfig6', '--file', 'kwinrulesrc', '--group', RULE, '--key', key, '--delete'],
-                       capture_output=True, timeout=10)
-    kwin_call('/KWin', 'org.kde.KWin.reconfigure')
+    drop_old_rule()
+    load_window_guard()
     kwin_call('/Scripting', 'org.kde.kwin.Scripting.unloadScript', f'string:{SCRIPT_NAME}')
     if on:
         path = Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp')) / f'{SCRIPT_NAME}.js'
