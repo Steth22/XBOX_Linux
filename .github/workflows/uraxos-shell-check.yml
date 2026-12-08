@@ -1,0 +1,30 @@
+# Compile check for urax-shell only (the builder stage of image/Containerfile): push the commit
+# to the branch "shell-check" (git push origin HEAD:shell-check --force).
+# About 10 minutes instead of the whole image: catches C++ errors before a full build.
+# Nothing is published.
+name: uraxos-shell-check
+
+on:
+  push:
+    branches: [shell-check]
+  workflow_dispatch:
+
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space (the base image is large)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Compile
+        run: |
+          set -o pipefail
+          if ! sudo podman build -f image/Containerfile --target builder -t urax-shell-check . 2>&1 | tee /tmp/build.log; then
+            msg=$( { grep -E 'error|Error' /tmp/build.log | grep -v 'Copying blob' | tail -n 40; } \
+              | sed -e 's/%/%25/g' -e 's/\r//g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=urax-shell does not compile::${msg}"
+            exit 1
+          fi
+          grep -iE 'warning:' /tmp/build.log | head -n 40 || true

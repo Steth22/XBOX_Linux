@@ -3,6 +3,9 @@
 //   urax-shell            start (or bring back) Console Mode
 //   urax-shell --desktop  PC Mode desktop: wallpaper/icons below windows, taskbar above (layer-shell)
 //   urax-shell --dev      run in a window and quit instead of powering off (for development)
+//   urax-shell --window <name> [--page p] [file]  one of our app windows (Settings, Files...).
+//       When PC Mode is running, the desktop process opens it (one Chromium for the desktop and
+//       every UraxOS window instead of one each); otherwise it runs as its own process.
 #include "bridge.h"
 #include "desktoppad.h"
 #include "windows.h"
@@ -16,6 +19,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QPointer>
+#include <QTimer>
 #include <QUrl>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -127,6 +132,18 @@ int main(int argc, char *argv[]) {
     probe.waitForBytesWritten(1000);
     return 0;
   }
+  // PC Mode is running: let the desktop process open this window (it already has Chromium up,
+  // so the window opens faster and costs one page instead of a whole browser). With an older
+  // desktop, or none (Console Mode, a VM test), this process opens it itself.
+  if (appwin && !qEnvironmentVariableIsSet("URAX_OWN_PROCESS")) {
+    QLocalSocket host;
+    host.connectToServer("uraxos-desktop");
+    if (host.waitForConnected(1500)) {
+      host.write("window " + QJsonDocument(QJsonObject{{"name", winName}, {"page", winPage}, {"file", winFile}}).toJson(QJsonDocument::Compact) + "\n");
+      host.waitForBytesWritten(1000);
+      if (host.waitForReadyRead(3000) && host.readLine().trimmed() == "ok") return 0;
+    }
+  }
   // Only clear a stale socket. A busy running instance must keep its socket, or a second
   // Console Mode would start next to it.
   if (probe.error() != QLocalSocket::ServerNotFoundError && probe.error() != QLocalSocket::ConnectionRefusedError) return 0;
@@ -141,8 +158,18 @@ int main(int argc, char *argv[]) {
 
   // One web view = one surface. Console: one fullscreen window.
   // Desktop: "desk" (wallpaper + icons, below all windows) and "bar" (taskbar, Start, flyouts; above windows).
-  auto makeView = [&](const QString &surface) {
-    auto *page = new QWebEnginePage(profile, &app);
+  // Windows opened by the desktop process use the windows' profile (their own storage and
+  // page process, so a busy Settings page never stalls the taskbar).
+  QWebEngineProfile *winProfile = nullptr;
+  struct WinInfo { QString name, page, file; };
+  auto makeView = [&](const QString &surface, const WinInfo &w = WinInfo()) {
+    const bool isWin = surface == "window";
+    QWebEngineProfile *prof = profile;
+    if (isWin && desktop) {
+      if (!winProfile) winProfile = new QWebEngineProfile("uraxos", &app);
+      prof = winProfile;
+    }
+    auto *page = new QWebEnginePage(prof, &app);
     auto *st = page->settings();
     st->setAttribute(QWebEngineSettings::LocalContentCanAccessFileUrls, true);
     st->setAttribute(QWebEngineSettings::PlaybackRequiresUserGesture, false);
@@ -159,33 +186,100 @@ int main(int argc, char *argv[]) {
       view->setStyleSheet("background:#000");
     }
     auto *bridge = new Bridge(view, &app);
-    if (tracker) bridge->setTracker(tracker);
+    if (tracker && !isWin) bridge->setTracker(tracker);
     view->bridge = bridge;
     auto *channel = new QWebChannel(page);
     channel->registerObject("sys", bridge);
     page->setWebChannel(channel);
     QJsonObject info = Bridge::systemInfo();
-    info["mode"] = mode;
+    info["mode"] = isWin ? QStringLiteral("window") : mode;
     info["surface"] = surface;
-    if (appwin) { info["window"] = winName; info["page"] = winPage; info["file"] = winFile; }
+    if (isWin) { info["window"] = w.name; info["page"] = w.page; info["file"] = w.file; }
     const QString sys = QString::fromUtf8(QJsonDocument(info).toJson(QJsonDocument::Compact));
     addScript(page, "qwebchannel", readFile(":/qtwebchannel/qwebchannel.js"), QWebEngineScript::DocumentCreation);
     addScript(page, "urax-bridge", "window.__URAX_SYS=" + sys + ";\n" + readFile(uiDir + "/bridge.js"), QWebEngineScript::DocumentCreation);
-    const QString host = desktop ? "/host-pc.js" : (greeter ? "/host-greeter.js" : "/host.js");
+    const QString host = isWin ? "/host.js" : desktop ? "/host-pc.js" : (greeter ? "/host-greeter.js" : "/host.js");
     if (!greeter) addScript(page, "urax-common", readFile(uiDir + "/host-common.js"), QWebEngineScript::DocumentReady);
     addScript(page, "urax-i18n", readFile(uiDir + "/host-i18n.js"), QWebEngineScript::DocumentReady);
     addScript(page, "urax-host", readFile(uiDir + host), QWebEngineScript::DocumentReady);
-    if (desktop) addScript(page, "urax-desk", readFile(uiDir + "/host-desk.js"), QWebEngineScript::DocumentReady);
-    if (desktop) addScript(page, "urax-deskicons", readFile(uiDir + "/host-deskicons.js"), QWebEngineScript::DocumentReady);
-    if (appwin) {
+    if (desktop && !isWin) addScript(page, "urax-desk", readFile(uiDir + "/host-desk.js"), QWebEngineScript::DocumentReady);
+    if (desktop && !isWin) addScript(page, "urax-deskicons", readFile(uiDir + "/host-deskicons.js"), QWebEngineScript::DocumentReady);
+    if (isWin) {
       addScript(page, "urax-files", readFile(uiDir + "/host-files.js"), QWebEngineScript::DocumentReady);
       addScript(page, "urax-taskmgr", readFile(uiDir + "/host-taskmgr.js"), QWebEngineScript::DocumentReady);
       addScript(page, "urax-store", readFile(uiDir + "/host-store.js"), QWebEngineScript::DocumentReady);
       addScript(page, "urax-apps", readFile(uiDir + "/host-apps.js"), QWebEngineScript::DocumentReady);
       addScript(page, "urax-win", readFile(uiDir + "/host-win.js"), QWebEngineScript::DocumentReady);
     }
+    // A page process that crashed (or was ended for memory) leaves a blank surface: load again.
+    QObject::connect(page, &QWebEnginePage::renderProcessTerminated, view,
+                     [page](QWebEnginePage::RenderProcessTerminationStatus st, int) {
+      if (st != QWebEnginePage::NormalTerminationStatus) QTimer::singleShot(800, page, [page] { page->triggerAction(QWebEnginePage::Reload); });
+    });
     page->load(QUrl::fromLocalFile(uiDir + "/index.html"));
     return view;
+  };
+
+  // An app window (Settings, Files, ...): title, size, F11, close behaviour.
+  auto setupWindow = [&](ShellView *view, const QString &name, bool hosted) {
+    view->appWindow = true;
+    // Files and Settings stay loaded in the background after closing when they run as their
+    // own process (starting Qt WebEngine on a PS4 takes seconds). Inside the desktop process a
+    // closed window is freed instead: opening it again only loads the page.
+    view->keepWarm = !hosted && (name == "files" || name == "settings");
+    if (hosted) view->setAttribute(Qt::WA_DeleteOnClose);
+    // window.close() in the page (the design window's own Close) closes this window only.
+    QObject::connect(view->page(), &QWebEnginePage::windowCloseRequested, view, &QWidget::close);
+    static const QHash<QString, QString> titles = {{"settings", "Settings"}, {"files", "Files"}, {"taskmgr", "Task Manager"}, {"store", "Urax Store"},
+                                                   {"calc", "Calculator"}, {"notes", "Text Editor"}, {"photos", "Photos"}};
+    view->setWindowTitle(titles.value(name, "UraxOS"));
+    auto *fullscreen = new QShortcut(QKeySequence(Qt::Key_F11), view);
+    fullscreen->setAutoRepeat(false);
+    QObject::connect(fullscreen, &QShortcut::activated, view, [view] {
+      view->setWindowState(view->windowState() ^ Qt::WindowFullScreen);
+    });
+    static const QHash<QString, QSize> sizes = {{"calc", QSize(400, 600)}, {"notes", QSize(900, 640)}, {"photos", QSize(1100, 720)}};
+    // Never larger than the screen: KWin would otherwise maximize it (it looked full screen).
+    QSize want = sizes.value(name, QSize(1280, 760));
+    if (auto *scr = QGuiApplication::primaryScreen()) {
+      const QSize room = scr->availableGeometry().size() * 0.9;
+      want = want.boundedTo(room);
+    }
+    view->resize(want);
+  };
+
+  // Desktop process: the UraxOS windows it hosts (notes/photos: one per file, not reused).
+  QHash<QString, QPointer<ShellView>> hosted;
+  auto openHosted = [&](const WinInfo &w) {
+    const bool perFile = w.name == "notes" || w.name == "photos";
+    if (!perFile) {
+      if (ShellView *v = hosted.value(w.name)) {
+        if (!w.page.isEmpty() || !w.file.isEmpty()) {
+          const QString js = QString::fromUtf8(QJsonDocument(QJsonObject{{"page", w.page}, {"file", w.file}}).toJson(QJsonDocument::Compact));
+          v->page()->runJavaScript("window.uxOpen && window.uxOpen(" + js + ")");
+        }
+        v->showNormal();
+        v->raise();
+        v->activateWindow();
+        return;
+      }
+    }
+    ShellView *v = makeView("window", w);
+    setupWindow(v, w.name, true);
+    // The page, its bridge and channel belong to the application: free them with the window.
+    QWebEnginePage *pg = v->page();
+    Bridge *br = v->bridge;
+    QObject::connect(v, &QObject::destroyed, &app, [pg, br] { br->deleteLater(); pg->deleteLater(); });
+    if (!perFile) hosted.insert(w.name, v);
+    // Wayland reads the app id ("uraxos-settings": taskbar icon and grouping) when the window
+    // is first shown; this process's own id is put back right after.
+    const QString own = QGuiApplication::desktopFileName();
+    QGuiApplication::setDesktopFileName("uraxos-" + w.name);
+    v->show();
+    QGuiApplication::setDesktopFileName(own);
+    v->raise();
+    v->activateWindow();
+    v->setFocus();
   };
 
   QList<ShellView *> views;
@@ -244,29 +338,8 @@ int main(int argc, char *argv[]) {
     });
     views << desk << bar;
   } else if (appwin) {
-    auto *view = makeView("window");
-    view->appWindow = true;
-    // Files and Settings stay loaded in the background after closing (and can be preloaded at
-    // sign-in with --preload): starting Qt WebEngine and the UI on a PS4 takes seconds.
-    view->keepWarm = winName == "files" || winName == "settings";
-    // window.close() in the page (the design window's own Close) closes this window only.
-    QObject::connect(view->page(), &QWebEnginePage::windowCloseRequested, view, &QWidget::close);
-    static const QHash<QString, QString> titles = {{"settings", "Settings"}, {"files", "Files"}, {"taskmgr", "Task Manager"}, {"store", "Urax Store"},
-                                                   {"calc", "Calculator"}, {"notes", "Text Editor"}, {"photos", "Photos"}};
-    view->setWindowTitle(titles.value(winName, "UraxOS"));
-    auto *fullscreen = new QShortcut(QKeySequence(Qt::Key_F11), view);
-    fullscreen->setAutoRepeat(false);
-    QObject::connect(fullscreen, &QShortcut::activated, view, [view] {
-      view->setWindowState(view->windowState() ^ Qt::WindowFullScreen);
-    });
-    static const QHash<QString, QSize> sizes = {{"calc", QSize(400, 600)}, {"notes", QSize(900, 640)}, {"photos", QSize(1100, 720)}};
-    // Never larger than the screen: KWin would otherwise maximize it (it looked full screen).
-    QSize want = sizes.value(winName, QSize(1280, 760));
-    if (auto *scr = QGuiApplication::primaryScreen()) {
-      const QSize room = scr->availableGeometry().size() * 0.9;
-      want = want.boundedTo(room);
-    }
-    view->resize(want);
+    auto *view = makeView("window", WinInfo{winName, winPage, winFile});
+    setupWindow(view, winName, false);
     if (!(view->keepWarm && app.arguments().contains("--preload"))) { view->show(); view->setFocus(); }
     views << view;
   } else {
@@ -289,6 +362,17 @@ int main(int argc, char *argv[]) {
       c->waitForReadyRead(200);
       const QString line = QString::fromUtf8(c->readLine()).trimmed();
       c->deleteLater();
+      // "window {name, page, file}" from a urax-shell --window start: open it in this process.
+      if (desktop && line.startsWith("window {")) {
+        const QJsonObject o = QJsonDocument::fromJson(line.mid(7).toUtf8()).object();
+        static const QRegularExpression safeWin("^[a-z]{1,24}$");
+        const QString name = o["name"].toString();
+        if (!safeWin.match(name).hasMatch()) continue;
+        c->write("ok\n");
+        c->flush();
+        openHosted(WinInfo{name, o["page"].toString(), o["file"].toString()});
+        continue;
+      }
       // "cmd <name>" (from urax-shell-ctl, bound to keyboard shortcuts like Win+V): hand it to
       // the page. On the desktop it goes to the taskbar surface ("bar").
       if (line.startsWith("cmd ")) {
