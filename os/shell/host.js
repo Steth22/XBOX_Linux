@@ -936,10 +936,11 @@
   let UPD = null;
   const readUpdateStatus = () => st('update-status').then(r => {
     if (r.ok) { UPD = r.result; put({ chan: UPD.channel === 'beta' ? 'Beta' : 'Release', autoupd: UPD.auto }); redraw(); }
+    if (r.ok && r.result.ps4) st('update', { action: 'undo-info' }).then(u => { ps4Undo = u && u.ok && u.result && u.result.available ? u.result : null; redraw(); }).catch(() => {});
   });
   readUpdateStatus();
   const upd = (action, value, msg) => { toast(msg); return st('update', { action, value }); };
-  let ps4Update = null, ps4UpdateBusy = false, ps4RestartReady = false;
+  let ps4Update = null, ps4UpdateBusy = false, ps4RestartReady = false, ps4Undo = null;
   let ps4ApplyProgress = null;
   async function ps4UpdateAction(action) {
     if (ps4UpdateBusy) return;
@@ -1013,6 +1014,18 @@
     }
     if (ps4RestartReady) rows.push(ac('Restart UraxOS', () => dgOpen({ t: 'Restart UraxOS?', x: 'Open apps and games will close.', btns: [
       { t: 'Restart', f() { dgClose(); ps4UpdateAction('restart'); } }, { t: 'Cancel', dn: 1, f: dgClose }
+    ] })));
+    if (ps4Undo && !ps4RestartReady) rows.push(ac('Undo last update', () => dgOpen({ t: 'Undo the last update?',
+      x: 'UraxOS puts back the ' + ps4Undo.files + ' files the last update changed. Your apps, games and files stay as they are.', btns: [
+      { t: 'Undo update', async f() {
+        dgClose(); ps4UpdateBusy = true; redraw(); toast('Undoing the last update…');
+        try {
+          const r = await st('update', { action: 'undo' });
+          if (!r.ok) toast(r.error || 'Could not undo the update');
+          else { ps4Undo = null; ps4Update = null; ps4RestartReady = true; toast('Update undone. Restart UraxOS to finish.'); }
+        } catch (_) { toast('The PS4 update service did not respond'); }
+        ps4UpdateBusy = false; redraw();
+      } }, { t: 'Cancel', dn: 1, f: dgClose }
     ] })));
     return rows;
   }

@@ -278,9 +278,10 @@ def update(action, value):
             except ValueError:
                 return {'ok': False, 'error': 'An administrator is required to manage built-in downloads'}
         if action not in ('check', 'apply', 'restart', 'pause', 'resume', 'cancel',
-                          'brave-status', 'brave-install', 'brave-pause', 'brave-resume', 'brave-cancel'):
+                          'brave-status', 'brave-install', 'brave-pause', 'brave-resume', 'brave-cancel',
+                          'undo-info', 'undo'):
             return {'ok': False, 'error': 'This update action is unavailable on PS4'}
-        command = [PS4_UPDATER, action] if action in ('check', 'brave-status') else ['pkexec', PS4_UPDATER, action]
+        command = [PS4_UPDATER, action] if action in ('check', 'brave-status', 'undo-info') else ['pkexec', PS4_UPDATER, action]
         code, out = sh(*command, timeout=None if action == 'apply' else 60)
         try:
             return json.loads(out)

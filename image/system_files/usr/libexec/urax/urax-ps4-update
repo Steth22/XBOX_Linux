@@ -28,6 +28,8 @@ RELEASE = 'https://github.com/Steth22/XBOX_Linux/releases/download/ps4-latest/'
 MANIFEST = 'uraxos-ps4-update.json'
 LIMIT = 32 * 1024 * 1024
 BRAVE_PAUSED = Path('/var/lib/urax/brave-install-paused')
+# Readable summary of the undo step, so Settings can show it without asking for root.
+UNDO_PUBLIC = Path('/var/lib/urax/ps4-undo.json')
 BRAVE_UNITS = ('urax-brave-install.service', 'urax-first-apps.service')
 PREFIXES = ('usr/libexec/urax/', 'usr/share/uraxos/ui/', 'usr/share/icons/Urax/')
 FILES = ('usr/bin/urax-shell', 'usr/share/uraxos/image.env',
@@ -341,10 +343,63 @@ def apply(data, changed):
         except Exception:
             recover()
             raise
+        # Keep what this update replaced, so Settings > Updates can undo it (one step back).
+        undo = STATE / 'undo'
+        shutil.rmtree(undo, ignore_errors=True)
+        undo.mkdir(mode=0o700)
+        for index in range(len(changed)):
+            old = STATE / f'old-{index}'
+            if old.exists():
+                old.replace(undo / f'old-{index}')
+        store_json(undo / 'undo.json', {'version': data.get('version'), 'at': int(time.time()), 'items': records})
+        with contextlib.suppress(OSError):
+            UNDO_PUBLIC.write_text(json.dumps({'version': data.get('version'), 'at': int(time.time()), 'files': len(records)}))
+            UNDO_PUBLIC.chmod(0o644)
         (STATE / 'journal.json').unlink()
         os.sync()
-        for index in range(len(changed)):
-            (STATE / f'old-{index}').unlink(missing_ok=True)
+
+
+def undo_info():
+    try:
+        d = json.loads(UNDO_PUBLIC.read_text())
+        return {'available': True, 'version': d.get('version'), 'at': d.get('at'), 'files': d.get('files', 0)}
+    except (OSError, ValueError):
+        return {'available': False}
+
+
+def undo_last():
+    """Put back the files the last update replaced (and remove the ones it added)."""
+    undo = STATE / 'undo'
+    d = json.loads((undo / 'undo.json').read_text())
+    items = d['items']
+    # Crash-safe like an update: the current files go to the journal first.
+    records = []
+    for index, entry in enumerate(items):
+        live = target(entry['path'])
+        previous = stat.S_IMODE(live.stat().st_mode) if live.is_file() else None
+        records.append({'path': entry['path'], 'old_mode': previous})
+        if previous is not None:
+            shutil.copyfile(live, STATE / f'old-{index}')
+    store_json(STATE / 'journal.json', records)
+    os.sync()
+    try:
+        for index, entry in reversed(list(enumerate(items))):
+            path = target(entry['path'])
+            if entry['old_mode'] is None:
+                path.unlink(missing_ok=True)
+            else:
+                replace_file(undo / f'old-{index}', path, entry['old_mode'])
+        os.sync()
+    except Exception:
+        recover()
+        raise
+    (STATE / 'journal.json').unlink()
+    for index in range(len(items)):
+        (STATE / f'old-{index}').unlink(missing_ok=True)
+    shutil.rmtree(undo, ignore_errors=True)
+    UNDO_PUBLIC.unlink(missing_ok=True)
+    os.sync()
+    return {'undone': d.get('version')}
 
 
 def brave_status():
@@ -475,7 +530,9 @@ def main(action, argument=None):
         if os.geteuid() != 0:
             raise PermissionError('Use an administrator account')
         return change_brave_installation(action)
-    if action not in ('check', 'apply', 'restart', 'recover'):
+    if action == 'undo-info':
+        return undo_info()
+    if action not in ('check', 'apply', 'restart', 'recover', 'undo'):
         raise ValueError('Unsupported update action')
     with contextlib.ExitStack() as stack:
         if action != 'check':
@@ -487,6 +544,8 @@ def main(action, argument=None):
             lock = stack.enter_context((STATE / 'lock').open('a'))
             fcntl.flock(lock, fcntl.LOCK_EX)
             recover()
+        if action == 'undo':
+            return undo_last()
         if action == 'recover':
             with contextlib.suppress(OSError):
                 prepare_quiet_console()
