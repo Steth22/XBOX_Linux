@@ -260,7 +260,13 @@ int main(int argc, char *argv[]) {
       view->setWindowState(view->windowState() ^ Qt::WindowFullScreen);
     });
     static const QHash<QString, QSize> sizes = {{"calc", QSize(400, 600)}, {"notes", QSize(900, 640)}, {"photos", QSize(1100, 720)}};
-    view->resize(sizes.value(winName, QSize(1280, 760)));
+    // Never larger than the screen: KWin would otherwise maximize it (it looked full screen).
+    QSize want = sizes.value(winName, QSize(1280, 760));
+    if (auto *scr = QGuiApplication::primaryScreen()) {
+      const QSize room = scr->availableGeometry().size() * 0.9;
+      want = want.boundedTo(room);
+    }
+    view->resize(want);
     if (!(view->keepWarm && app.arguments().contains("--preload"))) { view->show(); view->setFocus(); }
     views << view;
   } else {

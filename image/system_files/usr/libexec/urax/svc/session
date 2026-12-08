@@ -122,8 +122,8 @@ def kwin_rules(cmd: list) -> None:
     subprocess.run(['kwriteconfig6', '--file', 'kwinrulesrc', *cmd], capture_output=True, timeout=10)
 
 
-SCRIPT_NAME = 'urax-console-fullscreen'
-SCRIPT = """// UraxOS: the next app window opened from Console Mode goes full screen (once, then off).
+SCRIPT_NAME = 'urax-consolescreen'  # "ConsoleScreen"
+SCRIPT = """// UraxOS ConsoleScreen: the next app window opened from Console Mode goes full screen (once, then off).
 const until = Date.now() + 60000;
 workspace.windowAdded.connect(function (w) {
     if (Date.now() > until || !w.normalWindow || String(w.resourceClass).indexOf('uraxos') === 0) return;
