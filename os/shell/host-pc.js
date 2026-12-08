@@ -436,6 +436,28 @@
     addEventListener('resize', update);
     setInterval(update, 120);
     update();
+
+    // After sign-in (and after the taskbar was hidden for Console Mode or a full-screen game)
+    // another layer could end up stacked above the taskbar layer and swallow its clicks; only
+    // Win+L fixed it, because locking moves this layer up to the top and back. Do that same
+    // move (without the lock screen) at those moments and whenever a menu opens.
+    let lastLift = 0;
+    const lift = () => {
+      if (!U.setLock || $('#pclock').classList.contains('on')) return;
+      const now = Date.now();
+      if (now - lastLift < 1500) return;
+      lastLift = now;
+      U.setLock(true);
+      setTimeout(() => { if (!$('#pclock').classList.contains('on')) U.setLock(false); last = ''; update(); }, 150);
+    };
+    [4000, 15000, 40000].forEach(ms => setTimeout(lift, ms));
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(lift, 300); });
+    let wasOpen = false;
+    setInterval(() => {
+      const open = !!(pcStart || pcFly || (window.uxFlyOpen && window.uxFlyOpen()));
+      if (open && !wasOpen) lift();
+      wasOpen = open;
+    }, 150);
     let ex = -1;
     const reserve = () => { const px = Math.ceil(innerHeight - $('#pctb').getBoundingClientRect().top); if (px !== ex) { ex = px; U.setExclusive(px); } };
     setInterval(reserve, 1000);
