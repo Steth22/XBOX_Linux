@@ -115,6 +115,32 @@ def prefs_load() -> dict:
         return {}
 
 
+RULE = 'urax-console-apps'
+
+
+def kwin_rules(cmd: list) -> None:
+    subprocess.run(['kwriteconfig6', '--file', 'kwinrulesrc', *cmd], capture_output=True, timeout=10)
+
+
+def console_apps(on: bool) -> dict:
+    """While Console Mode hands the screen to an app or game, KWin opens every new window full
+    screen (like a console) instead of as a desktop window; turned off when the console is back."""
+    read = subprocess.run(['kreadconfig6', '--file', 'kwinrulesrc', '--group', 'General', '--key', 'rules'],
+                          capture_output=True, text=True, timeout=10).stdout.strip()
+    rules = [r for r in read.split(',') if r and r != RULE]
+    if on:
+        for key, value in (('Description', 'UraxOS: apps started from Console Mode open full screen'),
+                           ('types', '1'), ('fullscreen', 'true'), ('fullscreenrule', '3'),
+                           ('noborder', 'true'), ('noborderrule', '3')):
+            kwin_rules(['--group', RULE, '--key', key, value])
+        rules.append(RULE)
+    kwin_rules(['--group', 'General', '--key', 'rules', ','.join(rules)])
+    kwin_rules(['--group', 'General', '--key', 'count', str(len(rules))])
+    subprocess.run(['dbus-send', '--session', '--type=method_call', '--dest=org.kde.KWin', '/KWin',
+                    'org.kde.KWin.reconfigure'], capture_output=True, timeout=10)
+    return {'ok': True}
+
+
 def main() -> None:
     req = json.load(sys.stdin)
     op = req.get('op')
@@ -133,6 +159,8 @@ def main() -> None:
         else:
             cfg.write_text('[Formats]\nLANG=en_US.UTF-8\n\n[Translations]\nLANGUAGE=en_US\n')
         out = {'ok': True}
+    elif op == 'console-apps':
+        out = console_apps(bool(req.get('on')))
     elif op == 'prefs-get':
         out = {'ok': True, 'result': prefs_load()}
     elif op == 'prefs-set':

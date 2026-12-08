@@ -183,13 +183,22 @@
     let seen = S.bootMode;
     setInterval(() => { if (S.bootMode !== seen) { seen = S.bootMode; pref('bootMode', seen); } }, 1000);
   });
-  if (!WIN) document.addEventListener('visibilitychange', () => { if (!document.hidden) pref('lastMode', 'console'); });
+  if (!WIN) document.addEventListener('visibilitychange', () => { if (!document.hidden) { pref('lastMode', 'console'); consoleApps(false); } });
+  // Apps and games started here open full screen, like on a console (not as desktop windows).
+  let consoleAppsOn = null;
+  function consoleApps(on) {
+    if (WIN || consoleAppsOn === on) return;
+    consoleAppsOn = on;
+    U.svc('session', { op: 'console-apps', on });
+  }
+  consoleApps(false);
 
   // 2) Real launches. Built-ins (Gallery, Library, PC Mode) stay inside the UI.
   let steamClient = null;
   const run = (name, exec) => {
     const steamGame = exec.match(/^steam (steam:\/\/rungameid\/\d+)$/);
     toast('Starting ' + name + '…');
+    consoleApps(true);
     U.launch(steamGame && steamClient ? steamClient.game + ' ' + steamGame[1] : exec);
   };
   const _launch = launch;
@@ -202,7 +211,7 @@
   const reportMode = () => { if (!WIN && !document.hidden) U.svc('accounts', { op: 'set_mode', mode: 'console' }); };
   document.addEventListener('visibilitychange', reportMode);
   setTimeout(reportMode, 3000);
-  if (!WIN) pcOpen = function () { qpClose(); toast('Switching to PC Mode'); pref('lastMode', 'pc'); U.pcMode(); };
+  if (!WIN) pcOpen = function () { qpClose(); toast('Switching to PC Mode'); pref('lastMode', 'pc'); consoleApps(false); U.pcMode(); };
   libRun = function (it) {
     if (it.exec) { libClose(); run(it.n, it.exec); return; }
     toast(it.n + ' is not installed');
