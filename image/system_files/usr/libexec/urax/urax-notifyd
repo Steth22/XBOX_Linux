@@ -348,20 +348,40 @@ def update_notice():
         time.sleep(600)
 
 
-def downloads_awake():
-    """Settings > Storage and games > Download in rest mode: while Steam or an app install is
-    downloading, a PC does not go to sleep (the PS4 only turns the screen off in rest mode, so
-    its downloads go on anyway). Off: rest mode comes as usual."""
+GAME_MARKS = ('SteamLaunch', 'steam-launch-wrapper', '/reaper', 'wineserver', 'gamescope', 'org.prismlauncher', 'net.minecraft',
+              'retroarch', 'dolphin-emu', 'pcsx2', 'rpcs3', 'ppsspp', 'duckstation')
+
+
+def game_running():
+    me = os.getuid()
+    for d in os.listdir('/proc'):
+        if not d.isdigit():
+            continue
+        try:
+            if os.stat(f'/proc/{d}').st_uid != me:
+                continue
+            cmd = Path(f'/proc/{d}/cmdline').read_bytes().replace(b'\0', b' ').decode(errors='replace')
+        except OSError:
+            continue
+        if any(m in cmd for m in GAME_MARKS):
+            return True
+    return False
+
+
+def keep_awake():
+    """Rest mode never comes in the middle of a game played with a controller (Plasma does not
+    count controller input as activity), and, with "Download in rest mode" on (Settings >
+    Storage and games), a PC does not sleep while Steam or an app install is downloading (the
+    PS4 only turns the screen off in rest mode, so its downloads go on anyway)."""
     try:
-        if Path('/etc/uraxos/platform').read_text().strip() == 'ps4':
-            return
+        ps4 = Path('/etc/uraxos/platform').read_text().strip() == 'ps4'
     except OSError:
-        pass
+        ps4 = False
     prefs = Path.home() / '.config/uraxos/prefs.json'
     steam = [Path.home() / '.local/share/Steam/steamapps/downloading',
              Path.home() / '.var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/downloading']
 
-    def busy():
+    def downloading():
         now = time.time()
         for d in steam:
             try:
@@ -370,16 +390,21 @@ def downloads_awake():
                         return True
             except OSError:
                 continue
-        r = subprocess.run(['pgrep', '-u', str(os.getuid()), '-f', 'flatpak (install|update)'], capture_output=True)
-        return r.returncode == 0
+        return subprocess.run(['pgrep', '-u', str(os.getuid()), '-f', 'flatpak (install|update)'], capture_output=True).returncode == 0
+
+    def hold(*what):
+        subprocess.Popen(['kde-inhibit', *what, 'sleep', '90'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
 
     while True:
         time.sleep(60)
         try:
+            if game_running():
+                hold('--power', '--screenSaver')
+                continue
             on = json.loads(prefs.read_text()).get('dlrest', True) if prefs.exists() else True
-            if on and busy():
-                subprocess.Popen(['kde-inhibit', '--power', 'sleep', '90'], stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL, start_new_session=True)
+            if not ps4 and on and downloading():
+                hold('--power')
         except (OSError, ValueError, AttributeError):
             pass
 
@@ -395,7 +420,7 @@ def main():
     threading.Thread(target=serve_socket, daemon=True).start()
     GLib.timeout_add_seconds(4, storage_notice)
     threading.Thread(target=update_notice, daemon=True).start()
-    threading.Thread(target=downloads_awake, daemon=True).start()
+    threading.Thread(target=keep_awake, daemon=True).start()
     GLib.MainLoop().run()
 
 

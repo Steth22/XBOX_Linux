@@ -1,13 +1,17 @@
 # Compile check for urax-shell only (the builder stage of image/Containerfile): push the commit
 # to the branch "shell-check" (git push origin HEAD:shell-check --force).
 # About 10 minutes instead of the whole image: catches C++ errors before a full build.
-# Nothing is published.
+# The binary is published to the release "shell-check" (a quick PS4 pack can carry it: the
+# builder stage uses the same Qt as the image).
 name: uraxos-shell-check
 
 on:
   push:
     branches: [shell-check]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   compile:
@@ -28,3 +32,15 @@ jobs:
             exit 1
           fi
           grep -iE 'warning:' /tmp/build.log | head -n 40 || true
+      - name: Publish the binary
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          id=$(sudo podman create urax-shell-check true)
+          sudo podman cp "$id:/out/usr/bin/urax-shell" ./urax-shell
+          sudo podman rm "$id" >/dev/null
+          sudo chown "$USER" urax-shell
+          sudo podman run --rm urax-shell-check rpm -q qt6-qtbase qt6-qtwebengine layer-shell-qt kwayland | tee qt-versions.txt
+          gh release view shell-check >/dev/null 2>&1 || gh release create shell-check --prerelease --title "urax-shell compile check" --notes "Built from ${{ github.sha }}"
+          gh release upload shell-check urax-shell qt-versions.txt --clobber
+          gh release edit shell-check --notes "Built from ${{ github.sha }}"

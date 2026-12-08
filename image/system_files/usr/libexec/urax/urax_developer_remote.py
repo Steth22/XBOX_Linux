@@ -429,6 +429,43 @@ class Logs(BaseHTTPRequestHandler):
             self.page('Log live', '<form method="post" action="/request"><button>Request access</button></form>')
 
 
+_REPORT = {'at': 0.0, 'text': ''}
+
+
+def system_report():
+    """What the system can run: kernel, memory, the GPU's OpenGL/Vulkan drivers, versions of
+    the gaming pieces and the installed apps. Slow tools (vulkaninfo): kept for 5 minutes."""
+    now = time.monotonic()
+    if _REPORT['text'] and now - _REPORT['at'] < 300:
+        return _REPORT['text']
+    home = Path.home()
+    steps = [
+        ('Kernel and system', ['sh', '-c', 'uname -r; grep PRETTY_NAME /etc/os-release; cat /etc/uraxos/platform 2>/dev/null; nproc; uptime']),
+        ('Memory and swap', ['sh', '-c', 'free -m; swapon --show; cat /sys/block/zram0/comp_algorithm 2>/dev/null']),
+        ('Disk space', ['df', '-h', '/', str(home)]),
+        ('Graphics card', ['sh', '-c', 'lspci -nn | grep -iE "vga|3d|display"; for c in /sys/class/drm/card[0-9]; do '
+                                       'echo "$c: $(cat $c/device/power_dpm_force_performance_level 2>/dev/null)"; '
+                                       'cat $c/device/pp_dpm_sclk $c/device/pp_dpm_mclk 2>/dev/null; done']),
+        ('OpenGL', ['sh', '-c', 'glxinfo -B 2>/dev/null || eglinfo -B 2>/dev/null | head -n 40']),
+        ('Vulkan', ['sh', '-c', 'vulkaninfo --summary 2>&1 | head -n 70']),
+        ('Versions', ['rpm', '-q', 'mesa-dri-drivers', 'mesa-vulkan-drivers', 'qt6-qtbase', 'qt6-qtwebengine', 'kwin',
+                      'gamescope', 'mangohud', 'steam', 'wine', 'gamemode', 'kernel']),
+        ('Steam', ['sh', '-c', 'command -v steam; ls "$HOME/.local/share/Steam/compatibilitytools.d" 2>/dev/null; '
+                               'ls "$HOME/.local/share/Steam/steamapps/common" 2>/dev/null | head -n 40']),
+        ('Apps (Flatpak)', ['flatpak', 'list', '--app', '--columns=application,version,installation']),
+    ]
+    blocks = []
+    for title, command in steps:
+        try:
+            reply = subprocess.run(command, capture_output=True, text=True, errors='replace', timeout=15)
+            text = (reply.stdout.strip() or reply.stderr.strip() or 'Nothing.')[-12000:]
+        except (OSError, subprocess.TimeoutExpired):
+            text = 'Unavailable.'
+        blocks.append(f'===== {title} =====\n{text}')
+    _REPORT.update(at=now, text='\n\n'.join(blocks))
+    return _REPORT['text']
+
+
 def log_snapshot():
     args = ['journalctl', '-b', '--no-pager', '--no-hostname', '-n', '60', '-o', 'short-monotonic']
     grep = ['--case-sensitive=false', '--grep']
@@ -447,6 +484,7 @@ def log_snapshot():
         except (OSError, subprocess.TimeoutExpired):
             text = 'The journal is unavailable.'
         blocks.append(f'===== {title} =====\n{text}')
+    blocks.append(system_report())
     return '\n\n'.join(blocks)
 
 
