@@ -30,20 +30,29 @@ class Lan:
     device: str
 
 
+VIRTUAL = ('lo', 'docker', 'podman', 'virbr', 'veth', 'br-', 'tun', 'tap', 'wg', 'tailscale', 'zt', 'vnet', 'cni')
+
+
 def lan_address():
+    """The local network address other machines reach this one on (private IPv4 only).
+
+    The interface that carries the default route wins. The PS4's network drivers do not
+    always look like ordinary PCI Ethernet, so only virtual/container interfaces are skipped.
+    """
     links = json.loads(subprocess.check_output(['ip', '-j', '-4', 'address', 'show', 'up'], timeout=4))
     routes = json.loads(subprocess.check_output(['ip', '-j', '-4', 'route', 'show', 'default'], timeout=4))
     priority = [route.get('dev') for route in sorted(routes, key=lambda route: route.get('metric', 0))]
     links.sort(key=lambda link: priority.index(link['ifname']) if link['ifname'] in priority else len(priority))
     for link in links:
-        if link.get('link_type') != 'ether' or 'LOWER_UP' not in link.get('flags', []):
+        name = link.get('ifname', '')
+        if name.startswith(VIRTUAL) or 'LOOPBACK' in link.get('flags', []):
             continue
-        if not Path('/sys/class/net', link['ifname'], 'device').exists():
+        if name not in priority and 'LOWER_UP' not in link.get('flags', []):
             continue
         for addr in link.get('addr_info', []):
             interface = ipaddress.IPv4Interface(f"{addr['local']}/{addr['prefixlen']}")
             if any(interface.network.subnet_of(private) for private in PRIVATE):
-                return Lan(str(interface.ip), interface.network, link['ifname'])
+                return Lan(str(interface.ip), interface.network, name)
     raise ValueError('Connect UraxOS to a local IPv4 network first')
 
 
