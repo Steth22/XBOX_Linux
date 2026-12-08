@@ -355,16 +355,27 @@
   $('#pcwall').addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); deskMenu(e); }, true);
 
   // Files dragged in from a Files window (or any app that gives file:// links).
-  el.addEventListener('dragover', e => { e.preventDefault(); e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move'; });
+  // Same drive moves, another drive copies; Ctrl forces copy, Shift forces move (like Windows).
+  const driveOf = p => { const m = /^\/(?:run\/media\/[^/]+|media|mnt)\/[^/]+/.exec(p || ''); return m ? m[0] : '/'; };
+  const dropMode = (e, paths, dir) => e.ctrlKey ? 'copy' : e.shiftKey ? 'cut'
+    : (paths.length && paths.every(p => driveOf(p) === driveOf(dir)) ? 'cut' : 'copy');
+  const dropDir = e => { const o = itemAt(e.clientX, e.clientY); return o && o.f && o.f.dir ? o.f.path : st.desk; };
+  el.addEventListener('dragover', e => {
+    e.preventDefault();
+    const dir = dropDir(e), o = itemAt(e.clientX, e.clientY);
+    e.dataTransfer.dropEffect = dropMode(e, window.uxDragPaths || [], dir) === 'copy' ? 'copy' : 'move';
+    el.querySelectorAll('.pdi').forEach(d => d.classList.toggle('drop', !!(o && o.f && o.f.dir && d.dataset.k === o.key)));
+  });
+  el.addEventListener('dragleave', e => { if (!el.contains(e.relatedTarget)) el.querySelectorAll('.pdi.drop').forEach(d => d.classList.remove('drop')); });
   el.addEventListener('drop', e => {
     e.preventDefault();
     let paths = [];
     try { paths = JSON.parse(e.dataTransfer.getData('text/x-urax-paths') || '[]'); } catch (err) { paths = []; }
     if (!paths.length) paths = (e.dataTransfer.getData('text/uri-list') || '').split(/\r?\n/).filter(u => u.startsWith('file://')).map(u => decodeURIComponent(u.slice(7)));
-    const over = itemAt(e.clientX, e.clientY);
-    const dir = over && over.f && over.f.dir ? over.f.path : st.desk;
-    paths = paths.filter(p => p.replace(/\/[^/]+$/, '') !== dir);
-    if (paths.length) pasteInto(dir, e.ctrlKey ? 'copy' : 'cut', paths);
+    el.querySelectorAll('.pdi.drop').forEach(d => d.classList.remove('drop'));
+    const dir = dropDir(e);
+    paths = paths.filter(p => p !== dir && p.replace(/\/[^/]+$/, '') !== dir);
+    if (paths.length) pasteInto(dir, dropMode(e, paths, dir), paths);
   });
 
   // ---- keyboard (the desk surface takes keys when it is clicked) ----
