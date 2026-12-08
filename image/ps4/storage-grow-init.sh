@@ -145,7 +145,7 @@ urax_growth_probe() {
     mount -t ufs -o ro,ufstype=ufs2 /dev/mapper/ps4hdd /ps4hdd
 }
 
-urax_growth_prepare() {
+urax_growth_prepare_steps() {
     grow_result= grow_token= grow_limit=
     urax_growth_disk || return 0
     grow_image=/ps4hdd/$HDD_IMG
@@ -206,4 +206,23 @@ urax_launch_splash() {
             mv "$grow_conf/80-uraxos-console.conf.new" "$grow_conf/80-uraxos-console.conf"
     fi
     [ -x /bin/fbui ] && fbui msg "${UI_IMG:--}" "Launching..." 2>/dev/null
+}
+
+urax_growth_prepare() {
+    # Trace every step; on failure save the trace on the PS4 drive (readable over FTP)
+    # and keep booting UraxOS at its current size instead of stopping at an error screen.
+    set -x
+    urax_growth_prepare_steps 2>/run/urax-growth.trace
+    grow_rc=$?
+    set +x
+    [ "$grow_rc" = 0 ] && return 0
+    if mount -o remount,rw /ps4hdd 2>/dev/null; then
+        mkdir -p /ps4hdd/data/linux/boot
+        { date; echo "rc=$grow_rc"; tail -n 80 /run/urax-growth.trace; } > /ps4hdd/data/linux/boot/urax-growth.log
+        sync
+        mount -o remount,ro /ps4hdd
+    fi
+    grow_result= grow_limit=
+    msg "hdd: storage expansion skipped, see /data/linux/boot/urax-growth.log"
+    urax_growth_map
 }
