@@ -478,7 +478,10 @@ def main(action, argument=None):
                 prepare_quiet_console()
             from urax_storage_growth import start_finisher
             from urax_ps4_performance import start_restore
+            import urax_ps4_tuning
 
+            with contextlib.suppress(Exception):
+                urax_ps4_tuning.apply()
             with contextlib.suppress(OSError, subprocess.SubprocessError):
                 start_finisher()
             with contextlib.suppress(OSError, subprocess.SubprocessError):
@@ -493,6 +496,10 @@ def main(action, argument=None):
                 prepare_quiet_console()
             with contextlib.suppress(OSError, subprocess.SubprocessError):
                 enable_boot_recovery()
+            with contextlib.suppress(Exception):
+                import urax_ps4_tuning
+
+                urax_ps4_tuning.apply()
             subprocess.run(['systemctl', 'soft-reboot'], timeout=15, check=True)
             return {}
         data = manifest()

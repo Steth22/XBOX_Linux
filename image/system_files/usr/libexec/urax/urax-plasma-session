@@ -47,4 +47,16 @@ EOF
   done
   export XCURSOR_THEME="$theme"
 fi
+# Games: never let fullscreen games tear (KWin allows it by default when a game turns
+# V-Sync off, which shows up as a cut line across the picture in Minecraft and others).
+kwriteconfig6 --file kwinrc --group Compositing --key AllowTearing false
+if [ "$(cat /etc/uraxos/platform 2>/dev/null)" = ps4 ]; then
+  # The PS4 GPU and CPU are shared and slow: drop the costly glass effects and the file
+  # indexer (it reads the whole drive in the background), and let OpenGL games prepare
+  # frames on a second CPU core (Minecraft gains the most from this).
+  kwriteconfig6 --file kwinrc --group Plugins --key blurEnabled false
+  kwriteconfig6 --file kwinrc --group Plugins --key contrastEnabled false
+  kwriteconfig6 --file baloofilerc --group 'Basic Settings' --key 'Indexing-Enabled' false
+  export mesa_glthread=true
+fi
 exec /usr/bin/startplasma-wayland

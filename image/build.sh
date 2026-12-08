@@ -28,6 +28,9 @@ systemctl enable greetd.service
 # own system kwinrc rather than replacing it).
 if command -v kwriteconfig6 >/dev/null; then kwriteconfig6 --file /etc/xdg/kwinrc --group Plugins --key shakecursorEnabled false
 else printf '\n[Plugins]\nshakecursorEnabled=false\n' >> /etc/xdg/kwinrc; fi
+# Fullscreen games must not tear (KWin allows tearing by default when a game turns V-Sync off).
+if command -v kwriteconfig6 >/dev/null; then kwriteconfig6 --file /etc/xdg/kwinrc --group Compositing --key AllowTearing false
+else printf '\n[Compositing]\nAllowTearing=false\n' >> /etc/xdg/kwinrc; fi
 # Install legacy Xcursor names and set the default for new and existing Plasma profiles.
 # KDE still honors an explicit per-user theme choice.
 cursor_dir=/usr/share/icons/Urax/cursors
