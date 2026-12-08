@@ -12,6 +12,8 @@ import time
 
 ME = os.getuid()
 SHELL = '/usr/bin/urax-shell'
+# The shell that came before the last update: used when the new one keeps dying at start.
+PREV = '/usr/libexec/urax/urax-shell.prev'
 
 
 def processes():
@@ -53,11 +55,11 @@ def session_env():
     return env if env.get('WAYLAND_DISPLAY') else None
 
 
-def start_desktop():
+def start_desktop(shell=SHELL):
     env = session_env()
     if env is None:
         return False  # no display yet: starting now would only crash
-    subprocess.Popen([SHELL, '--desktop'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+    subprocess.Popen([shell, '--desktop'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, start_new_session=True, env=env)
     return True
 
@@ -71,10 +73,12 @@ def main():
         if not session_alive(procs):
             return
         desks = [pid for pid, (_, argv) in procs.items()
-                 if argv and os.path.basename(argv[0]) == 'urax-shell' and '--desktop' in argv]
+                 if argv and os.path.basename(argv[0]).startswith('urax-shell') and '--desktop' in argv]
         if not desks:
             missing += 1
-            if missing >= 2 and start_desktop():
+            # Two restarts that did not hold: fall back to the shell from before the last update.
+            shell = PREV if starts >= 2 and os.access(PREV, os.X_OK) else SHELL
+            if missing >= 2 and start_desktop(shell):
                 starts += 1
                 missing = -5  # give it time to come up
                 if starts >= 5:

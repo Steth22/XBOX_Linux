@@ -8,8 +8,17 @@ export XCURSOR_THEME=Urax XCURSOR_SIZE=24 WLR_NO_HARDWARE_CURSORS=1
 START=$(date +%s)
 cage -s -d -- /usr/bin/urax-shell --greeter
 RC=$?
+# Closed because a profile signed in (e.g. auto sign-in within seconds): nothing to retry.
+signed_in() { loginctl list-sessions --no-legend 2>/dev/null | awk '{print $3}' | grep -qvE '^(urax-greeter|root|gdm|sddm)$'; }
+signed_in && exit "$RC"
 if [ "$RC" -ne 0 ] && [ $(( $(date +%s) - START )) -lt 10 ]; then
-  export WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1
-  exec cage -s -d -- /usr/bin/urax-shell --greeter
+  # The shell from before the last update, if the new one cannot start at all (with GPU first).
+  PREV=/usr/libexec/urax/urax-shell.prev
+  START=$(date +%s)
+  WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1 cage -s -d -- /usr/bin/urax-shell --greeter
+  RC=$?
+  if [ "$RC" -ne 0 ] && [ $(( $(date +%s) - START )) -lt 10 ] && [ -x "$PREV" ]; then
+    exec cage -s -d -- "$PREV" --greeter
+  fi
 fi
 exit "$RC"
