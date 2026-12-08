@@ -58,6 +58,16 @@ if [ "$(cat /etc/uraxos/platform 2>/dev/null)" = ps4 ]; then
   kwriteconfig6 --file kwinrc --group Plugins --key contrastEnabled false
   kwriteconfig6 --file baloofilerc --group 'Basic Settings' --key 'Indexing-Enabled' false
   export mesa_glthread=true
+  # Background helpers that slow sign-in and eat memory on the PS4: the store's update
+  # notifier (UraxOS updates itself), phone pairing, the welcome tour and calendar reminders
+  # (which start a whole database server).
+  autostart=${XDG_CONFIG_HOME:-$HOME/.config}/autostart
+  mkdir -p "$autostart"
+  for entry in org.kde.discover.notifier org.kde.kdeconnect.daemon org.kde.plasma-welcome \
+               org.kde.kalendarac org.kde.merkuro.reminder-daemon; do
+    [ -e "$autostart/$entry.desktop" ] || printf '[Desktop Entry]\nType=Application\nName=%s\nHidden=true\n' \
+      "$entry" > "$autostart/$entry.desktop"
+  done
 fi
 # Typing languages: English and Arabic, switched with Alt+Shift, until the profile picks
 # something else in Settings > Time and language.

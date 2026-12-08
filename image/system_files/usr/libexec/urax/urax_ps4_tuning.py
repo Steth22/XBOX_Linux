@@ -91,6 +91,11 @@ def file_swap():
 
 
 def apply():
+    # Signing out waited up to 90 s for any app that hangs while closing: cap it so the
+    # sign-in screen comes back quickly (read by systemd at the next start).
+    for manager in ('system', 'user'):
+        write_if_changed(Path(f'/etc/systemd/{manager}.conf.d/80-uraxos-ps4-stop.conf'),
+                         '[Manager]\nDefaultTimeoutStopSec=10s\n')
     write_if_changed(SYSCTL, SYSCTL_TEXT)
     run('sysctl', '-q', '-p', str(SYSCTL))
     if not swap_active() and not zram_swap():
