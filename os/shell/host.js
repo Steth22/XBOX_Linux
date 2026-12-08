@@ -708,7 +708,7 @@
 
   // Per-profile choices that are not system settings live in the profile's prefs.
   const KEEP = ['cal', 'pcity', 'pnotif', 'lb', 'notif', 'dnd', 't24', 'theme', 'font', 'contrast', 'motion', 'tbal', 'lang',
-    'uis', 'rumble', 'sens', 'sleep', 'off', 'proton', 'dlrest', 'autolog', 'preset', 'replay'];
+    'uis', 'rumble', 'sens', 'sleep', 'off', 'proton', 'dlrest', 'autolog', 'preset', 'replay', 'padswap'];
   U.svc('session', { op: 'prefs-get' }).then(r => {
     const p = (r.ok && r.result) || {};
     KEEP.forEach(k => { if (k in p) put({ [k]: p[k] }); });
@@ -1148,7 +1148,11 @@
   const _sto2 = cat('Storage and games').r;
   cat('Storage and games').r = () => {
     const g = b => (b / 1e9).toFixed(1) + ' GB';
-    const rows = _sto2();
+    // Steam moves installed games between drives itself (Storage: pick games > Move).
+    const rows = _sto2().map(r => r && r.t === 'Move games' ? ac('Move games', () => dgOpen({ t: 'Move games to another drive',
+      x: 'In Steam: Storage > choose the drive > tick the games > Move. Steam keeps them playable while it copies.', btns: [
+        { t: 'Open Steam storage', f() { dgClose(); openSteamPage('steam://open/settings/storage'); } },
+        { t: 'Close', dn: 1, f() { dgClose(); } }] })) : r);
     // Games installed once for every profile: add the shared folder as a Steam library.
     rows.push(ac('Shared game folder in Steam', () => dgOpen({ t: 'Install games once for everyone',
       x: 'In Steam: Storage > Add Drive > choose /var/lib/urax/games. Games installed there appear for every profile.', btns: [
@@ -1330,7 +1334,13 @@
   }
   const _dev = cat('Devices').r;
   cat('Devices').r = () => {
-    const rows = _dev();
+    // Button mapping: which button confirms in UraxOS (games keep their own layouts, edited in Steam Input).
+    const rows = _dev().map(r => r && r.t === 'Button mapping' ? ac('Button mapping: ' + (S.padswap ? 'Circle / B confirms' : 'Cross / A confirms'), () => dgOpen({
+      t: 'Button mapping', x: 'Which button confirms in UraxOS. Game layouts are set per game in Steam Input.', list: true, btns: [
+        { t: 'Cross / A confirms, Circle / B goes back', f() { dgClose(); S.padswap = false; redraw(); } },
+        { t: 'Circle / B confirms, Cross / A goes back', f() { dgClose(); S.padswap = true; redraw(); } },
+        { t: 'Controller layouts in Steam', f() { dgClose(); openSteamPage('steam://open/settings/controller'); } },
+        { t: 'Close', dn: 1, f() { dgClose(); } }] })) : r);
     rows.push(hd('Phone'));
     PHONES.filter(d => d.paired).forEach(d => rows.push(ac(d.n + (d.reachable ? ' • connected' : ' • not nearby'), () => phonePage(d))));
     PHONES.filter(d => !d.paired && d.reachable).forEach(d => rows.push(ac('Link ' + d.n, () => ph('pair', { id: d.id }).then(r => toast(r.ok ? 'Accept on ' + d.n + ' and compare the code' : 'Could not reach ' + d.n)))));
@@ -1855,4 +1865,18 @@
   wrap('qNav', () => { tone(880, 0.05, 0.05); active(); });
   wrap('ok', () => { tone(1320, 0.09, 0.07); buzz(35); active(); });
   wrap('back', () => { tone(620, 0.08, 0.06); active(); });
+  // Rest now (Quick Menu, Power, Settings): after the rest screen shows, the PS4 turns the
+  // screen off (a PC sleeps); a button press turns it back on.
+  let restT = null;
+  const _restEnter = window.restEnter, _restWake = window.restWake;
+  if (typeof _restEnter === 'function') window.restEnter = function () {
+    _restEnter.apply(this, arguments);
+    clearTimeout(restT);
+    restT = setTimeout(() => { if (typeof restOn !== 'undefined' && restOn) U.svc('settings', { op: 'rest-now' }); }, 3000);
+  };
+  if (typeof _restWake === 'function') window.restWake = function () {
+    clearTimeout(restT);
+    U.svc('settings', { op: 'rest-wake' });
+    return _restWake.apply(this, arguments);
+  };
 })();

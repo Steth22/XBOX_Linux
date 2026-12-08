@@ -212,3 +212,30 @@
 ### Next update (queued, not pushed yet)
 - KDE "shake the pointer" effect off (build.sh + skel kwinrc).
 - Cursor theme: owner's 24-cursor sheet saved at design/assets/cursors/cursor-sheet.webp (6x4, same order as prompt 4 in docs/review/icons-prompt.md). Its background is white, not transparent: cut out each cursor, build an XCursor theme "Urax" (hotspots per shape), set it for greeter + profiles. Busy animation: 8 frames at design/assets/cursors/busy-frames.webp (white background too; blue arc steps 45 deg clockwise, frame 1 at the top).
+
+## 2026-12-08 night: owner asleep, autonomous work (goal: modern apps and games run well)
+Backup first: branch `backup-20261208-2214` (pushed) and `C:\Users\odh23\uraxos-backups\` (git
+bundle, last release pack, pack tools).
+- PC Mode windows: the taskbar's hidden popup counted as "open", so the bar covered the whole
+  screen and every click on Settings / Task Manager landed on the bar (seen in the click gauge).
+- Memory: Task Manager shows PSS (shared pages split), Files is no longer preloaded, a hidden
+  Files/Settings process ends after 5 minutes. urax-shell: when PC Mode runs, `--window <name>`
+  opens inside the desktop process (one Chromium for desktop + all UraxOS windows; own profile
+  "uraxos" so a busy page never stalls the taskbar); falls back to its own process otherwise
+  (URAX_OWN_PROCESS=1 forces that). Crashed pages reload by themselves. The console page and the
+  taskbar are frozen (Chromium lifecycle) 10 s after they are hidden, e.g. behind a game.
+- Files: videos open straight away (installed player, else Flathub mpv installed once for the
+  profile), "Open with..." (+ "Always use..."), first installed app becomes the default for an
+  unknown type, desktop shortcuts listed in the Desktop folder.
+- Settings that were saved only now act: rest mode (screen off on PS4, sleep on a PC), auto
+  power-off, auto sign-in (once per boot, profiles without PIN/password, via urax-accountsd),
+  interface sounds, controller vibration, stick sensitivity (console navigation + PC cursor),
+  download in rest mode. Controller use and running games keep rest mode away. Settings windows
+  take changes made in the other mode when they come to the front. Brightness on HDMI screens
+  goes through KWin.
+- Log live adds a system report (kernel, memory/swap, GPU clocks, OpenGL, Vulkan, versions,
+  Steam tools, Flatpak apps): the data needed for the PS4 compatibility table.
+- PS4: KWIN_DRM_NO_DIRECT_SCANOUT=1 (test for the black bands in full-screen games).
+- New workflow `uraxos-shell-check`: push to branch `shell-check` compiles urax-shell only
+  (~6 min) and publishes the binary to release `shell-check`; quick packs can carry it
+  (mkpack.py 6th argument). The builder uses the image's Qt (6.11, same as the PS4 binary).

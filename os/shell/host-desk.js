@@ -163,7 +163,8 @@
   }, true);
 
   // Keep the session visible while Plasma handles the sign-out request.
-  restEnter = () => { pcStartT(false); U.spawn('systemctl suspend'); };
+  // Sleep: a PC suspends; the PS4 cannot wake from suspend, so its screen turns off instead.
+  restEnter = () => { pcStartT(false); U.svc('settings', { op: 'rest-now' }).then(r => { if (!r.ok) toast(r.error); }); };
   const power = window.uraxCommon.power;
   switchUser = () => power.signOut();
   window.uxPowerMenu = () => [

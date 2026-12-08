@@ -3,7 +3,7 @@
 
 Display  display-get | display-set {output, mode, hdr, vrr} | nightlight {on} | brightness {pct}
 Sound    audio-get | audio-default {id} | audio-volume {id, pct} | mic-test
-Power    power-get | power-set {profile: power-saver|balanced|performance} | power-idle {rest, off} | stay-awake {seconds}
+Power    power-get | power-set {profile: power-saver|balanced|performance} | power-idle {rest, off} | stay-awake {seconds} | rest-now | rest-wake
 Storage  storage
 Updates  update-status | update {action: check|apply|rollback|channel|auto, value}
 Time     time-get | time-zone {zone} | prayer {city, date?}
@@ -463,6 +463,21 @@ def stay_awake(seconds):
     return ok(False)
 
 
+def rest_now():
+    """Rest mode now: a PC sleeps; the PS4 (no sleep state Linux can wake from) turns the
+    screen off, and any button brings it back."""
+    if not _ps4() and shutil.which('systemctl'):
+        subprocess.Popen(['systemctl', 'suspend'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        return ok('sleep')
+    code, out = sh('kscreen-doctor', '--dpms', 'off')
+    return ok('screen-off') if code == 0 else {'ok': False, 'error': 'Could not turn the screen off'}
+
+
+def rest_wake():
+    sh('kscreen-doctor', '--dpms', 'on')
+    return ok()
+
+
 def main():
     r = json.load(sys.stdin)
     op = r.get('op')
@@ -491,6 +506,8 @@ def main():
         'prayer': lambda: prayer(r.get('city', 'Riyadh'), r.get('date')),
         'power-idle': lambda: power_idle(r.get('rest'), r.get('off')),
         'stay-awake': lambda: stay_awake(r.get('seconds')),
+        'rest-now': lambda: rest_now(),
+        'rest-wake': lambda: rest_wake(),
     }
     print(json.dumps(table[op]() if op in table else {'ok': False, 'error': 'unknown op'}))
 
