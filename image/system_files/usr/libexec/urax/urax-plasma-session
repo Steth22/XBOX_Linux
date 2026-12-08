@@ -63,10 +63,11 @@ if [ "$(cat /etc/uraxos/platform 2>/dev/null)" = ps4 ]; then
   # is unreliable on this old GPU family. Clear new GPU memory and copy with the 3D engine.
   export radeonsi_zerovram=true
   export AMD_DEBUG="${AMD_DEBUG:+$AMD_DEBUG,}nodma"
-  # Minecraft (Prism Launcher) still showed black bands through the OpenGL driver: run it
-  # through Zink (OpenGL on the Vulkan driver), which takes a different path to the screen.
-  # Only this app; undo with: flatpak override --user --unset-env=MESA_LOADER_DRIVER_OVERRIDE org.prismlauncher.PrismLauncher
-  flatpak override --user --env=MESA_LOADER_DRIVER_OVERRIDE=zink org.prismlauncher.PrismLauncher >/dev/null 2>&1
+  # Minecraft (Prism Launcher): Zink (OpenGL over Vulkan) showed a black screen on the PS4, so
+  # it is undone. Test instead: no OpenGL worker thread for Minecraft only (black bands could be
+  # frames shown before the worker finished them).
+  flatpak override --user --unset-env=MESA_LOADER_DRIVER_OVERRIDE org.prismlauncher.PrismLauncher >/dev/null 2>&1
+  flatpak override --user --env=mesa_glthread=false org.prismlauncher.PrismLauncher >/dev/null 2>&1
   # Background helpers that slow sign-in and eat memory on the PS4: the store's update
   # notifier (UraxOS updates itself), phone pairing, the welcome tour and calendar reminders
   # (which start a whole database server).
