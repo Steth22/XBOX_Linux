@@ -254,3 +254,12 @@ bundle, last release pack, pack tools).
   windows in KWin's composited picture).
 - Verify on the PS4: the system report (Vulkan present? `urax-vulkan` file), Minecraft bands,
   PC Mode window memory, Undo last update, a Proton game start.
+- Game settings: "Windows graphics" per game (Auto / DXVK / WineD3D). A Proton game that ends
+  with an error within 20 s gets a notification with the next thing to try (mentions AVX2 on
+  processors without it, e.g. the PS4's Jaguar) and a line in `~/.local/state/uraxos/games.log`.
+- Windows apps outside Steam (Check Installer): new installs run on Proton through `umu-run`
+  (DXVK/VKD3D; a Proton already on the profile, else GE-Proton fetched once, ~1 GB). Apps
+  installed before keep Wine (`<app>/runner`). Checked on Ubuntu with GE-Proton 11-17: an exe,
+  `start /wait /unix <exe>` and `start /unix <lnk>` run and wait; `start /wait` on a .lnk
+  returns 4, so launches use `start /unix`.
+- Static checks: shellcheck (warning level) and pyflakes clean for all scripts in the image.
