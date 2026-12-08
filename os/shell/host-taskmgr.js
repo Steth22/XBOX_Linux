@@ -97,7 +97,11 @@
         Promise.all(x.pids.map(pid => ps('end', { pid }))).then(rs => { const bad = rs.find(r => !r.ok); toast(bad ? bad.error : 'Ended ' + x.n); sel = null; tick(); });
       };
       const kill = B.querySelector('[data-x=kill]');
-      if (kill) kill.onclick = () => ps('end', { pid: sel }).then(r => { toast(r.ok ? 'Process ' + sel + ' ended' : r.error); sel = null; tick(); });
+      if (kill) kill.onclick = () => {
+        const p = snap && snap.procs.find(q => q.pid === sel);
+        if (p && /^UraxOS/.test(p.n)) { toast('UraxOS cannot be ended from here'); return; }
+        ps('end', { pid: sel }).then(r => { toast(r.ok ? 'Process ' + sel + ' ended' : r.error); sel = null; tick(); });
+      };
     }
     return w;
   };
