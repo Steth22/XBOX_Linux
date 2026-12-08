@@ -1,0 +1,37 @@
+#!/usr/bin/python3
+"""Open a local video with the UraxOS Video Player."""
+
+import os
+import shutil
+from pathlib import Path
+import subprocess
+import sys
+
+
+def main():
+    paths = sys.argv[1:]
+    if not paths:
+        result = subprocess.run([
+            'kdialog', '--title', 'UraxOS Video Player', '--getopenfilename',
+            str(Path.home()), '*.mp4 *.mkv *.webm *.mov *.avi | Video files',
+        ], capture_output=True, text=True)
+        if result.returncode:
+            return result.returncode
+        paths = [result.stdout.rstrip('\n')]
+
+    files = [Path(path).resolve() for path in paths]
+    if not all(file.is_file() for file in files):
+        subprocess.run(['kdialog', '--title', 'UraxOS Video Player', '--error', 'Select a local video file.'])
+        return 1
+    options = ['--no-config', '--osc=yes', '--hwdec=auto-safe', '--title=UraxOS Video Player', '--',
+               *(str(file) for file in files)]
+    if shutil.which('mpv'):
+        os.execvp('mpv', ['mpv', *options])
+    # Builds without mpv (the PS4 package): Flathub's mpv when present, else the default player.
+    if shutil.which('flatpak') and subprocess.run(['flatpak', 'info', 'io.mpv.Mpv'], capture_output=True).returncode == 0:
+        os.execvp('flatpak', ['flatpak', 'run', '--filesystem=host:ro', 'io.mpv.Mpv', *options])
+    os.execvp('xdg-open', ['xdg-open', str(files[0])])
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

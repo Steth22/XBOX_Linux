@@ -7,7 +7,7 @@ installed for this profile instead, straight from the file when it carries its o
 
 Ops:
   check {path}    -> {ok, name, how, why}   fast (reads only the package header / listing)
-                     how: flatpakref | bundle | appimage | unpack | flathub
+                     how: flatpakref | bundle | appimage | unpack | flathub | wine
   install {path}  -> starts the install in the background -> {job}
   status {job}    -> {done, ok, name, error, pct}
 
@@ -17,7 +17,8 @@ Kinds handled:
   AppImage                    -> copied to ~/Applications, made runnable, menu entry
   .deb / .rpm / .tar.*        -> unpacked to ~/.local/share/urax-apps/<name>, menu entry;
                                  when the program misses libraries, Flathub's build instead
-Windows programs (.exe, .msi) and plain archives are reported as not installable.
+  Windows .exe               -> Wine, in a separate prefix for each installer
+Unsupported package formats and plain archives are reported as not installable.
 """
 import hashlib
 import json
@@ -37,6 +38,7 @@ APPS = HOME / '.local/share/urax-apps'
 MENU = HOME / '.local/share/applications'
 APPIMAGES = HOME / 'Applications'
 RUN = Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp')) / 'urax-installer'
+WINE_APPS = APPS / 'windows'
 APPID = re.compile(r'^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+){2,}$')
 
 # Package names whose Flathub build is the right one when the file cannot run as it is.
@@ -53,7 +55,7 @@ FLATHUB = {
     'vesktop': 'dev.vencord.Vesktop', 'microsoft-edge-stable': 'com.microsoft.Edge', 'opera-stable': 'com.opera.Opera',
     'anydesk': 'com.anydesk.Anydesk', 'teamviewer': 'com.teamviewer.TeamViewer', 'parsec': 'com.parsecgaming.parsec',
 }
-NOT_APPS = ('exe', 'msi', 'msix', 'appx', 'apk', 'dmg', 'pkg', 'bat', 'cmd')
+NOT_APPS = ('msi', 'msix', 'appx', 'apk', 'dmg', 'pkg', 'bat', 'cmd')
 TAR_EXT = re.compile(r'\.(tar|tar\.gz|tgz|tar\.xz|txz|tar\.bz2|tbz2|tar\.zst)$', re.I)
 
 
@@ -151,10 +153,31 @@ def tar_check(p: Path):
     return desktop or elf
 
 
+def windows_executable(path: Path) -> bool:
+    with path.open('rb') as file:
+        header = file.read(64)
+        if len(header) != 64 or header[:2] != b'MZ':
+            return False
+        offset = int.from_bytes(header[60:64], 'little')
+        if offset < 64 or offset > path.stat().st_size - 24:
+            return False
+        file.seek(offset)
+        pe = file.read(24)
+    machine = int.from_bytes(pe[4:6], 'little')
+    flags = int.from_bytes(pe[22:24], 'little')
+    return pe[:4] == b'PE\0\0' and machine in (0x14c, 0x8664) and flags & 0x2002 == 2
+
+
 def check(p: Path) -> dict:
     if not p.is_file():
         raise NotInstallable('Not a file')
     low, ext = p.name.lower(), p.suffix.lower().lstrip('.')
+    if ext == 'exe':
+        if not windows_executable(p):
+            raise NotInstallable('This is not a supported x86 or x64 Windows executable')
+        if not shutil.which('wine') and not shutil.which('flatpak'):
+            raise NotInstallable('Windows programs need Wine, which this system cannot get')
+        return {'how': 'wine', 'name': ' '.join(p.stem.split()) or 'Windows app'}
     if ext in NOT_APPS:
         raise NotInstallable('Windows and phone programs cannot be installed here')
     if ext in ('flatpakref', 'flatpakrepo'):
@@ -440,6 +463,99 @@ def install_appimage(job: Path, p: Path, info: dict):
     return name
 
 
+WINE_FLATPAK = 'org.winehq.Wine'
+
+
+def wine_flatpak_installed() -> bool:
+    return subprocess.run(['flatpak', 'info', WINE_FLATPAK], capture_output=True, timeout=30).returncode == 0
+
+
+def ensure_wine(job: Path):
+    """Wine from the system when it has one, else Flathub's build (fetched on the first .exe)."""
+    if shutil.which('wine') or wine_flatpak_installed():
+        return
+    log(job, name='Wine (needed once for Windows apps)', pct=1)
+    for scope in ('--system', '--user'):
+        listing = subprocess.run(['flatpak', 'remote-ls', scope, '--app', '--columns=ref', 'flathub'],
+                                 capture_output=True, text=True, timeout=120).stdout
+        refs = sorted((line.strip() for line in listing.splitlines()
+                       if line.strip().startswith(f'app/{WINE_FLATPAK}/x86_64/stable')),
+                      key=lambda ref: [int(n) for n in re.findall(r'\d+', ref.rsplit('/', 1)[-1])])
+        if refs:
+            flatpak(job, ['flathub', refs[-1]], 'Wine')
+            return
+    flatpak(job, ['flathub', WINE_FLATPAK], 'Wine')
+
+
+def wine(prefix: Path, *args) -> list:
+    """The command line that runs Wine with this app's own prefix."""
+    if shutil.which('wine'):
+        return ['wine', *args]
+    return ['flatpak', 'run', '--filesystem=home', '--filesystem=/run/media', f'--env=WINEPREFIX={prefix}',
+            '--env=WINEDLLOVERRIDES=winemenubuilder.exe=d', '--command=wine', WINE_FLATPAK, *args]
+
+
+def wine_environment(prefix: Path) -> dict:
+    # UraxOS owns the desktop entries. Avoid Wine's file associations and duplicate menu items.
+    return dict(os.environ, WINEPREFIX=str(prefix), WINEDLLOVERRIDES='winemenubuilder.exe=d')
+
+
+def install_windows(job: Path, installer: Path):
+    import fcntl
+
+    if os.geteuid() == 0:
+        raise NotInstallable('Windows apps must be installed from a regular UraxOS profile')
+    key = hashlib.sha256(installer.name.casefold().encode()).hexdigest()[:20]
+    folder = WINE_APPS / key
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    prefix = folder / 'prefix'
+    with (folder / 'lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        ensure_wine(job)
+        log(job, name=' '.join(installer.stem.split()) or 'Windows app', pct=15)
+        result = subprocess.run(wine(prefix, 'start', '/wait', '/unix', str(installer.resolve())),
+                                cwd=installer.parent, env=wine_environment(prefix), timeout=3600)
+        if result.returncode:
+            raise NotInstallable(f'The Windows installer exited with code {result.returncode}')
+
+        drive = prefix / 'drive_c'
+        menu = 'Microsoft/Windows/Start Menu/Programs'
+        folders = [drive / 'ProgramData' / menu, *drive.glob('users/*/AppData/Roaming/' + menu)]
+        shortcuts = sorted(link for directory in folders for link in directory.rglob('*.lnk')
+                           if link.is_file() and link.resolve().is_relative_to(drive.resolve())
+                           and not re.match(r'^(unins\d*|uninstall|readme|help)\b', link.stem, re.I))
+        if not shortcuts:
+            raise NotInstallable('The Windows installer finished without creating a Start menu shortcut')
+        log(job, pct=85)
+        registered = set()
+        for link in shortcuts:
+            name = ' '.join(link.stem.split())
+            if not name or name.casefold() in registered:
+                continue
+            registered.add(name.casefold())
+            relative = str(link.relative_to(drive))
+            link_key = hashlib.sha256(relative.encode()).hexdigest()[:20]
+            (folder / f'{link_key}.json').write_text(json.dumps(relative))
+            write_entry(f'wine-{key}-{link_key}', name,
+                        f'/usr/libexec/urax/svc/installer --launch-windows {key} {link_key}',
+                        'application-x-ms-dos-executable')
+        if not registered:
+            raise NotInstallable('The Windows installer did not provide a usable Start menu shortcut')
+
+
+def launch_windows(key: str, link_key: str):
+    if os.geteuid() == 0 or any(not re.fullmatch(r'[0-9a-f]{20}', value) for value in (key, link_key)):
+        raise SystemExit(1)
+    folder = WINE_APPS / key
+    prefix = folder / 'prefix'
+    drive = (prefix / 'drive_c').resolve()
+    launch = (drive / json.loads((folder / f'{link_key}.json').read_text())).resolve()
+    if not launch.is_relative_to(drive) or launch.suffix.lower() != '.lnk' or not launch.is_file():
+        raise SystemExit(1)
+    command = wine(prefix, 'start', '/unix', str(launch))
+    os.execvpe(command[0], command, wine_environment(prefix))
+
+
 def run_job(job: Path, path: str):
     p = Path(path)
     try:
@@ -452,6 +568,8 @@ def run_job(job: Path, path: str):
             flatpak(job, ['--bundle', str(p)], info['name'])
         elif how == 'appimage':
             log(job, name=install_appimage(job, p, info))
+        elif how == 'wine':
+            install_windows(job, p)
         else:
             res, extra = install_unpack(job, p, info)
             if res == 'done':
@@ -502,6 +620,8 @@ def main():
 
 
 if __name__ == '__main__':
+    if len(sys.argv) == 4 and sys.argv[1] == '--launch-windows':
+        launch_windows(sys.argv[2], sys.argv[3])
     if len(sys.argv) == 4 and sys.argv[1] == '--job':
         run_job(Path(sys.argv[2]), sys.argv[3])
         raise SystemExit(0)

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Video Player
+Comment=Play local videos
+Exec=/usr/libexec/urax/urax-video %F
+TryExec=/usr/libexec/urax/urax-video
+Icon=video-x-generic
+Categories=AudioVideo;Video;Player;
+MimeType=video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;
+Terminal=false

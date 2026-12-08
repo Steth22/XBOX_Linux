@@ -246,24 +246,32 @@
     el.classList.remove('uxbounce'); void el.offsetWidth; el.classList.add('uxbounce');
   }
 
-  // "Check Installer" (Files and desktop right-click): a fast check of the file, then the
-  // install starts right away in the background; the finished app shows up in Start.
+  // Check the file first. Windows executables need confirmation before Wine runs them.
   function checkInstaller(path) {
     const isv = (op, x) => U.svc('installer', Object.assign({ op }, x || {}));
     isv('check', { path }).then(r => {
       const c = r.ok && r.result;
-      if (!c || !c.ok) { toast("This file can't be installed"); return; }
-      toast('Installing ' + c.name + '…');
-      isv('install', { path }).then(j => {
-        if (!j.ok) { toast(j.error || 'Install failed'); return; }
-        const poll = () => isv('status', { job: j.result.job }).then(s => {
-          const x = (s.ok && s.result) || {};
-          if (!x.done) { setTimeout(poll, 1000); return; }
-          if (x.ok) { toast((x.name || c.name) + ' installed'); if (typeof U.rescan === 'function') U.rescan(); }
-          else toast(x.notapp ? "This file can't be installed" : (x.error || 'Install failed'));
+      if (!c || !c.ok) { toast((c && c.why) || r.error || "This file can't be installed"); return; }
+      function install() {
+        toast('Installing ' + c.name + '…');
+        isv('install', { path }).then(j => {
+          if (!j.ok) { toast(j.error || 'Install failed'); return; }
+          const poll = () => isv('status', { job: j.result.job }).then(s => {
+            if (!s.ok) { toast(s.error || 'Could not check installation status'); return; }
+            const x = s.result;
+            if (!x.done) { setTimeout(poll, 1000); return; }
+            if (x.ok) { toast((x.name || c.name) + ' installed'); if (typeof U.rescan === 'function') U.rescan(); }
+            else toast(x.error || 'Install failed');
+          });
+          setTimeout(poll, 800);
         });
-        setTimeout(poll, 800);
-      });
+      }
+      if (c.how === 'wine') {
+        dgOpen({ t: 'Run Windows installer?', x: c.name + ' will run with Wine and can access your profile files. Continue only if you trust this installer.', btns: [
+          { t: 'Cancel', dn: 1, f() { dgClose(); } },
+          { t: 'Install', f() { dgClose(); install(); } }
+        ] });
+      } else install();
     });
   }
 

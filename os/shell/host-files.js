@@ -197,7 +197,9 @@
 
     function open(x) {
       if (inTrash()) { props(x); return; }
-      if (x.dir) go(x.path); else fsv('open', { path: x.path });
+      if (x.dir) go(x.path);
+      else if (x.ext === 'exe') uraxCommon.checkInstaller(x.path);
+      else fsv('open', { path: x.path }).then(r => { if (!r.ok) toast(r.error); });
     }
     function props(x) {
       fsv('info', { path: x.path }).then(r => {
