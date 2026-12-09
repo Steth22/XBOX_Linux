@@ -477,6 +477,24 @@ def control_first_app(action, app):
     return {}
 
 
+AI_UNIT = '''[Unit]
+Description=UraxOS AI Full Control (MCP server for AI tools on the local network)
+Documentation=file:///usr/libexec/urax/urax-ai
+After=network-online.target firewalld.service
+Wants=network-online.target
+ConditionPathExists=/etc/uraxos/ai.json
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/libexec/urax/urax-ai
+ExecStopPost=/usr/bin/python3 /usr/libexec/urax/urax-ai --firewall-off
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+'''
+
+
 def ai_control(action):
     """AI Full Control: a system service that stays on across restarts until turned off."""
     import grp
@@ -501,7 +519,12 @@ def ai_control(action):
             pass
         tmp.chmod(0o640)
         os.replace(tmp, conf)
-    subprocess.run(['systemctl', 'daemon-reload'], capture_output=True, timeout=60)  # a quick pack may have just added the unit
+    # Quick packs carry only /usr/libexec/urax: until a full image brings the unit to
+    # /usr/lib/systemd/system, keep a copy in /etc (persistent, so it survives restarts).
+    unit = Path('/etc/systemd/system/urax-ai.service')
+    if not Path('/usr/lib/systemd/system/urax-ai.service').exists():
+        unit.write_text(AI_UNIT)
+    subprocess.run(['systemctl', 'daemon-reload'], capture_output=True, timeout=60)
     subprocess.run(['systemctl', 'enable', 'urax-ai.service'], capture_output=True, timeout=30)
     subprocess.run(['systemctl', 'restart', 'urax-ai.service'], capture_output=True, timeout=30)
     return {'on': True}
