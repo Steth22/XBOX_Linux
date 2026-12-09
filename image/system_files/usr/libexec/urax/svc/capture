@@ -63,10 +63,16 @@ def start(kind, args):
     except (ValueError, OSError):
         mem_gb = 16
     quality = 'very_high' if mem_gb >= 12 else 'medium'
+    # The PS4's processor and GPU are shared with the game: 30 frames a second halves the cost.
+    try:
+        ps4 = Path('/etc/uraxos/platform').read_text().strip() == 'ps4'
+    except OSError:
+        ps4 = False
+    fps = '30' if ps4 else '60'
     log = RUN / f'capture-{kind}.log'
     # Whole-screen capture (KMS) first; on Wayland without its helper, the screen-share portal.
     for target in ('screen', 'portal'):
-        cmd = base + ['-w', target, '-f', '60', '-a', 'default_output', '-a', 'default_input', '-q', quality] + args
+        cmd = base + ['-w', target, '-f', fps, '-a', 'default_output', '-a', 'default_input', '-q', quality] + args
         p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=open(log, 'w'), start_new_session=True)
         time.sleep(1.5)
         if p.poll() is None:

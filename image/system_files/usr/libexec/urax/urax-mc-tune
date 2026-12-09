@@ -1,0 +1,51 @@
+#!/usr/bin/python3
+"""urax-mc-tune: Java settings for Minecraft (Prism Launcher) that cut stutter on small machines.
+
+Run at sign-in on the PS4. Minecraft's stutter there is mostly garbage collection: Java grows
+and shrinks its memory and stops the game to clean up. The fix is a fixed memory size, touched
+up front, and the G1 collector tuned for short pauses (it suits few, slow cores better than ZGC).
+
+Only Prism's global settings are changed, and only when they are still empty or were written
+by this program before (marked with -Durax.tuned): a profile's own Java arguments are kept.
+"""
+import os
+import re
+from pathlib import Path
+
+CFG = Path.home() / '.var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher/prismlauncher.cfg'
+MARK = '-Durax.tuned=2'
+FLAGS = ('-XX:+UseG1GC -XX:MaxGCPauseMillis=37 -XX:+UnlockExperimentalVMOptions -XX:G1NewSizePercent=20 '
+         '-XX:G1ReservePercent=20 -XX:G1HeapRegionSize=16M -XX:+ParallelRefProcEnabled -XX:+DisableExplicitGC '
+         '-XX:+AlwaysPreTouch -XX:+PerfDisableSharedMem ' + MARK)
+
+
+def main():
+    if not CFG.is_file():
+        return  # Prism never started: it writes its own file first
+    text = CFG.read_text(errors='replace')
+    args = re.search(r'^JvmArgs=(.*)$', text, re.M)
+    current = args.group(1).strip() if args else ''
+    if current and '-Durax.tuned' not in current:
+        return  # the profile chose its own arguments
+    mem_gb = os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES') / 2**30
+    # The PS4 shares its 8 GB with the GPU: 2.5 GB for Minecraft leaves room for the system.
+    heap = 2560 if mem_gb < 10 else 4096
+    want = {'JvmArgs': FLAGS, 'MinMemAlloc': str(heap), 'MaxMemAlloc': str(heap)}
+    for key, value in want.items():
+        line = f'{key}={value}'
+        if re.search(rf'^{key}=', text, re.M):
+            text = re.sub(rf'^{key}=.*$', line.replace('\\', '\\\\'), text, count=1, flags=re.M)
+        elif '[General]' in text:
+            text = text.replace('[General]', '[General]\n' + line, 1)
+        else:
+            text = text.rstrip('\n') + '\n' + line + '\n'
+    tmp = CFG.with_suffix('.urax-tmp')
+    tmp.write_text(text)
+    os.replace(tmp, CFG)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except OSError:
+        pass

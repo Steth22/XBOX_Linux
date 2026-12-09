@@ -1249,7 +1249,16 @@
     const m = parseInt(S.replay, 10);
     cap('replay-stop').then(() => { if (m > 0) cap('replay-start', { minutes: m }).then(capStatus); else capStatus(); });
   }
-  if (!WIN) setTimeout(replayApply, 8000);  // app windows must not restart the replay buffer
+  // Instant replay records the screen all the time. On the PS4 that steals processor and GPU
+  // time from games (Minecraft stuttered): it starts off there, once; Settings turns it back on.
+  if (!WIN) setTimeout(() => {
+    if (uraxCommon.power.ps4 && !S.replayPs4) {
+      S.replayPs4 = 1;
+      if (S.replay !== 'Off') { S.replay = 'Off'; toast('Instant replay is off to keep games smooth. Turn it on in Settings > Storage and games.'); }
+      if (typeof saveState === 'function') try { saveState(); } catch (_) {}
+    }
+    replayApply();
+  }, 8000);  // app windows must not restart the replay buffer
   watch('replay', replayApply);
   function recToggle() {
     if (CAP.record) cap('record-stop').then(r => { toast(r.ok ? 'Recording saved to Gallery' : 'Could not stop recording'); capStatus(); setTimeout(loadVideos, 1500); });

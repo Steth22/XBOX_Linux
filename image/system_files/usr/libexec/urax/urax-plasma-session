@@ -76,6 +76,8 @@ if [ "$(cat /etc/uraxos/platform 2>/dev/null)" = ps4 ]; then
   # frames shown before the worker finished them).
   flatpak override --user --unset-env=MESA_LOADER_DRIVER_OVERRIDE org.prismlauncher.PrismLauncher >/dev/null 2>&1
   flatpak override --user --env=mesa_glthread=false org.prismlauncher.PrismLauncher >/dev/null 2>&1
+  # Minecraft stutter: fixed Java memory and a short-pause garbage collector (urax-mc-tune).
+  [ -x /usr/libexec/urax/urax-mc-tune ] && /usr/libexec/urax/urax-mc-tune
   # Windows games: Proton draws Direct3D through Vulkan (DXVK). When the PS4 kernel offers no
   # hardware Vulkan driver (only the CPU one, or none), those games crash or crawl at start.
   # Then let Proton draw through OpenGL (WineD3D) instead, which the PS4 GPU does run.
