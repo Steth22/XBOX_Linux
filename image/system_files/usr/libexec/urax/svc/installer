@@ -58,6 +58,43 @@ WINE_APPS = APPS / 'windows'
 PS4_APPS = APPS / 'ps4'
 SHADPS4 = 'net.shadps4.shadPS4'
 SHADPS4_BIN, SHADPS4_ARGS = 'shadps4', ['-f', 'true', '-g']  # checked on shadPS4 0.20.0 (Flathub)
+# Flathub's shadPS4 is built for x86-64-v3 (AVX2, BMI2, FMA): on the PS4's own CPU (AMD Jaguar)
+# it dies at once with SIGILL. There UraxOS uses its own build of upstream shadPS4 for the
+# Jaguar (-march=btver2, release shadps4-jaguar), run directly with the system's libraries.
+SHADPS4_JAGUAR_URL = 'https://github.com/Steth22/XBOX_Linux/releases/download/shadps4-jaguar/shadps4.xz'
+SHADPS4_JAGUAR = PS4_APPS / '.shadps4' / 'shadps4'
+
+
+def cpu_has_avx2() -> bool:
+    try:
+        flags = next(line for line in Path('/proc/cpuinfo').read_text().splitlines() if line.startswith('flags'))
+    except (OSError, StopIteration):
+        return True
+    return ' avx2' in flags + ' '
+
+
+def get_shadps4_jaguar(job: Path, name: str):
+    import lzma
+    import urllib.request
+    log(job, name=name, note='Getting the PS4 translator (only the first time)', pct=5, phase='download',
+        total=0, done_bytes=0, speed=None, eta=None)
+    SHADPS4_JAGUAR.parent.mkdir(parents=True, exist_ok=True)
+    part = SHADPS4_JAGUAR.with_suffix('.part')
+    req = urllib.request.Request(SHADPS4_JAGUAR_URL, headers={'User-Agent': 'UraxOS'})
+    with urllib.request.urlopen(req, timeout=60) as r, part.open('wb') as out:
+        total = int(r.headers.get('Content-Length') or 0)
+        unpack, got, started = lzma.LZMADecompressor(), 0, time.monotonic()
+        while True:
+            chunk = r.read(256 * 1024)
+            if not chunk:
+                break
+            got += len(chunk)
+            out.write(unpack.decompress(chunk))
+            rate = got / max(0.001, time.monotonic() - started)
+            log(job, pct=5 + int(30 * got / total) if total else 5, total=total, done_bytes=got, speed=int(rate),
+                eta=int((total - got) / rate) if total and rate > 0 else None)
+    part.chmod(0o755)
+    os.replace(part, SHADPS4_JAGUAR)
 TITLE_ID = re.compile(r'^[A-Z]{4}\d{5}$')
 APPID = re.compile(r'^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+){2,}$')
 
@@ -798,12 +835,16 @@ def install_ps4(job: Path, src: Path, info: dict):
     if os.geteuid() == 0:
         raise NotInstallable('PS4 games must be installed from a regular UraxOS profile')
     tid = info['id']
-    if not shutil.which('flatpak'):
-        raise NotInstallable('PS4 games need shadPS4, which this system cannot get')
-    have = subprocess.run(['flatpak', 'info', SHADPS4], capture_output=True).returncode == 0
-    if not have:
-        log(job, name=info['name'], note='Getting the PS4 translator (only the first time)', pct=5)
-        flatpak(job, ['flathub', SHADPS4], 'shadPS4')
+    if not cpu_has_avx2():
+        if not SHADPS4_JAGUAR.is_file():
+            get_shadps4_jaguar(job, info['name'])
+    else:
+        if not shutil.which('flatpak'):
+            raise NotInstallable('PS4 games need shadPS4, which this system cannot get')
+        have = subprocess.run(['flatpak', 'info', SHADPS4], capture_output=True).returncode == 0
+        if not have:
+            log(job, name=info['name'], note='Getting the PS4 translator (only the first time)', pct=5)
+            flatpak(job, ['flathub', SHADPS4], 'shadPS4')
     dest = PS4_APPS / tid
     log(job, name=info['name'], note='', pct=40, phase=None, total=0, done_bytes=0, speed=None, eta=None)
     if src.resolve() != dest.resolve():
@@ -840,6 +881,8 @@ def install_ps4(job: Path, src: Path, info: dict):
 def ps4_command(tid: str) -> list:
     """shadPS4 started straight into the game (no launcher window)."""
     eboot = PS4_APPS / tid / 'eboot.bin'
+    if not cpu_has_avx2():
+        return [str(SHADPS4_JAGUAR), *SHADPS4_ARGS, str(eboot)]
     return ['flatpak', 'run', f'--command={SHADPS4_BIN}', SHADPS4, *SHADPS4_ARGS, str(eboot)]
 
 
@@ -858,6 +901,14 @@ def launch_ps4(tid: str):
                        capture_output=True)
         raise SystemExit(1)
     command = ps4_command(tid)
+    if not cpu_has_avx2() and not SHADPS4_JAGUAR.is_file():  # games installed before the Jaguar build
+        try:
+            get_shadps4_jaguar(RUN / f'launch-{tid}.json', tid)
+        except OSError as e:
+            subprocess.run(['notify-send', '-a', 'UraxOS', '-i', 'dialog-warning', 'This PS4 game cannot start',
+                            f'Could not get the PS4 translator: {e}'], capture_output=True)
+            raise SystemExit(1)
+    os.chdir(PS4_APPS / tid)
     os.execvp(command[0], command)
 
 
