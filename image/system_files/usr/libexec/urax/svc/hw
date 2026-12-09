@@ -154,6 +154,28 @@ def main():
         for d in drives:
             d['photos'] = (Path(d['path']) / 'DCIM').is_dir()
         out = {'ok': True, 'result': drives}
+    elif op == 'eject':
+        # Safely remove: unmount the drive's partition, then power the USB drive down.
+        dev = str(r.get('dev', ''))
+        code, txt = sh('lsblk', '-J', '-o', 'PATH,PKNAME,RM,HOTPLUG,MOUNTPOINT')
+        nodes = []
+
+        def flat(ns):
+            for n in ns:
+                nodes.append(n)
+                flat(n.get('children') or [])
+        flat(json.loads(txt).get('blockdevices', []) if code == 0 else [])
+        node = next((n for n in nodes if n.get('path') == dev), None)
+        if not node or not (node.get('mountpoint') or '').startswith('/run/media/'):
+            out = {'ok': False, 'error': 'That drive is not connected'}
+        else:
+            code, _ = sh('udisksctl', 'unmount', '-b', dev, '--no-user-interaction')
+            if code != 0:
+                out = {'ok': False, 'error': 'A file on the drive is still open. Close it and try again.'}
+            else:
+                if node.get('pkname'):
+                    sh('udisksctl', 'power-off', '-b', '/dev/' + node['pkname'], '--no-user-interaction')
+                out = {'ok': True}
     elif op == 'rename':
         name = str(r.get('name', ''))
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9-]{0,62}', name):

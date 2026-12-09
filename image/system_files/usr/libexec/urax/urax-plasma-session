@@ -155,5 +155,68 @@ echo '{"op":"session-start"}' | /usr/libexec/urax/svc/padmap >/dev/null 2>&1
 # KDE asks "which app?" with every installed app in the list).
 ( sleep 6; [ -z "$(xdg-mime query default video/mp4 2>/dev/null)" ] &&
   xdg-mime default uraxos-video.desktop video/mp4 video/x-matroska video/webm video/quicktime video/x-msvideo ) &
+# USB drives and memory cards are mounted as soon as they are plugged in (both modes).
+pkill -u "$(id -u)" -f '^/usr/bin/python3 /usr/libexec/urax/urax-automount' 2>/dev/null
+[ -x /usr/libexec/urax/urax-automount ] && setsid /usr/libexec/urax/urax-automount >/dev/null 2>&1 < /dev/null &
 # Nothing is preloaded any more: a hidden Files cost a whole Chromium all session long.
-exec /usr/bin/startplasma-wayland
+
+# Console Mode and PC Mode are separate sessions: Console Mode runs KWin and the console shell
+# only (urax-console-session), so games get the CPU and memory; PC Mode is Plasma with the
+# UraxOS desktop. Switching ends one and starts the other inside this same sign-in (a few
+# seconds, no reboot): the switch writes the next mode to $RUN/urax-next-mode and ends the
+# current one; signing out writes nothing, so the loop ends and the profile picker comes back.
+RUN=${XDG_RUNTIME_DIR:-/tmp}
+PREFS=${XDG_CONFIG_HOME:-$HOME/.config}/uraxos/prefs.json
+pref() { python3 -c 'import json,sys
+try: v=json.load(open(sys.argv[1])).get(sys.argv[2])
+except Exception: v=None
+print("" if v is None else v)' "$PREFS" "$1" 2>/dev/null; }
+set_last() { python3 -c 'import json,os,sys
+p=sys.argv[1]
+try: d=json.load(open(p))
+except Exception: d={}
+d["lastMode"]=sys.argv[2]
+os.makedirs(os.path.dirname(p),exist_ok=True)
+open(p+".tmp","w").write(json.dumps(d)); os.replace(p+".tmp",p)' "$PREFS" "$1" 2>/dev/null; }
+# Settings > Accounts: start in Console Mode, PC Mode, or whichever was used last.
+case "$(pref bootMode)" in
+  'PC Mode') mode=pc ;;
+  'Last used') [ "$(pref lastMode)" = pc ] && mode=pc || mode=console ;;
+  *) mode=console ;;
+esac
+# Turned off (prefs "leanConsole": false), or KWin cannot run on its own: the old single
+# Plasma session, where Console Mode is a full-screen window over the desktop.
+if [ "$(pref leanConsole)" = False ] || ! command -v kwin_wayland >/dev/null 2>&1; then
+  rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/uraxos-shell.desktop"
+  exec /usr/bin/startplasma-wayland
+fi
+autostart=${XDG_CONFIG_HOME:-$HOME/.config}/autostart
+mkdir -p "$autostart"
+rm -f "$RUN/urax-next-mode" "$RUN/urax-console-broken"
+while :; do
+  echo "$mode" > "$RUN/urax-session-mode"
+  set_last "$mode"
+  if [ "$mode" = console ] && [ ! -e "$RUN/urax-console-broken" ]; then
+    start=$(date +%s)
+    /usr/libexec/urax/urax-console-session
+    # It could not start at all (KWin failed on its own, the shell kept crashing): fall back to
+    # PC Mode for the rest of this sign-in rather than leaving a black screen.
+    if [ ! -s "$RUN/urax-next-mode" ] && [ $(( $(date +%s) - start )) -lt 15 ]; then
+      echo early > "$RUN/urax-console-broken"
+    fi
+    [ -e "$RUN/urax-console-broken" ] && [ ! -s "$RUN/urax-next-mode" ] && echo pc > "$RUN/urax-next-mode"
+    systemctl --user stop urax-clipd.service >/dev/null 2>&1
+  else
+    # PC Mode: the console shell starts only when asked for (it then offers to switch).
+    printf '[Desktop Entry]\nType=Application\nName=UraxOS Console Mode\nHidden=true\n' > "$autostart/uraxos-shell.desktop"
+    URAX_SESSION=pc /usr/bin/startplasma-wayland
+  fi
+  next=$(cat "$RUN/urax-next-mode" 2>/dev/null)
+  rm -f "$RUN/urax-next-mode"
+  case "$next" in
+    console|pc) mode=$next ;;
+    *) break ;;
+  esac
+  [ "$mode" = pc ] || [ ! -e "$RUN/urax-console-broken" ] || mode=pc
+done
+rm -f "$autostart/uraxos-shell.desktop" "$RUN/urax-session-mode"

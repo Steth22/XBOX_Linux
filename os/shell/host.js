@@ -17,6 +17,7 @@
   // 1) The greeter already showed the boot animation and profile picker: greet the signed-in
   //    profile and go Home. Without accounts (older image), fall back to the design's power-on.
   const me = (U.sys() || {}).user;
+  const SESSION_KIND = U.svc('session', { op: 'session-kind' }).then(r => (r.ok && r.result) || '', () => '');
   // urax-shell --window (e.g. Settings as its own PC Mode window): same wiring, no console screens.
   const WIN = U.mode() === 'window';
   let profileBadge;
@@ -150,9 +151,13 @@
     if (WIN) { cu = u; return; }  // no welcome animation inside an app window
     showHomeProfile(u.n, a?.photo, u.c);
     login(u);
-    if (S.bootMode === 'PC Mode' || (S.bootMode === 'Last used' && p.lastMode === 'pc')) U.pcMode();
+    // With separate sessions the sign-in script already started the chosen mode.
+    if (S.bootMode === 'PC Mode' || (S.bootMode === 'Last used' && p.lastMode === 'pc')) SESSION_KIND.then(k => { if (!k) U.pcMode(); });
   });
 
+  // "console" (lean Console Mode session), "pc" (Plasma: this page only offers to switch) or
+  // "" (the old single session, Console Mode as a window over Plasma).
+  window.uraxSessionKind = SESSION_KIND;
   // The console's own PIN screen (after a restart from Console Mode) checks the PIN with the
   // accounts service, like the sign-in screen; the design compared it inside the page.
   pDigit = function (d) {
@@ -183,7 +188,7 @@
     let seen = S.bootMode;
     setInterval(() => { if (S.bootMode !== seen) { seen = S.bootMode; pref('bootMode', seen); } }, 1000);
   });
-  if (!WIN) document.addEventListener('visibilitychange', () => { if (!document.hidden) { pref('lastMode', 'console'); consoleApps(false); } });
+  if (!WIN) document.addEventListener('visibilitychange', () => { if (!document.hidden) { SESSION_KIND.then(k => { if (!k) pref('lastMode', 'console'); }); consoleApps(false); } });
   // Apps and games started here open full screen, like on a console (not as desktop windows).
   let consoleAppsOn = null;
   function consoleApps(on) {
@@ -1626,6 +1631,7 @@
         open: () => dgOpen({ t: d.label + ' (' + d.size + ')', x: 'What should happen with this drive?', list: true, btns: [
           ...(d.photos ? [{ t: 'Import photos and videos', f() { dgClose(); toast('Importing…'); hw('import-photos', { path: d.path }).then(x => toast(x.ok ? 'Imported ' + x.result.copied + ' files to Pictures' : 'Import failed')); } }] : []),
           { t: 'Open in Files', f() { dgClose(); U.launch('urax-shell --window files ' + shq(d.path)); } },
+          { t: 'Safely remove', f() { dgClose(); hw('eject', { dev: d.dev }).then(x => toast(x.ok ? d.label + ' can be unplugged now' : x.error)); } },
           { t: 'Do nothing', dn: 1, f() { dgClose(); } }] }) });
     });
     [...seenDrives].forEach(dev => { if (!list.some(d => d.dev === dev)) seenDrives.delete(dev); });
@@ -2245,5 +2251,39 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
   addEventListener('keydown', e => {
     if (K.on || e.key !== 'Backspace' || typing() || busy() || e.repeat) return;
     e.preventDefault(); back();
+  });
+})();
+
+// Console Mode and PC Mode as separate sessions (urax-plasma-session): switching closes one
+// mode's apps and starts the other mode in the same sign-in, so a game in Console Mode never
+// shares the CPU and memory with the PC Mode desktop.
+(function () {
+  const U = window.urax;
+  if (!U || U.mode() !== 'console' || !window.uraxSessionKind) return;
+  const names = () => new Promise(res => U.windows(list => res((Array.isArray(list) ? list : [])
+    .map(w => String(w.title || w.app || '').replace(/[<>&"]/g, '').slice(0, 40)).filter(Boolean))));
+  const go = to => {
+    toast(to === 'pc' ? 'Switching to PC Mode…' : 'Switching to Console Mode…');
+    U.svc('session', { op: 'switch-mode', to }).then(r => { if (!r.ok) toast(r.error || 'Could not switch'); });
+  };
+  const ask = (to, stay) => names().then(open => {
+    const target = to === 'pc' ? 'PC Mode' : 'Console Mode', here = to === 'pc' ? 'Console Mode' : 'PC Mode';
+    if (to === 'pc' && !open.length) { go(to); return; }
+    const list = open.length ? ' Open now: ' + open.slice(0, 5).join(', ') + (open.length > 5 ? ' and ' + (open.length - 5) + ' more' : '') + '.' : '';
+    dgOpen({ t: 'Switch to ' + target + '?', x: here + ' closes so ' + target + ' gets the whole system.' + list + (open.length ? ' Save your work first.' : ''), btns: [
+      { t: 'Switch', f() { dgClose(); go(to); } },
+      { t: 'Stay in ' + here, dn: 1, f() { dgClose(); stay(); } }] });
+  });
+  window.uraxSessionKind.then(kind => {
+    if (kind === 'console') {
+      // The PC Mode tile, the Quick Menu and Power > PC Mode all come through pcOpen.
+      pcOpen = function () { qpClose(); ask('pc', () => {}); };
+    } else if (kind === 'pc') {
+      // In PC Mode this page only starts when asked for (the console tile, the PS button):
+      // offer the switch, or go straight back to the desktop.
+      const offer = () => { if (!document.hidden) ask('console', () => U.pcMode()); };
+      document.addEventListener('visibilitychange', offer);
+      setTimeout(offer, 2500);
+    }
   });
 })();

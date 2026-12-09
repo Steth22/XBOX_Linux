@@ -1,0 +1,81 @@
+#!/usr/bin/python3
+"""urax-automount: mount USB drives and memory cards as soon as they are plugged in.
+
+Plasma only offers a drive in its device menu; the lean Console Mode session has no such
+menu at all. This per-profile helper (started by urax-plasma-session, one per profile) mounts
+every new removable partition with a filesystem it knows through udisks, so it shows up under
+/run/media/<user>/<label> in Files, Settings > Storage and the AutoPlay notice, in both modes.
+
+Never touched: partitions that are already mounted, swap and encrypted ones, anything on the
+disk UraxOS itself runs from, and partitions with no or an unknown filesystem (a PS4
+extended-storage drive, for example). A partition that failed to mount is not retried until it
+is unplugged and plugged in again.
+"""
+import json
+import os
+import subprocess
+import time
+
+FILESYSTEMS = {'vfat', 'exfat', 'ntfs', 'ntfs3', 'ext2', 'ext3', 'ext4', 'btrfs', 'xfs', 'f2fs',
+               'iso9660', 'udf', 'hfsplus'}
+SYSTEM_MOUNTS = {'/', '/sysroot', '/boot', '/boot/efi', '/var', '/home', '/var/home', '/usr', '/etc'}
+
+
+def lsblk() -> list:
+    out = subprocess.run(['lsblk', '-J', '-o', 'PATH,TYPE,RM,HOTPLUG,TRAN,FSTYPE,MOUNTPOINT'],
+                         capture_output=True, text=True, timeout=10).stdout
+    return json.loads(out or '{}').get('blockdevices', [])
+
+
+def candidates(disks: list) -> list:
+    """Partitions (or whole-disk filesystems) that should be mounted now."""
+    found = []
+    for disk in disks:
+        nodes, stack = [], [disk]
+        while stack:
+            n = stack.pop()
+            nodes.append(n)
+            stack.extend(n.get('children') or [])
+        # The disk UraxOS runs from (any of its partitions holds a system mount point).
+        if any((n.get('mountpoint') or '') in SYSTEM_MOUNTS for n in nodes):
+            continue
+        removable = bool(disk.get('rm') or disk.get('hotplug')) or disk.get('tran') in ('usb', 'mmc')
+        if not removable or disk.get('type') not in ('disk', 'rom'):
+            continue
+        for n in nodes:
+            if n.get('mountpoint') or (n.get('fstype') or '').lower() not in FILESYSTEMS:
+                continue
+            if n.get('type') not in ('part', 'disk', 'rom'):
+                continue
+            found.append(n['path'])
+    return found
+
+
+def mount(path: str) -> bool:
+    r = subprocess.run(['udisksctl', 'mount', '-b', path, '--no-user-interaction'],
+                       capture_output=True, text=True, timeout=60)
+    return r.returncode == 0 or 'AlreadyMounted' in r.stderr
+
+
+def main() -> None:
+    failed = set()
+    while True:
+        try:
+            disks = lsblk()
+            present = set()
+            for path in candidates(disks):
+                present.add(path)
+                if path not in failed and not mount(path):
+                    failed.add(path)
+            # Unplugged (or mounted by hand meanwhile): try again next time it shows up.
+            failed &= present
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+        time.sleep(2)
+
+
+if __name__ == '__main__':
+    if os.environ.get('URAX_AUTOMOUNT_TEST'):
+        print(json.dumps(candidates(json.load(open(os.environ['URAX_AUTOMOUNT_TEST'])))))
+    else:
+        main()

@@ -263,3 +263,19 @@ bundle, last release pack, pack tools).
   `start /wait /unix <exe>` and `start /unix <lnk>` run and wait; `start /wait` on a .lnk
   returns 4, so launches use `start /unix`.
 - Static checks: shellcheck (warning level) and pyflakes clean for all scripts in the image.
+
+## 2026-12-09: separate Console Mode session, USB drives, KB & M Build polish
+- Console Mode and PC Mode are separate sessions in one sign-in (`urax-plasma-session` loop):
+  Console Mode = `urax-console-session` (KWin alone + the console shell, no Plasma shell, no PC
+  Mode desktop process, no KDE background services); PC Mode = Plasma. Switching writes
+  `$XDG_RUNTIME_DIR/urax-next-mode` and ends the current one (svc/session `switch-mode`), a few
+  seconds, no reboot. The prompt lists open apps and asks first. Boot mode (Settings > Accounts)
+  is read by the sign-in script. If the lean session fails within 15 s or the shell crashes 3
+  times, that sign-in falls back to PC Mode. Off switch: prefs `"leanConsole": false`.
+- PS button in PC Mode starts the console page, which offers the switch (urax-guide).
+- USB: `urax-automount` mounts new removable partitions through udisks (both modes), never the
+  system disk, swap, encrypted or unknown filesystems. AutoPlay has "Safely remove" (hw `eject`).
+- KB & M Build: mouse highlight uses per-button masks (`kbm-mask-*.png`), even key sizes.
+- Verify on the PS4: Console Mode starts lean (no plasmashell / desktop urax-shell in `ps`),
+  switch both ways, Wi-Fi and sound in Console Mode, PS button in PC Mode, a USB stick (exFAT,
+  NTFS, FAT32) shows in Files, Safely remove.

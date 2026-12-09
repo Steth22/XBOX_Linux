@@ -1,0 +1,32 @@
+#!/bin/bash
+# Runs inside the lean Console Mode session's KWin (see urax-console-session). KWin ends the
+# session when this script ends.
+RUN=${XDG_RUNTIME_DIR:-/tmp}
+# Apps started by systemd or D-Bus (portals, notifications, the clipboard helper) must find
+# this session's display.
+dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XAUTHORITY \
+  XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP QT_QPA_PLATFORM URAX_SESSION >/dev/null 2>&1
+# The UraxOS helpers Plasma would start with its session (PS button, notifications, clipboard).
+systemctl --user restart urax-notifyd.service urax-guide.service urax-clipd.service >/dev/null 2>&1
+# Password prompts for system changes (installing an app, Wi-Fi as administrator).
+for agent in /usr/libexec/polkit-kde-authentication-agent-1 /usr/lib/*/libexec/polkit-kde-authentication-agent-1; do
+  [ -x "$agent" ] && { setsid "$agent" >/dev/null 2>&1 < /dev/null & break; }
+done
+echo $$ > "$RUN/urax-console-inner.pid"
+# The console shell. If it crashes, start it again; it ends for good only when the session
+# switches to PC Mode or signs out (the stop file), or after repeated quick crashes.
+rm -f "$RUN/urax-console-stop"
+fails=0
+while [ ! -e "$RUN/urax-console-stop" ]; do
+  start=$(date +%s)
+  /usr/bin/urax-shell
+  [ -e "$RUN/urax-console-stop" ] && break
+  if [ $(( $(date +%s) - start )) -lt 10 ]; then
+    fails=$((fails + 1))
+    [ "$fails" -ge 3 ] && { echo crashed > "$RUN/urax-console-broken"; break; }
+  else
+    fails=0
+  fi
+  sleep 1
+done
+rm -f "$RUN/urax-console-stop" "$RUN/urax-console-inner.pid"

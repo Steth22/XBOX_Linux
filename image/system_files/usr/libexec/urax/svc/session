@@ -6,6 +6,10 @@ Ops:
                            The PIN was already checked by urax-accountsd; profiles have no
                            Linux password, so greetd's auth step is empty.
   logout  {}                end the current session; greetd brings the profile picker back.
+  session-kind {}           "console" (lean Console Mode session), "pc" (Plasma) or "" (the old
+                           single session, Console Mode as a window over Plasma).
+  switch-mode {"to"}        end this mode's session and start the other one in the same
+                           sign-in (urax-plasma-session runs them in turn).
   prefs-get / prefs-set {"key", "value"}  per-user shell preferences (boot mode, tile order...).
   taskbar-get / taskbar-set {"pins"}       saved taskbar launchers for this profile.
 """
@@ -78,7 +82,69 @@ def login(user: str, password: str = '') -> dict:
     return {'ok': True}  # greetd ends the greeter; the session starts
 
 
+RUN = Path(os.environ.get('XDG_RUNTIME_DIR') or '/tmp')
+
+
+def session_kind() -> str:
+    kind = os.environ.get('URAX_SESSION', '')
+    if not kind:  # started by systemd or D-Bus: the session loop writes the mode it runs
+        try:
+            kind = (RUN / 'urax-session-mode').read_text().strip()
+        except OSError:
+            kind = ''
+    return kind if kind in ('console', 'pc') else ''
+
+
+def end_plasma() -> bool:
+    try:
+        r = subprocess.run(['busctl', '--user', '--timeout=8', 'call', 'org.kde.Shutdown',
+                            '/Shutdown', 'org.kde.Shutdown', 'logout'], capture_output=True, text=True, timeout=10)
+        return r.returncode == 0
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return False
+
+
+def end_console() -> bool:
+    """Stop the console shell loop; KWin then ends the lean session."""
+    (RUN / 'urax-console-stop').touch()
+    try:
+        inner = int((RUN / 'urax-console-inner.pid').read_text())
+    except (OSError, ValueError):
+        return False
+    try:
+        r = subprocess.run(['pkill', '-TERM', '-P', str(inner)], capture_output=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        r = None
+    if r is None or r.returncode != 0:
+        (RUN / 'urax-console-stop').unlink(missing_ok=True)
+        return False
+    return True
+
+
+def switch_mode(to: str) -> dict:
+    kind = session_kind()
+    if to not in ('console', 'pc'):
+        return {'ok': False, 'error': 'Unknown mode'}
+    if not kind:
+        return {'ok': False, 'error': 'This session cannot switch modes'}
+    if kind == to:
+        return {'ok': True}
+    if to == 'console' and (RUN / 'urax-console-broken').exists():
+        return {'ok': False, 'error': 'Console Mode could not start this time. Restart the system to try again.'}
+    (RUN / 'urax-next-mode').write_text(to)
+    if (end_plasma() if kind == 'pc' else end_console()):
+        return {'ok': True}
+    (RUN / 'urax-next-mode').unlink(missing_ok=True)
+    return {'ok': False, 'error': 'Could not close ' + ('PC Mode' if kind == 'pc' else 'Console Mode')}
+
+
 def logout() -> dict:
+    (RUN / 'urax-next-mode').unlink(missing_ok=True)
+    if session_kind() == 'console':
+        sid = os.environ.get('XDG_SESSION_ID')
+        if sid:
+            process = subprocess.run(['loginctl', 'terminate-session', sid], capture_output=True, timeout=12)
+            return {'ok': process.returncode == 0, 'error': 'Could not close the current session'}
     if os.environ.get('DBUS_SESSION_BUS_ADDRESS') and 'kde' in os.environ.get('XDG_CURRENT_DESKTOP', '').lower():
         try:
             result = subprocess.run(['busctl', '--user', '--timeout=8', 'call', 'org.kde.Shutdown',
@@ -223,6 +289,10 @@ def main() -> None:
         out = logout()
     elif op == 'identity':
         out = {'ok': True, 'result': identity()}
+    elif op == 'session-kind':
+        out = {'ok': True, 'result': session_kind()}
+    elif op == 'switch-mode':
+        out = switch_mode(str(req.get('to', '')))
     elif op == 'set-locale':
         # KDE/Linux apps follow ~/.config/plasma-localerc from the next sign-in.
         cfg = Path.home() / '.config' / 'plasma-localerc'

@@ -1,0 +1,16 @@
+#!/bin/bash
+# The lean Console Mode session: KWin alone (no Plasma shell, no PC Mode desktop, no KDE
+# background services) with the console shell on top, so games get the CPU and memory.
+# urax-plasma-session runs this instead of Plasma when the profile is in Console Mode, and
+# starts Plasma (PC Mode) when this ends with a request to switch.
+#
+# KWin is kept (not a kiosk compositor) because Console Mode relies on it: full-screen app
+# rules, the window list, the Guide button bringing the console back over a game, the
+# touchpad settings and the keyboard layouts all go through KWin.
+RUN=${XDG_RUNTIME_DIR:-/tmp}
+export URAX_SESSION=console
+export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=KDE XDG_SESSION_DESKTOP=KDE KDE_SESSION_VERSION=6
+export DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-unix:path=$RUN/bus}
+export QT_QPA_PLATFORM=wayland
+echo $$ > "$RUN/urax-console-session.pid"
+exec kwin_wayland --xwayland --exit-with-session /usr/libexec/urax/urax-console-inner

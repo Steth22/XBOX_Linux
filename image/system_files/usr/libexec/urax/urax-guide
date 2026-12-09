@@ -13,6 +13,7 @@ import os
 import select
 import socket
 import struct
+import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -62,7 +63,22 @@ def send(cmd: str):
             s.connect(str(SOCK))
             s.sendall(f'{cmd}\n'.encode())
     except OSError:
-        pass  # Console Mode not running (PC Mode only): nothing to do
+        # Console Mode not running. In PC Mode (a session of its own) the PS button opens the
+        # console page, which offers to switch to Console Mode.
+        if cmd.startswith('guide') and session_mode() == 'pc' and time.monotonic() - started[0] > 5:
+            started[0] = time.monotonic()
+            subprocess.Popen(['/usr/bin/urax-shell'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+started = [-10.0]
+
+
+def session_mode() -> str:
+    try:
+        return (Path(os.environ.get('XDG_RUNTIME_DIR') or '/tmp') / 'urax-session-mode').read_text().strip()
+    except OSError:
+        return ''
 
 
 opened, sony = {}, {}
