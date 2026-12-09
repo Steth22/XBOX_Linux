@@ -3,7 +3,7 @@
 
 Ops:
   status -> {model, kind, temp, used, total, speed, level}
-  tasks  -> [{id, kind, name, pct}]   running installs/removals and system jobs (not file downloads)
+  tasks  -> [{id, kind, name, pct, note, done, total, speed, eta}]  (bytes, bytes/s, seconds)   running installs/removals and system jobs (not file downloads)
 """
 import json
 import os
@@ -114,7 +114,9 @@ def tasks():
         except (OSError, ValueError):
             continue
         if not j.get('done'):
-            out.append({'id': 'inst:' + job.stem, 'kind': 'install', 'name': j.get('name') or 'App', 'pct': j.get('pct')})
+            out.append({'id': 'inst:' + job.stem, 'kind': 'install', 'name': j.get('name') or 'App', 'pct': j.get('pct'),
+                        'note': j.get('note') or '', 'done': j.get('done_bytes') or 0,
+                        'total': j.get('total') or 0, 'speed': j.get('speed'), 'eta': j.get('eta')})
     try:
         grow = json.loads(Path('/var/lib/urax/storage-growth/status.json').read_text())
         if grow.get('state') in ('queued', 'finishing'):

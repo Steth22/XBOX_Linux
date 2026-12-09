@@ -915,8 +915,20 @@
       const label = { open: 'Opening', install: 'Installing', remove: 'Removing', system: 'System' };
       pop.innerHTML = '<b>Activity</b>' + (all.length ? all.map(t => '<div class="row"><div style="flex:1"><div class="k">' + E(label[t.kind] || 'Working') + '</div><b>' + E(t.name) + '</b>' +
         (t.note ? '<div class="k">' + E(t.note) + '</div>' : '') +
-        (Number.isFinite(t.pct) && t.pct > 0 ? '<progress max="100" value="' + Math.round(t.pct) + '"></progress>' : '<progress></progress>') + '</div></div>').join('')
+        (Number.isFinite(t.pct) && t.pct > 0 ? '<progress max="100" value="' + Math.round(t.pct) + '"></progress>' : '<progress></progress>') +
+        (amount(t) ? '<div class="k">' + E(amount(t)) + '</div>' : '') + '</div></div>').join('')
         : '<div class="row k">Nothing is running right now</div>');
+    }
+    // Same figures as the downloads list: "120 MB / 900 MB • 51 KB/s • 4:10:00 left".
+    const size = n => { const u = ['B', 'KB', 'MB', 'GB']; let i = 0; n = Math.max(0, Number(n) || 0); while (n >= 1000 && i < 3) { n /= 1000; i++; } return (i ? n.toFixed(1) : Math.round(n)) + ' ' + u[i]; };
+    const clock = sec => { const x = Math.ceil(sec), p = v => String(v).padStart(2, '0'); return (x >= 3600 ? Math.floor(x / 3600) + ':' + p(Math.floor(x / 60) % 60) : Math.floor(x / 60)) + ':' + p(x % 60); };
+    function amount(t) {
+      const parts = [];
+      if (t.total > 0) parts.push(size(t.done) + ' / ' + size(t.total));
+      else if (Number.isFinite(t.pct) && t.pct > 0) parts.push(Math.round(t.pct) + '%');
+      if (Number.isFinite(t.speed) && t.speed > 0) parts.push(size(t.speed) + '/s');
+      if (Number.isFinite(t.eta) && t.eta > 0) parts.push(clock(t.eta) + ' left');
+      return parts.join(' • ');
     }
     const allTasks = () => [...LAUNCH.values()].map(l => ({ kind: 'open', name: l.name })).concat(TASKS);
     function drawActivity() {

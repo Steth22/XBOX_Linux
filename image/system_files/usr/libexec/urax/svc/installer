@@ -283,6 +283,15 @@ def log(job: Path, **kw):
     os.replace(tmp, job)
 
 
+def download_total(output: str) -> int:
+    """Sum of the download sizes in flatpak's plan table ("< 312.4 MB" per row), 0 if none."""
+    units = {'b': 1, 'bytes': 1, 'kb': 1000, 'kib': 1024, 'mb': 1000 ** 2, 'mib': 1024 ** 2, 'gb': 1000 ** 3, 'gib': 1024 ** 3}
+    total = 0
+    for number, unit in re.findall(r'<\s*(\d+(?:[.,]\d+)?)\s*(bytes|[kKMG]i?B)\b', output):
+        total += int(float(number.replace(',', '.')) * units[unit.lower()])
+    return total
+
+
 def flatpak(job: Path, args, name):
     """flatpak install, system-wide when this profile may, else for this profile only."""
     for scope in ('--system', '--user'):
@@ -296,7 +305,7 @@ def flatpak(job: Path, args, name):
         app = next((a for a in args if APPID.match(a)), 'app')
         RUN.mkdir(parents=True, exist_ok=True)
         progress_log = RUN / f'{app}.download.log'
-        last, text = '', ''
+        last, text, head = '', '', ''
         with progress_log.open('w', encoding='utf-8') as out:
             while True:
                 chunk = pr.stdout.read1(4096) if hasattr(pr.stdout, 'read1') else pr.stdout.read(4096)
@@ -306,9 +315,16 @@ def flatpak(job: Path, args, name):
                 out.write(piece)
                 out.flush()
                 text = (text + piece)[-16384:]
-                pct = transfer_progress(text).get('pct')
-                if pct is not None:
-                    log(job, pct=pct)
+                head = (head + piece)[:65536] if len(head) < 65536 else head
+                total = download_total(head)
+                info = transfer_progress(text)
+                if info.get('pct') is not None:
+                    pct = info['pct']
+                    got = total * pct // 100 if total else 0
+                    eta = info.get('eta')
+                    if eta is None and total and info.get('speed'):
+                        eta = int((total - got) / info['speed'])
+                    log(job, pct=pct, phase='download', speed=info.get('speed'), eta=eta, total=total, done_bytes=got)
                 lines = [x.strip() for x in re.split(r'[\r\n]+', text) if x.strip()]
                 if lines:
                     last = lines[-1]
@@ -767,21 +783,26 @@ def install_ps4(job: Path, src: Path, info: dict):
         raise NotInstallable('PS4 games need shadPS4, which this system cannot get')
     have = subprocess.run(['flatpak', 'info', SHADPS4], capture_output=True).returncode == 0
     if not have:
-        log(job, name=info['name'] + ': getting the PS4 translator first (only once)', pct=5)
+        log(job, name=info['name'], note='Getting the PS4 translator (only the first time)', pct=5)
         flatpak(job, ['flathub', SHADPS4], 'shadPS4')
     dest = PS4_APPS / tid
-    log(job, name=info['name'], pct=40)
+    log(job, name=info['name'], note='', pct=40, phase=None, total=0, done_bytes=0, speed=None, eta=None)
     if src.resolve() != dest.resolve():
         PS4_APPS.mkdir(parents=True, exist_ok=True)
         stage = PS4_APPS / f'.{tid}.part'
         shutil.rmtree(stage, ignore_errors=True)
         total = sum(f.stat().st_size for f in src.rglob('*') if f.is_file()) or 1
         done = [0]
+        started = time.monotonic()
+        log(job, name=info['name'], note='Copying the game', phase='copy', total=total, done_bytes=0, speed=None, eta=None)
 
         def copy(a, b):
             shutil.copy2(a, b)
             done[0] += os.path.getsize(b)
-            log(job, pct=40 + int(55 * done[0] / total))
+            spent = max(0.001, time.monotonic() - started)
+            rate = done[0] / spent
+            log(job, pct=40 + int(55 * done[0] / total), done_bytes=done[0], speed=int(rate),
+                eta=int((total - done[0]) / rate) if rate > 0 else None)
         shutil.copytree(src, stage, copy_function=copy, symlinks=False)
         old = PS4_APPS / f'.{tid}.old'
         if dest.exists():
