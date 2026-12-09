@@ -1589,6 +1589,11 @@
       if (AI?.on) {
         rows.push(inf('Status', AI.running ? 'Running • stays on after restarts' : 'Starting…'),
                   inf('Address', 'http://' + (AI.ip || '?') + ':' + AI.port + '/mcp'),
+                  ac('Pair a computer (2 minutes)', () => dev2('ai-pair').then(r => {
+                    if (!r.ok) { toast(r.error || 'Could not start pairing'); return; }
+                    dgOpen({ t: 'Pair a computer', x: 'For the next 2 minutes, a computer on this network can fetch the token once from http://' + (r.result.ip || '?') + ':' + r.result.port + '/pair. Tell your AI tool (Claude Code or Codex) to pair with this address.',
+                      btns: [{ t: 'Done', f() { dgClose(); } }] });
+                  })),
                   ac('Copy command for Claude Code', () => aiCopy('claude', 'Claude Code command')),
                   ac('Copy settings for Codex (config.toml)', () => aiCopy('codex', 'Codex settings')),
                   ac('Copy token', () => aiCopy('token', 'Token')),

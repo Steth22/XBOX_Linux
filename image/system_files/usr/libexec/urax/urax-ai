@@ -13,6 +13,7 @@ profile sees a notice while an AI is working.
 """
 import base64
 import fcntl
+import grp
 import hmac
 import ipaddress
 import json
@@ -585,10 +586,37 @@ class Handler(BaseHTTPRequestHandler):
         return peer
 
     def do_GET(self):
+        if self.path.split('?')[0] == '/pair':
+            self.pair()
+            return
         if self.path.split('?')[0] == '/':
             self.reply(200, {'name': 'UraxOS AI Full Control', 'mcp': '/mcp'})
         else:
             self.reply(405, None, headers=[('Allow', 'POST')])
+
+    def pair(self):
+        """Hand the token to a computer once, within 2 minutes of "Pair a computer" on the device
+        (pressed by an administrator profile at the screen). Nothing to type."""
+        peer = self.client_address[0].removeprefix('::ffff:')
+        s = session()
+        mark = Path(f'/run/user/{s[1]}/urax-ai-pair') if s else None
+        try:
+            fresh = mark is not None and time.time() - mark.stat().st_mtime < 120 and mark.stat().st_uid == s[1]
+        except OSError:
+            fresh = False
+        admin = bool(s) and s[0] in grp.getgrnam('wheel').gr_mem if fresh else False
+        if not (fresh and admin and any(ipaddress.ip_address(peer) in net for net in PRIVATE)):
+            self.reply(403, {'error': 'Press "Pair a computer" in Settings > Developer > AI Full Control first'})
+            return
+        mark.unlink(missing_ok=True)
+        host = self.headers.get('Host') or ''
+        url = f'http://{host}/mcp' if host else ''
+        audit(peer, 'paired')
+        try:
+            as_user(['notify-send', '-a', 'UraxOS', 'AI Full Control', f'Paired with {peer}'], timeout=5)
+        except (ToolError, OSError, subprocess.SubprocessError):
+            pass
+        self.reply(200, {'url': url, 'token': token(), 'name': 'uraxos'})
 
     def do_DELETE(self):
         self.reply(405, None, headers=[('Allow', 'POST')])

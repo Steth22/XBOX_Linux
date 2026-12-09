@@ -11,6 +11,7 @@ Ops:
   ai-status                AI Full Control: on?, address, token (administrators only)
   ai-set {on}              turn it on (stays on across restarts) or off (administrator)
   ai-new-token             replace the token: connected AI tools must be set up again
+  ai-pair                  for 2 minutes, a computer may fetch the token once (GET /pair)
   ai-copy {what}           copy the Claude Code command, the Codex settings or the token
 """
 import json
@@ -122,6 +123,14 @@ def main():
         out = ai_root('ai-enable' if r.get('on') is True else 'ai-disable')
     elif op == 'ai-new-token':
         out = ai_root('ai-new-token')
+    elif op == 'ai-pair':
+        if not ai_status()['token']:
+            out = {'ok': False, 'error': 'Only an administrator profile can pair a computer'}
+        else:
+            import os
+            from pathlib import Path
+            Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}', 'urax-ai-pair').touch()
+            out = {'ok': True, 'result': ai_status()}
     elif op == 'ai-copy':
         text = ai_setup(r.get('what'))
         p = subprocess.run(['wl-copy'], input=text, text=True, capture_output=True, timeout=5)
