@@ -245,7 +245,7 @@
       }
       if (inTrash()) { props(x); return; }
       if (x.dir) go(x.path);
-      else if (x.ext === 'exe') uraxCommon.openExe(x.path);
+      else if (x.ext === 'exe' || x.ext === 'pkg' || /\/eboot\.bin$/i.test(x.path)) uraxCommon.openExe(x.path);  // Windows app, PS4 game
       else fsv('open', { path: x.path }).then(r => { if (!r.ok) toast(r.error); });
     }
     function props(x) {

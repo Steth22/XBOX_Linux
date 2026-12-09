@@ -279,3 +279,11 @@ bundle, last release pack, pack tools).
 - Verify on the PS4: Console Mode starts lean (no plasmashell / desktop urax-shell in `ps`),
   switch both ways, Wi-Fi and sound in Console Mode, PS button in PC Mode, a USB stick (exFAT,
   NTFS, FAT32) shows in Files, Safely remove.
+- PS4 games (folders from the player's own dumps): double-click `eboot.bin` in Files or on the
+  desktop -> "This App Hasn't been Installed yet" -> svc/installer copies the folder to
+  `~/.local/share/urax-apps/ps4/<TITLE_ID>` (name and ID from `sce_sys/param.sfo`, icon0.png as
+  the icon), installs shadPS4 from Flathub once (`net.shadps4.shadPS4`, checked 0.20.0 on a
+  runner: `shadps4 -f true -g <eboot.bin>`), and adds a Game entry to the library. Installed ->
+  double-click launches it. `.pkg` files get a clear refusal (encrypted; shadPS4 removed its PKG
+  installer in 2025). No Vulkan (`urax-vulkan` = none) -> a notification instead of a crash.
+- Verify on the PS4: does shadPS4 start at all (Vulkan on the PS4 GPU), speed of a homebrew.

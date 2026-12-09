@@ -21,6 +21,11 @@ Kinds handled:
   .deb / .rpm / .tar.*        -> unpacked to ~/.local/share/urax-apps/<name>, menu entry;
                                  when the program misses libraries, Flathub's build instead
   Windows .exe               -> Wine, in a separate prefix for each installer
+  PS4 game folder (eboot.bin) -> copied to ~/.local/share/urax-apps/ps4/<TITLE_ID> and run by
+                                 shadPS4 (Flathub), which translates the PS4 system calls and
+                                 graphics; the game's own code runs on the processor directly.
+                                 Folders come from the player's own dumps; .pkg files are not
+                                 handled (they are encrypted, and shadPS4 no longer reads them).
 Unsupported package formats and plain archives are reported as not installable.
 """
 import hashlib
@@ -42,6 +47,10 @@ MENU = HOME / '.local/share/applications'
 APPIMAGES = HOME / 'Applications'
 RUN = Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp')) / 'urax-installer'
 WINE_APPS = APPS / 'windows'
+PS4_APPS = APPS / 'ps4'
+SHADPS4 = 'net.shadps4.shadPS4'
+SHADPS4_BIN, SHADPS4_ARGS = 'shadps4', ['-f', 'true', '-g']  # checked on shadPS4 0.20.0 (Flathub)
+TITLE_ID = re.compile(r'^[A-Z]{4}\d{5}$')
 APPID = re.compile(r'^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+){2,}$')
 
 # Package names whose Flathub build is the right one when the file cannot run as it is.
@@ -171,7 +180,47 @@ def windows_executable(path: Path) -> bool:
     return pe[:4] == b'PE\0\0' and machine in (0x14c, 0x8664) and flags & 0x2002 == 2
 
 
+def param_sfo(path: Path) -> dict:
+    """The string and number fields of a PS4 param.sfo (TITLE, TITLE_ID, CONTENT_ID...)."""
+    import struct
+    data = path.read_bytes()[:1 << 20]
+    if data[:4] != b'\x00PSF' or len(data) < 20:
+        raise NotInstallable('This game folder has a broken param.sfo')
+    keys, values, count = struct.unpack_from('<III', data, 8)
+    out = {}
+    for i in range(min(count, 256)):
+        key_off, fmt, length, _, value_off = struct.unpack_from('<HHIII', data, 20 + i * 16)
+        end = data.find(b'\x00', keys + key_off)
+        key = data[keys + key_off:end].decode('ascii', 'replace')
+        raw = data[values + value_off:values + value_off + length]
+        out[key] = int.from_bytes(raw[:4], 'little') if fmt == 0x0404 else raw.split(b'\x00')[0].decode('utf-8', 'replace')
+    return out
+
+
+def ps4_folder(p: Path):
+    """The game folder for a double-clicked eboot.bin (or the folder itself), else None."""
+    folder = p if p.is_dir() else p.parent
+    if (folder / 'eboot.bin').is_file() and (folder / 'sce_sys' / 'param.sfo').is_file():
+        return folder
+    return None
+
+
+def ps4_check(folder: Path) -> dict:
+    sfo = param_sfo(folder / 'sce_sys' / 'param.sfo')
+    tid = str(sfo.get('TITLE_ID', '')).strip()
+    if not TITLE_ID.match(tid):
+        raise NotInstallable('This PS4 game folder has no valid title ID')
+    name = ' '.join(str(sfo.get('TITLE', '')).split()) or tid
+    return {'how': 'ps4', 'name': name, 'id': tid}
+
+
 def check(p: Path) -> dict:
+    folder = ps4_folder(p) if p.name.lower() in ('eboot.bin', '') or p.is_dir() else None
+    if folder:
+        return ps4_check(folder)
+    if p.suffix.lower() == '.pkg' and p.is_file():
+        raise NotInstallable('PS4 .pkg files are encrypted and cannot be installed here. Use the game folder '
+                             '(with eboot.bin) from your own dump: double-click its eboot.bin.')
     if not p.is_file():
         raise NotInstallable('Not a file')
     low, ext = p.name.lower(), p.suffix.lower().lstrip('.')
@@ -598,7 +647,7 @@ def installed_shortcuts(installer: Path) -> list:
 
 def open_windows(p: Path) -> dict:
     """Double-click on a Windows .exe: run the installed app, else ask whether to install it."""
-    shortcuts = installed_shortcuts(p) if p.suffix.lower() == '.exe' else []
+    shortcuts = installed_shortcuts(p) if p.suffix.lower() == '.exe' and p.is_file() else []
     if shortcuts:
         # The shortcut named most like the installer ("Discord" for DiscordSetup.exe), else the first.
         words = set(re.findall(r'[a-z]{3,}', p.stem.lower()))
@@ -607,6 +656,12 @@ def open_windows(p: Path) -> dict:
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
         return {'ok': True, 'launched': True, 'name': name}
     info = check(p)
+    if info['how'] == 'ps4':
+        return open_ps4(ps4_folder(p), info)
+    return ask_install(info)
+
+
+def ask_install(info: dict) -> dict:
     if not shutil.which('kdialog'):
         return {'ok': True, 'ask': 'page', 'name': info['name'], 'how': info['how']}
     try:
@@ -687,6 +742,77 @@ def launch_windows(key: str, link_key: str):
     os.execvpe(command[0], command, env)
 
 
+def install_ps4(job: Path, src: Path, info: dict):
+    if os.geteuid() == 0:
+        raise NotInstallable('PS4 games must be installed from a regular UraxOS profile')
+    tid = info['id']
+    if not shutil.which('flatpak'):
+        raise NotInstallable('PS4 games need shadPS4, which this system cannot get')
+    have = subprocess.run(['flatpak', 'info', SHADPS4], capture_output=True).returncode == 0
+    if not have:
+        log(job, name=info['name'] + ': getting the PS4 translator first (only once)', pct=5)
+        flatpak(job, ['flathub', SHADPS4], 'shadPS4')
+    dest = PS4_APPS / tid
+    log(job, name=info['name'], pct=40)
+    if src.resolve() != dest.resolve():
+        PS4_APPS.mkdir(parents=True, exist_ok=True)
+        stage = PS4_APPS / f'.{tid}.part'
+        shutil.rmtree(stage, ignore_errors=True)
+        total = sum(f.stat().st_size for f in src.rglob('*') if f.is_file()) or 1
+        done = [0]
+
+        def copy(a, b):
+            shutil.copy2(a, b)
+            done[0] += os.path.getsize(b)
+            log(job, pct=40 + int(55 * done[0] / total))
+        shutil.copytree(src, stage, copy_function=copy, symlinks=False)
+        old = PS4_APPS / f'.{tid}.old'
+        if dest.exists():
+            shutil.rmtree(old, ignore_errors=True)
+            dest.rename(old)
+        stage.rename(dest)
+        shutil.rmtree(old, ignore_errors=True)
+    # shadPS4 runs in a Flatpak sandbox: let it read the installed games.
+    subprocess.run(['flatpak', 'override', '--user', f'--filesystem={PS4_APPS}', SHADPS4], capture_output=True)
+    icon = dest / 'sce_sys' / 'icon0.png'
+    write_entry(f'ps4-{tid}', info['name'], f'/usr/libexec/urax/svc/installer --launch-ps4 {tid}',
+                str(icon) if icon.is_file() else 'applications-games', comment='PS4 game', categories='Game;')
+    return info['name']
+
+
+def ps4_command(tid: str) -> list:
+    """shadPS4 started straight into the game (no launcher window)."""
+    eboot = PS4_APPS / tid / 'eboot.bin'
+    return ['flatpak', 'run', f'--command={SHADPS4_BIN}', SHADPS4, *SHADPS4_ARGS, str(eboot)]
+
+
+def launch_ps4(tid: str):
+    if os.geteuid() == 0 or not TITLE_ID.match(tid) or not (PS4_APPS / tid / 'eboot.bin').is_file():
+        raise SystemExit(1)
+    # shadPS4 draws through Vulkan. The sign-in checks once per boot whether the GPU offers it
+    # (urax-plasma-session, $XDG_RUNTIME_DIR/urax-vulkan): say so instead of a silent crash.
+    try:
+        vulkan = (Path(os.environ.get('XDG_RUNTIME_DIR') or '/tmp') / 'urax-vulkan').read_text().strip()
+    except OSError:
+        vulkan = ''
+    if vulkan == 'none':
+        subprocess.run(['notify-send', '-a', 'UraxOS', '-i', 'dialog-warning', 'This PS4 game cannot start',
+                        'PS4 games need Vulkan graphics, and the graphics driver here does not offer it.'],
+                       capture_output=True)
+        raise SystemExit(1)
+    command = ps4_command(tid)
+    os.execvp(command[0], command)
+
+
+def open_ps4(folder: Path, info: dict) -> dict:
+    tid = info['id']
+    if (MENU / f'urax-app-ps4-{tid}.desktop').is_file() and (PS4_APPS / tid / 'eboot.bin').is_file():
+        subprocess.Popen([sys.executable, __file__, '--launch-ps4', tid], start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+        return {'ok': True, 'launched': True, 'name': info['name']}
+    return ask_install(info)
+
+
 QUARANTINE = HOME / '.local/share/uraxos/quarantine'
 
 
@@ -723,7 +849,7 @@ def run_job(job: Path, path: str):
     try:
         info = check(p)
         log(job, name=info['name'], pct=2)
-        if info['how'] != 'flatpakref':
+        if info['how'] not in ('flatpakref', 'ps4'):
             virus_check(p)
         log(job, name=info['name'], pct=5)
         how = info['how']
@@ -735,6 +861,8 @@ def run_job(job: Path, path: str):
             log(job, name=install_appimage(job, p, info))
         elif how == 'wine':
             install_windows(job, p)
+        elif how == 'ps4':
+            log(job, name=install_ps4(job, ps4_folder(p), info))
         else:
             res, extra = install_unpack(job, p, info)
             if res == 'done':
@@ -796,6 +924,8 @@ def main():
 
 
 if __name__ == '__main__':
+    if len(sys.argv) == 3 and sys.argv[1] == '--launch-ps4':
+        launch_ps4(sys.argv[2])
     if len(sys.argv) == 4 and sys.argv[1] == '--launch-windows':
         launch_windows(sys.argv[2], sys.argv[3])
     if len(sys.argv) == 2 and sys.argv[1] == '--prepare':

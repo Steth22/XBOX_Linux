@@ -184,7 +184,7 @@
     if (i.sys) { i.sys.app ? PAPPS[i.sys.app].open() : i.sys.f(); return; }
     if (i.f.dir) U.spawn('urax-shell --window files ' + shq(i.f.path));
     else if (/\.desktop$/.test(i.f.n)) U.spawn('gio launch ' + shq(i.f.path));
-    else if (/\.exe$/i.test(i.f.n)) uraxCommon.openExe(i.f.path);
+    else if (/\.(exe|pkg)$|^eboot\.bin$/i.test(i.f.n)) uraxCommon.openExe(i.f.path);  // Windows app, PS4 game
     else fsv('open', { path: i.f.path });
   }
   const done = r => { if (!r.ok) toast(r.error); load(); return r; };
