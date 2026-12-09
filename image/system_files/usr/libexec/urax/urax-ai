@@ -13,7 +13,6 @@ profile sees a notice while an AI is working.
 """
 import base64
 import fcntl
-import grp
 import hmac
 import ipaddress
 import json
@@ -598,15 +597,27 @@ class Handler(BaseHTTPRequestHandler):
         """Hand the token to a computer once, within 2 minutes of "Pair a computer" on the device
         (pressed by an administrator profile at the screen). Nothing to type."""
         peer = self.client_address[0].removeprefix('::ffff:')
-        s = session()
-        mark = Path(f'/run/user/{s[1]}/urax-ai-pair') if s else None
-        try:
-            fresh = mark is not None and time.time() - mark.stat().st_mtime < 120 and mark.stat().st_uid == s[1]
-        except OSError:
-            fresh = False
-        admin = bool(s) and s[0] in grp.getgrnam('wheel').gr_mem if fresh else False
-        if not (fresh and admin and any(ipaddress.ip_address(peer) in net for net in PRIVATE)):
-            self.reply(403, {'error': 'Press "Pair a computer" in Settings > Developer > AI Full Control first'})
+        if not any(ipaddress.ip_address(peer) in net for net in PRIVATE):
+            self.reply(403, {'error': 'Local network only'})
+            return
+        # The button leaves /run/user/<uid>/urax-ai-pair (owned by the profile that pressed it).
+        mark, why = None, 'Press "Pair a computer" in Settings > Developer > AI Full Control first'
+        for m in Path('/run/user').glob('*/urax-ai-pair'):
+            try:
+                st = m.stat()
+            except OSError:
+                continue
+            if time.time() - st.st_mtime > 120:
+                why = 'The 2 minutes are over: press "Pair a computer" again'
+                continue
+            groups = subprocess.run(['id', '-nG', str(st.st_uid)], capture_output=True, text=True, timeout=5).stdout.split()
+            if 'wheel' not in groups:
+                why = 'Only an administrator profile can pair a computer'
+                continue
+            mark = m
+        if mark is None:
+            audit(peer, 'pair refused: ' + why)
+            self.reply(403, {'error': why})
             return
         mark.unlink(missing_ok=True)
         host = self.headers.get('Host') or ''
