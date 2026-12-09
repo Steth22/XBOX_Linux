@@ -9,6 +9,7 @@ Sources:
 Op: list -> [{"n", "src", "done", "total", "pct"}]
 """
 import json
+import os
 import re
 import sqlite3
 import subprocess
@@ -19,6 +20,7 @@ from _flatpak_progress import BRAVE, SYSTEM_SLICE, brave_unit, installer_unit, t
 HOME = Path.home()
 PARTIAL = ('.part', '.crdownload', '.download', '.partial')
 APP_PROGRESS = Path('/run/urax')
+USER_PROGRESS = Path(os.environ.get('XDG_RUNTIME_DIR') or '/tmp') / 'urax-installer'
 SYSTEM_PROGRESS = Path('/run/urax-ps4-update-progress.json')
 PS4 = Path('/etc/uraxos/platform')
 CHROMIUM = (
@@ -161,7 +163,19 @@ def flatpak(known) -> list:
                 app = apps[0]
                 pid = line.split(maxsplit=1)[0]
                 unit = brave_unit(pid) if app == BRAVE else installer_unit(pid, app)
-                if unit:
+                # Installs started from Files or the desktop (svc/installer) log here.
+                own = USER_PROGRESS / (app + '.download.log')
+                if own.is_file():
+                    try:
+                        with own.open('rb') as log:
+                            end = log.seek(0, 2)
+                            log.seek(max(0, end - 16384))
+                            item.update(transfer_progress(log.read(16384).decode('utf-8', 'replace')))
+                    except OSError:
+                        pass
+                    if app == 'net.shadps4.shadPS4':
+                        item['n'] = 'PS4 translator (shadPS4)'
+                elif unit:
                     if controls_enabled:
                         item.update(control='brave' if app == BRAVE else 'first-app', id=app)
                         try:
