@@ -56,19 +56,26 @@ def audit(peer, line):
 # ---------------------------------------------------------------- the signed-in profile
 def session():
     """(user name, uid, environment) of the profile on the screen, or None before sign-in."""
-    try:
-        rows = json.loads(subprocess.check_output(['loginctl', 'list-sessions', '-o', 'json'], timeout=5))
-    except (OSError, ValueError, subprocess.SubprocessError):
-        rows = []
+    # Not "list-sessions -o json": some systemd builds ignore it and print the table.
     best = None
-    for row in rows:
-        if row.get('seat') != 'seat0' or row.get('class', 'user') != 'user':
+    try:
+        ids = subprocess.run(['loginctl', 'list-sessions', '--no-legend'], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        ids = ''
+    for sid in (line.split()[0] for line in ids.splitlines() if line.split()):
+        try:
+            out = subprocess.run(['loginctl', 'show-session', sid, '-p', 'Name', '-p', 'User', '-p', 'Seat',
+                                  '-p', 'Class', '-p', 'State'], capture_output=True, text=True, timeout=5).stdout
+        except (OSError, subprocess.SubprocessError):
             continue
-        uid = int(row.get('uid', -1))
+        row = dict(line.split('=', 1) for line in out.splitlines() if '=' in line)
+        if row.get('Seat') != 'seat0' or row.get('Class') != 'user' or not row.get('User', '').isdigit():
+            continue
+        uid = int(row['User'])
         if uid < 1000:
             continue
-        if row.get('state') == 'active' or best is None:
-            best = (row.get('user'), uid)
+        if row.get('State') == 'active' or best is None:
+            best = (row.get('Name'), uid)
     if not best:
         return None
     name, uid = best
@@ -265,7 +272,8 @@ def t_run(a):
         return f'Started in the background, pid {r.stdout.strip()}. Output: {log} (read it with read_file).'
     try:
         if root:
-            r = subprocess.run(['bash', '-lc', cmd], capture_output=True, cwd=cwd, timeout=timeout, stdin=subprocess.DEVNULL)
+            r = subprocess.run(['bash', '-lc', cmd], capture_output=True, cwd=cwd, timeout=timeout, stdin=subprocess.DEVNULL,
+                               env=dict(os.environ, HOME='/root', USER='root', LOGNAME='root'))
         else:
             r = as_user(['bash', '-lc', (f'cd {shlex.quote(cwd)} && ' if cwd else '') + cmd], timeout=timeout, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired as e:
