@@ -447,7 +447,10 @@ def system_report():
                                        'echo "$c: $(cat $c/device/power_dpm_force_performance_level 2>/dev/null)"; '
                                        'cat $c/device/pp_dpm_sclk $c/device/pp_dpm_mclk 2>/dev/null; done']),
         ('OpenGL', ['sh', '-c', 'glxinfo -B 2>/dev/null || eglinfo -B 2>/dev/null | head -n 40']),
-        ('Vulkan', ['sh', '-c', 'vulkaninfo --summary 2>&1 | head -n 70']),
+        ('Vulkan', ['sh', '-c', 'env -u DISPLAY -u WAYLAND_DISPLAY vulkaninfo --summary 2>&1 | head -n 70; ls /usr/share/vulkan/icd.d 2>&1']),
+        ('Installs in progress', ['sh', '-c', 'd="${XDG_RUNTIME_DIR:-/tmp}/urax-installer"; for f in "$d"/*.json; do [ -f "$f" ] && echo "$f: $(cat "$f")"; done; '
+                                              'for f in "$d"/*.download.log; do [ -f "$f" ] && echo "$f:" && tail -c 400 "$f" | tr "\r" "\n" | tail -n 3; done; '
+                                              'pgrep -a flatpak | cut -c1-200']),
         ('Versions', ['rpm', '-q', 'mesa-dri-drivers', 'mesa-vulkan-drivers', 'qt6-qtbase', 'qt6-qtwebengine', 'kwin',
                       'gamescope', 'mangohud', 'steam', 'wine', 'gamemode', 'kernel']),
         ('Steam', ['sh', '-c', 'command -v steam; ls "$HOME/.local/share/Steam/compatibilitytools.d" 2>/dev/null; '

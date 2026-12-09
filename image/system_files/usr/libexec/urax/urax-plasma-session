@@ -84,7 +84,7 @@ if [ "$(cat /etc/uraxos/platform 2>/dev/null)" = ps4 ]; then
   # The answer is kept for this boot (vulkaninfo takes a moment on the PS4).
   vkstate=${XDG_RUNTIME_DIR:-/tmp}/urax-vulkan
   if [ ! -f "$vkstate" ] && command -v vulkaninfo >/dev/null 2>&1; then
-    if timeout 8 vulkaninfo --summary 2>/dev/null | grep -Eq 'PHYSICAL_DEVICE_TYPE_(INTEGRATED|DISCRETE)_GPU'; then
+    if timeout 20 env -u DISPLAY -u WAYLAND_DISPLAY vulkaninfo --summary 2>/dev/null | grep -Eq 'PHYSICAL_DEVICE_TYPE_(INTEGRATED|DISCRETE)_GPU'; then
       echo gpu > "$vkstate"
     else
       echo none > "$vkstate"
