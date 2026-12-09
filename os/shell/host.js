@@ -1933,7 +1933,8 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
   setTimeout(hold, 4000);
 
   // ---- names and the keyboard ------------------------------------------------------------
-  const INPUTS = [['cross', '✕', 'Cross'], ['circle', '○', 'Circle'], ['square', '□', 'Square'], ['triangle', '△', 'Triangle'],
+  const INPUTS = [['cross', '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg>', 'Cross'], ['circle', '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7.5"/></svg>', 'Circle'],
+    ['square', '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="1.5"/></svg>', 'Square'], ['triangle', '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4.5l8 14H4z"/></svg>', 'Triangle'],
     ['l1', 'L1', 'L1'], ['r1', 'R1', 'R1'], ['l2', 'L2', 'L2'], ['r2', 'R2', 'R2'], ['l3', 'L3', 'Left stick press'], ['r3', 'R3', 'Right stick press'],
     ['up', '↑', 'D-pad up'], ['down', '↓', 'D-pad down'], ['left', '←', 'D-pad left'], ['right', '→', 'D-pad right'],
     ['options', '≡', 'Options'], ['share', '⇪', 'Share'],
@@ -1960,8 +1961,8 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
   'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').forEach(c => { LBL['KEY_' + c] = c; });
   const label = n => LBL[n] || n.replace(/^KEY_/, '');
   const SHORT = { KEY_BACKSPACE: '⌫', KEY_CAPSLOCK: 'Caps', KEY_RIGHTCTRL: 'Ctrl', KEY_RIGHTSHIFT: 'Shift', KEY_RIGHTALT: 'Alt',
-    KEY_RIGHTMETA: 'Win', KEY_SYSRQ: 'PrtSc', KEY_SCROLLLOCK: 'ScrLk', KEY_NUMLOCK: 'Num', KEY_INSERT: 'Ins', KEY_DELETE: 'Del',
-    KEY_PAGEUP: 'PgUp', KEY_PAGEDOWN: 'PgDn', KEY_KPSLASH: '/', KEY_KPASTERISK: '*', KEY_KPMINUS: '-', KEY_KPPLUS: '+',
+    KEY_RIGHTMETA: 'Win', KEY_SYSRQ: 'Prt\nSc', KEY_SCROLLLOCK: 'Scr\nLk', KEY_NUMLOCK: 'Num\nLk', KEY_INSERT: 'Ins', KEY_DELETE: 'Del',
+    KEY_PAGEUP: 'Pg\nUp', KEY_PAGEDOWN: 'Pg\nDn', KEY_VOLUMEDOWN: 'Vol−', KEY_VOLUMEUP: 'Vol+', KEY_KPSLASH: '/', KEY_KPASTERISK: '*', KEY_KPMINUS: '-', KEY_KPPLUS: '+',
     KEY_KPENTER: 'Enter', KEY_KPDOT: '.' };
   for (let i = 0; i < 10; i++) SHORT['KEY_KP' + i] = String(i);
   const cap = n => SHORT[n] != null ? SHORT[n] : label(n);
@@ -1979,25 +1980,40 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
   row(6.75, 0, [['KEY_LEFTCTRL', 1.25], ['KEY_LEFTMETA', 1.25], ['KEY_LEFTALT', 1.25], ['KEY_SPACE', 6.25], ['KEY_RIGHTALT', 1.25], ['KEY_RIGHTMETA', 1.25], ['KEY_COMPOSE', 1.25], ['KEY_RIGHTCTRL', 1.25], 0.25, 'KEY_LEFT', 'KEY_DOWN', 'KEY_RIGHT', 0.25, ['KEY_KP0', 2], 'KEY_KPDOT']);
   KB.push(['KEY_KPPLUS', 21.75, 3.75, 1, 2], ['KEY_KPENTER', 21.75, 5.75, 1, 2]);
   // The mouse picture (svg-free PNG from the design pass) with its buttons as hot spots (% of the picture).
-  const MOUSE = [['BTN_LEFT', 12, 6, 34, 34], ['BTN_RIGHT', 54, 6, 34, 34], ['WHEEL_UP', 42, 11, 16, 7], ['BTN_MIDDLE', 42, 18, 16, 7],
-    ['WHEEL_DOWN', 42, 25, 16, 7], ['BTN_EXTRA', 3, 33, 9, 12], ['BTN_SIDE', 3, 46, 9, 12]];
+  const MOUSE = [['BTN_LEFT', 7, 3, 37, 41, 'left'], ['BTN_RIGHT', 56.5, 3, 37, 41, 'right'],
+    ['WHEEL_UP', 44, 12.6, 12.6, 5.7, 'wheel', 'inset(12% 0 81.7% 0)'], ['BTN_MIDDLE', 44, 18.3, 12.6, 5.7, 'wheel', 'inset(18.3% 0 76% 0)'],
+    ['WHEEL_DOWN', 44, 24, 12.6, 5.7, 'wheel', 'inset(24% 0 70.4% 0)'], ['BTN_EXTRA', 0, 34, 11, 12, 'side_front'], ['BTN_SIDE', 0, 47.5, 11, 10.5, 'side_back']];
   const MOUSE_MORE = ['WHEEL_LEFT', 'WHEEL_RIGHT', 'MOUSE_UP', 'MOUSE_DOWN', 'MOUSE_LEFT', 'MOUSE_RIGHT'];
 
   const css = el('style');
   css.textContent = '#kbm{position:absolute;inset:0;z-index:60;background:rgba(5,8,16,.86);backdrop-filter:blur(10px);display:none;color:#E8F1FB;font-family:Cairo,sans-serif}' +
     '#kbm.on{display:block}#kbm .kh{position:absolute;left:120px;top:70px;right:120px;display:flex;align-items:baseline;gap:24px}#kbm .kh b{font-size:44px;font-weight:700}#kbm .kh span{opacity:.6;font-size:24px}' +
-    '#kbm .kl{position:absolute;left:120px;right:120px;top:160px;bottom:110px;overflow:hidden}#kbm .kr{display:flex;align-items:center;gap:22px;height:70px;padding:0 24px;margin:0 0 8px;border-radius:14px;background:rgba(232,241,251,.06);font-size:26px;cursor:pointer}' +
-    '#kbm .kr.fc{background:rgba(79,179,246,.22);box-shadow:inset 0 0 0 3px var(--blue,#4FB3F6)}#kbm .kr .pb{min-width:74px;height:46px;border-radius:12px;display:grid;place-items:center;background:#1b2338;font-weight:700;font-size:24px}' +
-    '#kbm .kr .pn{width:300px;opacity:.85}#kbm .kr .kv{flex:1;display:flex;gap:10px;flex-wrap:wrap}#kbm .kc{padding:4px 14px;border-radius:9px;background:#0e1424;box-shadow:inset 0 -3px 0 rgba(79,179,246,.35);font-size:22px}' +
-    '#kbm .kr .none{opacity:.4}#kbm .kf{position:absolute;left:120px;bottom:44px;opacity:.65;font-size:22px}' +
-    '#kbp{position:absolute;inset:60px 70px;z-index:61;border-radius:28px;background:#0b0f1c;box-shadow:0 0 0 2px rgba(79,179,246,.35),0 30px 90px #000;display:none}#kbp.on{display:block}' +
-    '#kbp .pt{position:absolute;left:50px;top:30px;font-size:32px;font-weight:700}#kbp .pc{position:absolute;left:50px;top:84px;display:flex;gap:10px;align-items:center;font-size:24px;min-height:50px}' +
-    '#kbp .kb{position:absolute;left:50px;top:160px}#kbp .k{position:absolute;box-sizing:border-box;border-radius:9px;background:#1a2236;box-shadow:inset 0 -4px 0 rgba(0,0,0,.45);display:grid;place-items:center;font-size:19px;cursor:pointer;transition:transform .08s}' +
-    '#kbp .k.ex{background:#141b2c;font-size:17px;opacity:.9}#kbp .k.sel{background:#2b5f8c;box-shadow:inset 0 -4px 0 rgba(0,0,0,.35),0 0 14px rgba(79,179,246,.6)}' +
-    '#kbp .fc{outline:4px solid var(--blue,#4FB3F6);outline-offset:2px;transform:scale(1.06);z-index:2}#kbp .ms{position:absolute;right:60px;top:150px;width:300px;height:565px}' +
-    '#kbp .ms img{width:100%;height:100%;object-fit:contain;pointer-events:none}#kbp .hs{position:absolute;border-radius:12px;cursor:pointer}#kbp .hs.sel{background:rgba(79,179,246,.35)}' +
-    '#kbp .mm{position:absolute;right:40px;top:730px;width:340px;display:flex;flex-wrap:wrap;gap:8px}#kbp .mb,#kbp .fb{padding:8px 14px;border-radius:10px;background:#1a2236;font-size:19px;cursor:pointer}' +
-    '#kbp .mb.sel{background:#2b5f8c}#kbp .ft{position:absolute;left:50px;bottom:30px;display:flex;gap:14px;align-items:center}#kbp .fb{font-size:22px;padding:10px 26px}#kbp .hint{opacity:.55;font-size:20px;margin-left:20px}';
+    '#kbm .kl{position:absolute;left:120px;right:120px;top:160px;bottom:110px;overflow:hidden}' +
+    '#kbm .kr{display:grid;grid-template-columns:84px 340px 1fr;align-items:center;column-gap:24px;height:66px;padding:0 24px;margin:0 0 10px;border-radius:14px;background:rgba(232,241,251,.06);font-size:25px;cursor:pointer}' +
+    '#kbm .kr.fc{background:rgba(79,179,246,.22);box-shadow:inset 0 0 0 3px var(--blue,#4FB3F6)}' +
+    '#kbm .kr .pg{width:84px;height:46px;box-sizing:border-box;border-radius:12px;display:grid;place-items:center;background:#1b2338;font-weight:700;font-size:23px}' +
+    '#kbm .kr .pn{opacity:.9}#kbm .kr .kv{display:flex;gap:10px;align-items:center;flex-wrap:nowrap;overflow:hidden}' +
+    '#kbm .kc{padding:4px 14px;border-radius:9px;background:#0e1424;box-shadow:inset 0 -3px 0 rgba(79,179,246,.35);font-size:21px;white-space:nowrap}' +
+    '#kbm .kr .none{opacity:.4}#kbm .kr .sep{height:1px}#kbm .kf{position:absolute;left:120px;bottom:44px;opacity:.65;font-size:21px}' +
+    '#kbp{position:absolute;inset:56px 64px;z-index:61;border-radius:28px;background:#0b0f1c;box-shadow:0 0 0 2px rgba(79,179,246,.35),0 30px 90px #000;display:none;--u:56px}#kbp.on{display:block}' +
+    '#kbp .pt{position:absolute;left:56px;top:34px;display:flex;align-items:center;gap:16px;font-size:30px;font-weight:700}' +
+    '#kbp .pt .pg{flex:none;width:auto;min-width:64px;height:48px;padding:0 14px;box-sizing:border-box;border-radius:12px;display:grid;place-items:center;background:#1b2338;font-size:24px}' +
+    '#kbp .pc{position:absolute;left:56px;top:104px;display:flex;gap:10px;align-items:center;font-size:22px;height:44px}#kbp .pc .kc{font-size:20px}' +
+    '#kbp .kb{position:absolute;left:56px;top:262px}' +
+    '#kbp .k{position:absolute;box-sizing:border-box;border-radius:10px;background:#1a2236;box-shadow:inset 0 -4px 0 rgba(0,0,0,.45);display:grid;place-items:center;' +
+    'font-weight:600;font-size:21px;line-height:1;color:#E8F1FB;cursor:pointer;transition:transform .08s,background .12s;white-space:nowrap}' +
+    '#kbp .k span{display:block;text-align:center}#kbp .k.ex{background:#141b2c;color:#cfe0f3}' +
+    '#kbp .k.sel{background:#2b5f8c;box-shadow:inset 0 -4px 0 rgba(0,0,0,.35),0 0 14px rgba(79,179,246,.6)}' +
+    '#kbp .fc{outline:4px solid var(--blue,#4FB3F6);outline-offset:2px;transform:scale(1.06);z-index:2}' +
+    '#kbp .ms{position:absolute;right:76px;top:150px;width:272px;height:512px}#kbp .ms img{width:100%;height:100%;pointer-events:none}' +
+    '#kbp .ml{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .12s;-webkit-mask-size:100% 100%;mask-size:100% 100%;background:#4FB3F6;mix-blend-mode:screen}' +
+    '#kbp .ml.sel{opacity:.55}#kbp .ml.fcm{opacity:.85;background:#6cc6ff}' +
+    '#kbp .hs{position:absolute;cursor:pointer;border-radius:10px}#kbp .hs.fc{outline:none;transform:none}' +
+    '#kbp .mm{position:absolute;right:56px;top:690px;width:312px;display:grid;grid-template-columns:1fr 1fr;gap:10px}' +
+    '#kbp .mb{height:46px;border-radius:10px;background:#1a2236;display:grid;place-items:center;font-size:17px;font-weight:600;cursor:pointer}#kbp .mb.sel{background:#2b5f8c}' +
+    '#kbp .ft{position:absolute;left:56px;bottom:40px;display:flex;gap:14px;align-items:center}' +
+    '#kbp .fb{height:54px;min-width:140px;padding:0 24px;border-radius:12px;background:#1a2236;display:grid;place-items:center;font-size:22px;font-weight:600;cursor:pointer}' +
+    '#kbp .fb.pri{background:#2b5f8c}#kbp .hint{opacity:.55;font-size:19px;margin-left:16px}';
   document.head.appendChild(css);
   const box = el('div'); box.id = 'kbm';
   const pick = el('div'); pick.id = 'kbp';
@@ -2023,7 +2039,7 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
   function draw() {
     K.rows = rows();
     K.i = Math.max(0, Math.min(K.i, K.rows.length - 1));
-    const per = 9;
+    const per = 10;
     if (K.i < K.top) K.top = K.i;
     if (K.i >= K.top + per) K.top = K.i - per + 1;
     box.innerHTML = '<div class="kh"><b>KB &amp; M Build</b><span>' + safeTxt(K.name) + '</span></div><div class="kl"></div>' +
@@ -2033,9 +2049,9 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
       const k = K.top + j, d = el('div', 'kr' + (k === K.i ? ' fc' : ''));
       if (r.input) {
         const keys = (K.map.buttons[r.input] || []);
-        d.innerHTML = '<span class="pb">' + r.g + '</span><span class="pn">' + r.n + '</span><span class="kv">' +
+        d.innerHTML = '<span class="pg">' + r.g + '</span><span class="pn">' + r.n + '</span><span class="kv">' +
           (keys.length ? keys.map(x => '<span class="kc">' + safeTxt(label(x)) + '</span>').join('<span>+</span>') : '<span class="none">Not used</span>') + '</span>';
-      } else d.innerHTML = '<span class="pn">' + r.n + '</span><span class="kv">‹ ' + r.v() + ' ›</span>';
+      } else d.innerHTML = '<span></span><span class="pn">' + r.n + '</span><span class="kv">‹ ' + r.v() + ' ›</span>';
       d.onclick = () => { K.i = k; okRow(); };
       list.appendChild(d);
     });
@@ -2061,20 +2077,30 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
   function close() { if (K.p) { closePick(); return; } K.on = false; box.classList.remove('on'); save(); }
 
   // ---- the key picker (keyboard left, mouse right, extra keys above the keyboard) ---------
-  const U_PX = 58;
+  const U_PX = 56;
   function openPick(r) {
     K.p = { input: r.input, keys: (K.map.buttons[r.input] || []).slice(), f: 0 };
     const first = K.p.keys[0] || 'KEY_ESC';
-    pick.innerHTML = '<div class="pt">' + r.g + '  ' + r.n + '</div><div class="pc"></div><div class="kb"></div><div class="ms"><img src="kbm-mouse.png" alt=""></div><div class="mm"></div>' +
-      '<div class="ft"><span class="fb" data-a="done">Done</span><span class="fb" data-a="clear">Clear</span><span class="hint">A: add or remove a key (up to 4 pressed together)  •  B: done</span></div>';
+    pick.innerHTML = '<div class="pt"><span class="pg">' + r.g + '</span>' + r.n + '</div><div class="pc"></div><div class="kb"></div><div class="ms"><img src="kbm-mouse.png" alt=""></div><div class="mm"></div>' +
+      '<div class="ft"><span class="fb pri" data-a="done">Done</span><span class="fb" data-a="clear">Clear</span><span class="hint">A: add or remove  •  up to 4 keys pressed together  •  B: done</span></div>';
     const kb = pick.querySelector('.kb');
     KB.forEach(([n, x, y, w, h]) => {
-      const k = el('div', 'k' + (y === 0 ? ' ex' : ''), safeTxt(cap(n)));
+      // One type scale: single letters and digits large, words sized to fit their key.
+      const t = cap(n), lines = t.split('\n'), len = Math.max(...lines.map(l => [...l].length)), top = y === 0;
+      const kw = w * U_PX - 7, fs = len <= 2 && lines.length === 1 ? 21 : Math.max(12, Math.min(lines.length > 1 ? 13 : 16, Math.floor((kw - 14) / (len * 0.58))));
+      const k = el('div', 'k' + (top ? ' ex' : ''), '<span>' + lines.map(safeTxt).join('<br>') + '</span>');
+      k.style.fontSize = fs + 'px';
       k.dataset.n = n;
-      k.style.cssText = 'left:' + x * U_PX + 'px;top:' + y * U_PX + 'px;width:' + (w * U_PX - 6) + 'px;height:' + (h * U_PX - 6) + 'px';
+      k.style.cssText += ';left:' + x * U_PX + 'px;top:' + (top ? 0 : (y - 0.25) * U_PX) + 'px;width:' + (w * U_PX - 7) + 'px;height:' + ((top ? 0.85 : h) * U_PX - 7) + 'px';
       kb.appendChild(k);
     });
     const ms = pick.querySelector('.ms');
+    MOUSE.forEach(([n, x, y, w, h, m, clip]) => {
+      const l = el('div', 'ml'); l.dataset.for = n;
+      const url = 'url(kbm-mask-' + m + '.png)';
+      l.style.cssText = '-webkit-mask-image:' + url + ';mask-image:' + url + (clip ? ';clip-path:' + clip : '');
+      ms.appendChild(l);
+    });
     MOUSE.forEach(([n, x, y, w, h]) => { const s = el('div', 'hs'); s.dataset.n = n; s.title = label(n); s.style.cssText = 'left:' + x + '%;top:' + y + '%;width:' + w + '%;height:' + h + '%'; ms.appendChild(s); });
     const mm = pick.querySelector('.mm');
     MOUSE_MORE.forEach(n => { const b = el('span', 'mb', label(n)); b.dataset.n = n; mm.appendChild(b); });
@@ -2087,6 +2113,8 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
   function pDraw() {
     const it = items(), keys = K.p.keys;
     it.forEach((e, j) => { e.classList.toggle('fc', j === K.p.f); if (e.dataset.n) e.classList.toggle('sel', keys.includes(e.dataset.n)); });
+    const fcN = it[K.p.f] && it[K.p.f].dataset.n;
+    pick.querySelectorAll('.ml').forEach(l => { l.classList.toggle('sel', keys.includes(l.dataset.for)); l.classList.toggle('fcm', l.dataset.for === fcN); });
     pick.querySelector('.pc').innerHTML = keys.length ? 'Presses: ' + keys.map(x => '<span class="kc">' + safeTxt(label(x)) + '</span>').join('<span>+</span>') : '<span style="opacity:.5">Presses nothing</span>';
   }
   function pNav(dx, dy) {
