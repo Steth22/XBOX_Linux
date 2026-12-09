@@ -76,6 +76,7 @@ def cpu_has_avx2() -> bool:
 def get_shadps4_jaguar(job: Path, name: str):
     import lzma
     import urllib.request
+    job.parent.mkdir(parents=True, exist_ok=True)
     log(job, name=name, note='Getting the PS4 translator (only the first time)', pct=5, phase='download',
         total=0, done_bytes=0, speed=None, eta=None)
     SHADPS4_JAGUAR.parent.mkdir(parents=True, exist_ok=True)
@@ -904,6 +905,7 @@ def launch_ps4(tid: str):
     if not cpu_has_avx2() and not SHADPS4_JAGUAR.is_file():  # games installed before the Jaguar build
         try:
             get_shadps4_jaguar(RUN / f'launch-{tid}.json', tid)
+            (RUN / f'launch-{tid}.json').unlink(missing_ok=True)
         except OSError as e:
             subprocess.run(['notify-send', '-a', 'UraxOS', '-i', 'dialog-warning', 'This PS4 game cannot start',
                             f'Could not get the PS4 translator: {e}'], capture_output=True)
