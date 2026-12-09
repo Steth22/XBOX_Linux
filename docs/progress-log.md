@@ -287,3 +287,17 @@ bundle, last release pack, pack tools).
   double-click launches it. `.pkg` files get a clear refusal (encrypted; shadPS4 removed its PKG
   installer in 2025). No Vulkan (`urax-vulkan` = none) -> a notification instead of a crash.
 - Verify on the PS4: does shadPS4 start at all (Vulkan on the PS4 GPU), speed of a homebrew.
+
+## 2026-12-09: AI Full Control, install progress
+- Settings > Developer > AI Full Control: urax-ai.service (root, port 8767, Streamable HTTP MCP)
+  lets AI tools on the local network (Claude Code, Codex) control the device directly, no relay.
+  Bearer token (/etc/uraxos/ai.json, root:wheel 0640), private addresses only, 10 wrong tokens =
+  10 min lock, audit log /var/log/urax-ai.log, on-screen notice. Enabled with systemctl, so it
+  stays on across restarts and before sign-in. Tools: system_info, run (profile or root,
+  background), read/write/list files, screenshot (spectacle), mouse/keyboard (uinput absolute
+  pointer), apps, logs, notify, power, install_app. Verified: protocol + Claude Code "Connected".
+- Installs from Files: flatpak runs in a pty without --noninteractive so percent, MB, speed and
+  time left reach the Activity panel and the downloads list (verified on a runner, 1.18 GB).
+- Vulkan check at sign-in runs without the display (it died on X auth and said "none");
+  RADV works on the PS4 (AMD Liverpool).
+- Verify on the PS4: screenshot in Console and PC mode, uinput pointer lands on the right spot.

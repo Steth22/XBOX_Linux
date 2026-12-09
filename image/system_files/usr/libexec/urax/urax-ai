@@ -1,0 +1,680 @@
+#!/usr/bin/python3
+"""urax-ai: AI Full Control (Settings > Developer).
+
+An MCP server (Streamable HTTP, JSON responses) that AI tools on the local network connect to
+directly: Claude Code, Codex or any other MCP client. No relay, no outside server.
+
+  POST http://<this device>:8767/mcp      Authorization: Bearer <token from Settings>
+
+Runs as a system service (urax-ai.service) so it is there from boot, before anyone signs in,
+and stays on across restarts until it is turned off in Settings. Only private-network
+addresses are answered; every tool call is written to /var/log/urax-ai.log and the signed-in
+profile sees a notice while an AI is working.
+"""
+import base64
+import fcntl
+import hmac
+import ipaddress
+import json
+import os
+import pwd
+import re
+import shlex
+import struct
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+PORT = 8767
+CONFIG = Path('/etc/uraxos/ai.json')
+AUDIT = Path('/var/log/urax-ai.log')
+VERSION = '1.0'
+PROTOCOLS = ('2025-06-18', '2025-03-26', '2024-11-05')
+PRIVATE = tuple(map(ipaddress.ip_network, ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16',
+                                           '169.254.0.0/16', '127.0.0.0/8', 'fc00::/7', 'fe80::/10', '::1/128')))
+MAX_BODY = 64 * 1024 * 1024
+
+
+def token():
+    try:
+        return json.loads(CONFIG.read_text()).get('token') or ''
+    except (OSError, ValueError):
+        return ''
+
+
+def audit(peer, line):
+    try:
+        with AUDIT.open('a') as f:
+            f.write(time.strftime('%Y-%m-%d %H:%M:%S ') + peer + ' ' + line[:600].replace('\n', ' ') + '\n')
+    except OSError:
+        pass
+
+
+# ---------------------------------------------------------------- the signed-in profile
+def session():
+    """(user name, uid, environment) of the profile on the screen, or None before sign-in."""
+    try:
+        rows = json.loads(subprocess.check_output(['loginctl', 'list-sessions', '-o', 'json'], timeout=5))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        rows = []
+    best = None
+    for row in rows:
+        if row.get('seat') != 'seat0' or row.get('class', 'user') != 'user':
+            continue
+        uid = int(row.get('uid', -1))
+        if uid < 1000:
+            continue
+        if row.get('state') == 'active' or best is None:
+            best = (row.get('user'), uid)
+    if not best:
+        return None
+    name, uid = best
+    run = Path(f'/run/user/{uid}')
+    env = {'HOME': pwd.getpwuid(uid).pw_dir, 'USER': name, 'LOGNAME': name, 'XDG_RUNTIME_DIR': str(run),
+           'DBUS_SESSION_BUS_ADDRESS': f'unix:path={run}/bus', 'PATH': '/usr/local/bin:/usr/bin:/bin',
+           'LANG': os.environ.get('LANG', 'C.UTF-8')}
+    sockets = sorted(p.name for p in run.glob('wayland-*') if not p.name.endswith('.lock'))
+    if sockets:
+        env['WAYLAND_DISPLAY'] = sockets[0]
+    env['DISPLAY'] = ':0'
+    return name, uid, env
+
+
+def as_user(cmd, **kw):
+    s = session()
+    if not s:
+        raise ToolError('Nobody is signed in yet: sign in first, or use as_root')
+    name, _, env = s
+    return subprocess.run(['runuser', '-u', name, '--', 'env', '-i', *[f'{k}={v}' for k, v in env.items()], *cmd],
+                          capture_output=True, **kw)
+
+
+class ToolError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- on-screen notice
+_last_notice = {}
+
+
+def notice(peer):
+    now = time.monotonic()
+    if now - _last_notice.get(peer, -1e9) < 300:
+        return
+    _last_notice[peer] = now
+    try:
+        as_user(['notify-send', '-a', 'UraxOS', '-i', 'preferences-system-network-remote',
+                 'AI Full Control', f'An AI tool at {peer} is controlling this device. '
+                 'Turn it off in Settings > Developer.'], timeout=5)
+    except (ToolError, OSError, subprocess.SubprocessError):
+        pass
+
+
+# ---------------------------------------------------------------- virtual keyboard + pointer
+EV_SYN, EV_KEY, EV_REL, EV_ABS = 0, 1, 2, 3
+REL_HWHEEL, REL_WHEEL, ABS_X, ABS_Y = 6, 8, 0, 1
+UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_RELBIT, UI_SET_ABSBIT = 0x40045564, 0x40045565, 0x40045566, 0x40045567
+UI_DEV_SETUP, UI_ABS_SETUP, UI_DEV_CREATE = 0x405c5503, 0x401c5504, 0x5501
+EVENT = struct.Struct('llHHi')
+ABS_MAX = 32767
+BUTTONS = {'left': 0x110, 'right': 0x111, 'middle': 0x112}
+KEYS = {'esc': 1, 'minus': 12, 'equal': 13, 'backspace': 14, 'tab': 15, 'leftbrace': 26, 'rightbrace': 27,
+        'enter': 28, 'ctrl': 29, 'semicolon': 39, 'apostrophe': 40, 'grave': 41, 'shift': 42, 'backslash': 43,
+        'comma': 51, 'dot': 52, 'slash': 53, 'alt': 56, 'space': 57, 'capslock': 58, 'home': 102, 'up': 103,
+        'pageup': 104, 'left': 105, 'right': 106, 'end': 107, 'down': 108, 'pagedown': 109, 'insert': 110,
+        'delete': 111, 'mute': 113, 'volumedown': 114, 'volumeup': 115, 'pause': 119, 'meta': 125,
+        'menu': 127, 'nextsong': 163, 'playpause': 164, 'previoussong': 165, 'print': 99, 'altgr': 100}
+KEYS.update({'return': 28, 'escape': 1, 'control': 29, 'super': 125, 'win': 125, 'cmd': 125,
+             'pgup': 104, 'pgdn': 109, 'del': 111, 'ins': 110, 'prtsc': 99, 'printscreen': 99})
+KEYS.update({str(d): 2 + i for i, d in enumerate('1234567890')})
+KEYS.update({c: code for row, start in (('qwertyuiop', 16), ('asdfghjkl', 30), ('zxcvbnm', 44))
+             for code, c in enumerate(row, start)})
+KEYS.update({f'f{i}': 58 + i for i in range(1, 11)})
+KEYS.update({'f11': 87, 'f12': 88})
+KEYS.update({f'f{i}': 170 + i for i in range(13, 25)})
+PLAIN = {' ': 'space', '\n': 'enter', '\t': 'tab', '-': 'minus', '=': 'equal', '[': 'leftbrace', ']': 'rightbrace',
+         ';': 'semicolon', "'": 'apostrophe', '`': 'grave', '\\': 'backslash', ',': 'comma', '.': 'dot', '/': 'slash'}
+SHIFTED = dict(zip('!@#$%^&*()_+{}:"~|<>?', ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', 'minus', 'equal',
+                                             'leftbrace', 'rightbrace', 'semicolon', 'apostrophe', 'grave',
+                                             'backslash', 'comma', 'dot', 'slash']))
+
+
+class Input:
+    lock = threading.Lock()
+
+    def __init__(self):
+        self.fd = os.open('/dev/uinput', os.O_WRONLY | os.O_NONBLOCK)
+        for ev in (EV_KEY, EV_REL, EV_ABS):
+            fcntl.ioctl(self.fd, UI_SET_EVBIT, ev)
+        for code in sorted(set(KEYS.values()) | set(BUTTONS.values())):
+            fcntl.ioctl(self.fd, UI_SET_KEYBIT, code)
+        for rel in (REL_HWHEEL, REL_WHEEL):
+            fcntl.ioctl(self.fd, UI_SET_RELBIT, rel)
+        for axis in (ABS_X, ABS_Y):
+            fcntl.ioctl(self.fd, UI_SET_ABSBIT, axis)
+            fcntl.ioctl(self.fd, UI_ABS_SETUP, struct.pack('H2xiiiiii', axis, 0, 0, ABS_MAX, 0, 0, 0))
+        # An absolute pointer, like a virtual machine's tablet: clicks land exactly where asked.
+        fcntl.ioctl(self.fd, UI_DEV_SETUP, struct.pack('4H80sI', 0x06, 0x1d6b, 0x0105, 1, b'UraxOS AI input', 0))
+        fcntl.ioctl(self.fd, UI_DEV_CREATE)
+        time.sleep(0.6)  # let the compositor pick the new device up
+
+    def emit(self, *events):
+        data = b''.join(EVENT.pack(0, 0, t, c, v) for t, c, v in events) + EVENT.pack(0, 0, EV_SYN, 0, 0)
+        os.write(self.fd, data)
+
+    def key(self, code, down):
+        self.emit((EV_KEY, code, 1 if down else 0))
+        time.sleep(0.012)
+
+    def tap(self, codes):
+        for c in codes:
+            self.key(c, True)
+        for c in reversed(codes):
+            self.key(c, False)
+
+    def move(self, x, y):
+        w, h = screen_size()
+        ax = max(0, min(ABS_MAX, round(x * ABS_MAX / max(1, w - 1))))
+        ay = max(0, min(ABS_MAX, round(y * ABS_MAX / max(1, h - 1))))
+        self.emit((EV_ABS, ABS_X, ax), (EV_ABS, ABS_Y, ay))
+        time.sleep(0.03)
+
+
+_input = None
+
+
+def device():
+    global _input
+    if _input is None:
+        _input = Input()
+    return _input
+
+
+_screen = {'size': None}
+
+
+def screen_size():
+    if _screen['size']:
+        return _screen['size']
+    for modes in sorted(Path('/sys/class/drm').glob('card*-*/modes')):
+        try:
+            if (modes.parent / 'status').read_text().strip() == 'connected':
+                first = modes.read_text().split()[0]
+                w, h = map(int, re.match(r'(\d+)x(\d+)', first).groups())
+                _screen['size'] = (w, h)
+                return w, h
+        except (OSError, AttributeError, IndexError):
+            continue
+    return 1920, 1080
+
+
+def image_size(data):
+    if data[:8] == b'\x89PNG\r\n\x1a\n':
+        return struct.unpack('>II', data[16:24])
+    i = 2
+    while i < len(data) - 9:  # JPEG: find the frame header
+        if data[i] != 0xFF:
+            i += 1
+            continue
+        marker = data[i + 1]
+        if marker in (0xC0, 0xC1, 0xC2):
+            h, w = struct.unpack('>HH', data[i + 5:i + 9])
+            return w, h
+        i += 2 + struct.unpack('>H', data[i + 2:i + 4])[0]
+    return None
+
+
+# ---------------------------------------------------------------- tools
+def clip(text, limit=60000):
+    text = text if isinstance(text, str) else text.decode('utf-8', 'replace')
+    return text if len(text) <= limit else text[:limit // 2] + f'\n…[{len(text) - limit} characters cut]…\n' + text[-limit // 2:]
+
+
+def t_system_info(a):
+    s = session()
+    def read(p):
+        try:
+            return Path(p).read_text().strip()
+        except OSError:
+            return ''
+    osr = dict(re.findall(r'^(\w+)="?([^"\n]*)"?', read('/etc/os-release'), re.M))
+    out = subprocess.run(['sh', '-c', 'uptime; free -h; df -h / /home 2>/dev/null; hostname -I; '
+                          'ip -4 -br address show up | grep -v "^lo"'], capture_output=True, text=True, timeout=10).stdout
+    vk = read(f'/run/user/{s[1]}/urax-vulkan') if s else ''
+    return (f"System: {osr.get('PRETTY_NAME', 'UraxOS')}\nPlatform: {read('/etc/uraxos/platform') or 'pc'}\n"
+            f"Kernel: {os.uname().release}\nSigned in: {s[0] if s else 'nobody (sign-in screen)'}\n"
+            f"Mode: {read(f'/run/user/{s[1]}/urax-session-mode') if s else ''}\nVulkan: {vk or 'not checked'}\n"
+            f"Screen: {'x'.join(map(str, screen_size()))}\n\n{out}")
+
+
+def t_run(a):
+    cmd = str(a.get('command') or '')
+    if not cmd.strip():
+        raise ToolError('command is empty')
+    timeout = max(1, min(int(a.get('timeout') or 120), 3600))
+    cwd = a.get('cwd') or None
+    root = bool(a.get('as_root'))
+    if a.get('background'):
+        log = f'/tmp/urax-ai-{int(time.time() * 1000)}.log'
+        wrapped = f'nohup bash -lc {shlex.quote(cmd)} > {log} 2>&1 & echo $!'
+        r = (subprocess.run(['bash', '-c', wrapped], capture_output=True, text=True, cwd=cwd, timeout=20) if root
+             else as_user(['bash', '-c', (f'cd {shlex.quote(cwd)} && ' if cwd else '') + wrapped], text=True, timeout=20))
+        return f'Started in the background, pid {r.stdout.strip()}. Output: {log} (read it with read_file).'
+    try:
+        if root:
+            r = subprocess.run(['bash', '-lc', cmd], capture_output=True, cwd=cwd, timeout=timeout, stdin=subprocess.DEVNULL)
+        else:
+            r = as_user(['bash', '-lc', (f'cd {shlex.quote(cwd)} && ' if cwd else '') + cmd], timeout=timeout, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired as e:
+        return f'Timed out after {timeout} s (use background for long jobs).\n' + clip(e.stdout or b'') + clip(e.stderr or b'')
+    out = clip(r.stdout)
+    err = clip(r.stderr, 20000)
+    return f'exit code {r.returncode}\n' + (out if out else '') + (f'\n[stderr]\n{err}' if err.strip() else '')
+
+
+def t_read_file(a):
+    p = Path(str(a.get('path') or ''))
+    if not p.is_absolute():
+        raise ToolError('path must be absolute')
+    if p.is_dir():
+        return t_list_dir({'path': str(p)})
+    offset = max(0, int(a.get('offset') or 0))
+    limit = max(1, min(int(a.get('max_bytes') or 200000), 20 * 1024 * 1024))
+    with p.open('rb') as f:
+        f.seek(offset)
+        data = f.read(limit)
+    size = p.stat().st_size
+    if a.get('base64'):
+        return json.dumps({'size': size, 'offset': offset, 'bytes': len(data), 'base64': base64.b64encode(data).decode()})
+    try:
+        text = data.decode('utf-8')
+    except UnicodeDecodeError:
+        return f'Binary file ({size} bytes). Read it again with base64: true.'
+    more = f'\n…[{size - offset - len(data)} more bytes, continue with offset {offset + len(data)}]' if offset + len(data) < size else ''
+    return text + more
+
+
+def t_write_file(a):
+    p = Path(str(a.get('path') or ''))
+    if not p.is_absolute():
+        raise ToolError('path must be absolute')
+    content = a.get('content') or ''
+    data = base64.b64decode(content) if a.get('base64') else content.encode('utf-8')
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with p.open('ab' if a.get('append') else 'wb') as f:
+        f.write(data)
+    if a.get('executable'):
+        p.chmod(p.stat().st_mode | 0o111)
+    s = session()
+    home = Path(pwd.getpwuid(s[1]).pw_dir) if s else None
+    if home and (home == p or home in p.parents):  # files in the profile's home stay the profile's
+        for q in [p] + [x for x in p.parents if home in x.parents]:
+            os.chown(q, s[1], pwd.getpwuid(s[1]).pw_gid)
+    return f'Wrote {len(data)} bytes to {p}'
+
+
+def t_list_dir(a):
+    p = Path(str(a.get('path') or '/'))
+    rows = []
+    for e in sorted(p.iterdir(), key=lambda e: (not e.is_dir(), e.name.lower()))[:2000]:
+        try:
+            st = e.lstat()
+            kind = 'link' if e.is_symlink() else 'dir' if e.is_dir() else 'file'
+            rows.append(f'{kind:4} {st.st_size:>12} {time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime))} {e.name}')
+        except OSError:
+            rows.append(f'?    {e.name}')
+    return f'{p} ({len(rows)} entries)\n' + '\n'.join(rows)
+
+
+def t_screenshot(a):
+    s = session()
+    if not s:
+        raise ToolError('Nobody is signed in yet, so there is no screen to capture')
+    out = Path(f'/run/user/{s[1]}/urax-ai-shot.jpg')
+    out.unlink(missing_ok=True)
+    r = as_user(['spectacle', '-b', '-n', '-f', '-o', str(out)], timeout=25)
+    for _ in range(40):
+        if out.exists() and out.stat().st_size > 0:
+            break
+        time.sleep(0.1)
+    if not out.exists():
+        raise ToolError('Could not capture the screen: ' + (r.stderr or b'').decode('utf-8', 'replace')[-300:])
+    time.sleep(0.2)
+    data = out.read_bytes()
+    out.unlink(missing_ok=True)
+    size = image_size(data)
+    if size:
+        _screen['size'] = size
+    return [{'type': 'image', 'data': base64.b64encode(data).decode(), 'mimeType': 'image/jpeg'},
+            {'type': 'text', 'text': f'Screen {size[0]}x{size[1]} pixels; use these coordinates with mouse.' if size else 'Screen captured'}]
+
+
+def t_mouse(a):
+    action = a.get('action') or 'click'
+    dev = device()
+    with Input.lock:
+        if a.get('x') is not None and a.get('y') is not None:
+            dev.move(float(a['x']), float(a['y']))
+        if action in ('click', 'double_click', 'down', 'up'):
+            code = BUTTONS.get(a.get('button') or 'left')
+            if code is None:
+                raise ToolError('button: left, right or middle')
+            if action == 'down':
+                dev.key(code, True)
+            elif action == 'up':
+                dev.key(code, False)
+            else:
+                for _ in range(2 if action == 'double_click' else 1):
+                    dev.key(code, True)
+                    time.sleep(0.04)
+                    dev.key(code, False)
+                    time.sleep(0.08)
+        elif action == 'drag':
+            dev.key(BUTTONS['left'], True)
+            time.sleep(0.1)
+            dev.move(float(a['to_x']), float(a['to_y']))
+            time.sleep(0.1)
+            dev.key(BUTTONS['left'], False)
+        elif action == 'scroll':
+            for axis, n in ((REL_WHEEL, -int(a.get('dy') or 0)), (REL_HWHEEL, int(a.get('dx') or 0))):
+                for _ in range(min(abs(n), 50)):
+                    dev.emit((EV_REL, axis, 1 if n > 0 else -1))
+                    time.sleep(0.02)
+        elif action != 'move':
+            raise ToolError('action: click, double_click, move, drag, scroll, down or up')
+    return 'done'
+
+
+def t_keyboard(a):
+    dev = device()
+    with Input.lock:
+        if a.get('keys'):
+            for combo in str(a['keys']).split():
+                codes = []
+                for part in combo.lower().split('+'):
+                    if part not in KEYS:
+                        raise ToolError(f'Unknown key "{part}". Examples: ctrl+c, alt+tab, enter, f5, super')
+                    codes.append(KEYS[part])
+                dev.tap(codes)
+                time.sleep(0.03)
+        text = a.get('text')
+        if text:
+            if any(ord(ch) > 126 for ch in text):  # beyond a US keyboard: paste it
+                s = session()
+                if not s:
+                    raise ToolError('Sign in first to type this text')
+                as_user(['wl-copy', '--', text], timeout=5)
+                dev.tap([KEYS['ctrl'], KEYS['v']])
+                return 'pasted'
+            for ch in text:
+                if ch in PLAIN:
+                    dev.tap([KEYS[PLAIN[ch]]])
+                elif ch in SHIFTED:
+                    dev.tap([KEYS['shift'], KEYS[SHIFTED[ch]]])
+                elif ch.isupper():
+                    dev.tap([KEYS['shift'], KEYS[ch.lower()]])
+                elif ch.lower() in KEYS:
+                    dev.tap([KEYS[ch]])
+    return 'done'
+
+
+def desktop_entries():
+    s = session()
+    dirs = ['/usr/share/applications', '/var/lib/flatpak/exports/share/applications']
+    if s:
+        home = pwd.getpwuid(s[1]).pw_dir
+        dirs += [f'{home}/.local/share/applications', f'{home}/.local/share/flatpak/exports/share/applications']
+    apps = {}
+    for d in dirs:
+        for f in Path(d).glob('*.desktop'):
+            try:
+                text = f.read_text(errors='replace')
+            except OSError:
+                continue
+            main = text.split('\n[', 1)[0]
+            if re.search(r'^(NoDisplay|Hidden)=true', main, re.M):
+                continue
+            name = re.search(r'^Name=(.+)$', main, re.M)
+            apps[f.stem] = (name.group(1).strip() if name else f.stem, str(f))
+    return apps
+
+
+def t_apps(a):
+    action = a.get('action') or 'list'
+    apps = desktop_entries()
+    if action == 'list':
+        return '\n'.join(f'{i}\t{n}' for i, (n, _) in sorted(apps.items(), key=lambda x: x[1][0].lower()))
+    want = str(a.get('app') or '').strip()
+    hit = apps.get(want) or next((v for k, v in apps.items() if v[0].lower() == want.lower()), None) \
+        or next((v for k, v in apps.items() if want.lower() in v[0].lower() or want.lower() in k.lower()), None)
+    if action == 'launch':
+        if not hit:
+            raise ToolError(f'No app called "{want}". Use apps with action list.')
+        as_user(['bash', '-c', f'setsid gio launch {shlex.quote(hit[1])} >/dev/null 2>&1 &'], timeout=10)
+        return f'Opening {hit[0]}'
+    if action == 'close':
+        name = want or (hit[0] if hit else '')
+        r = as_user(['pkill', '-f', '-i', name], timeout=10)
+        return f'Closed processes matching "{name}"' if r.returncode == 0 else f'Nothing matching "{name}" was running'
+    raise ToolError('action: list, launch or close')
+
+
+def t_logs(a):
+    lines = max(1, min(int(a.get('lines') or 200), 5000))
+    cmd = ['journalctl', '--no-pager', '-n', str(lines)]
+    if a.get('unit'):
+        cmd += ['-u', str(a['unit'])]
+    if a.get('since'):
+        cmd += ['--since', str(a['since'])]
+    else:
+        cmd += ['-b']
+    if a.get('grep'):
+        cmd += ['-g', str(a['grep'])]
+    if a.get('priority'):
+        cmd += ['-p', str(a['priority'])]
+    return clip(subprocess.run(cmd, capture_output=True, text=True, timeout=30).stdout or 'No entries.')
+
+
+def t_notify(a):
+    as_user(['notify-send', '-a', 'UraxOS', str(a.get('title') or 'AI'), str(a.get('message') or '')], timeout=5)
+    return 'shown'
+
+
+def t_power(a):
+    action = a.get('action')
+    if action == 'restart_session':
+        s = session()
+        if not s:
+            raise ToolError('Nobody is signed in')
+        subprocess.run(['loginctl', 'terminate-user', s[0]], timeout=10)
+        return 'Session restarted'
+    if action not in ('reboot', 'poweroff'):
+        raise ToolError('action: reboot, poweroff or restart_session')
+    threading.Timer(2, lambda: subprocess.run(['systemctl', action])).start()
+    return f'{action} in 2 seconds. AI Full Control comes back on by itself after a reboot.'
+
+
+def t_install_app(a):
+    app = str(a.get('flathub_id') or '')
+    if not re.fullmatch(r'[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+){2,}', app):
+        raise ToolError('flathub_id like org.videolan.VLC')
+    action = a.get('action') or 'install'
+    cmd = ['flatpak', 'uninstall' if action == 'remove' else 'install', '--system', '--assumeyes', *(['flathub'] if action != 'remove' else []), app]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=7200, stdin=subprocess.DEVNULL)
+    return f'exit code {r.returncode}\n' + clip(r.stdout[-6000:] + r.stderr[-3000:])
+
+
+def obj(props, required=()):
+    return {'type': 'object', 'properties': props, 'required': list(required)}
+
+
+S, I, B, N = {'type': 'string'}, {'type': 'integer'}, {'type': 'boolean'}, {'type': 'number'}
+TOOLS = {
+    'system_info': (t_system_info, 'What this device is and its state: system, PS4 or PC, who is signed in, Console or PC mode, Vulkan, screen size, memory, disk, network.', obj({})),
+    'run': (t_run, 'Run a shell command (bash). By default as the signed-in profile, inside its session (apps, D-Bus, Wayland). as_root runs it as root. background starts it detached and returns the pid and an output file.',
+            obj({'command': S, 'as_root': B, 'timeout': {**I, 'description': 'seconds, default 120, max 3600'}, 'cwd': S, 'background': B}, ['command'])),
+    'read_file': (t_read_file, 'Read a file (text, or base64 for binary). Large files: use offset and max_bytes. A folder gives its listing.',
+                  obj({'path': S, 'offset': I, 'max_bytes': I, 'base64': B}, ['path'])),
+    'write_file': (t_write_file, 'Create or replace a file (or append). base64 for binary content. Folders are made as needed; files in the profile home keep the profile as owner.',
+                   obj({'path': S, 'content': S, 'base64': B, 'append': B, 'executable': B}, ['path', 'content'])),
+    'list_dir': (t_list_dir, 'List a folder: kind, size, date, name.', obj({'path': S}, ['path'])),
+    'screenshot': (t_screenshot, 'Capture the whole screen as an image. Its pixel coordinates are the ones mouse uses.', obj({})),
+    'mouse': (t_mouse, 'Pointer: click, double_click, move, drag (x,y to to_x,to_y), scroll (dx, dy in steps; dy>0 scrolls down), down, up. Coordinates are screenshot pixels.',
+              obj({'action': {'type': 'string', 'enum': ['click', 'double_click', 'move', 'drag', 'scroll', 'down', 'up']},
+                   'x': N, 'y': N, 'to_x': N, 'to_y': N, 'dx': I, 'dy': I,
+                   'button': {'type': 'string', 'enum': ['left', 'right', 'middle']}}, ['action'])),
+    'keyboard': (t_keyboard, 'Press keys and/or type text. keys: space-separated combos like "ctrl+c", "alt+tab", "enter", "super", "f11". text: typed as is (non-English text is pasted).',
+                 obj({'keys': S, 'text': S})),
+    'apps': (t_apps, 'Installed apps: list them, launch one by name or id, or close one.',
+             obj({'action': {'type': 'string', 'enum': ['list', 'launch', 'close']}, 'app': S}, ['action'])),
+    'logs': (t_logs, 'System log (journal) of this boot: filter by unit, text (grep), priority (err, warning) or since ("10 min ago").',
+             obj({'unit': S, 'lines': I, 'grep': S, 'priority': S, 'since': S})),
+    'notify': (t_notify, 'Show a notification on the device screen.', obj({'title': S, 'message': S}, ['message'])),
+    'power': (t_power, 'reboot, poweroff, or restart_session (sign the profile out and back to the sign-in screen).',
+              obj({'action': {'type': 'string', 'enum': ['reboot', 'poweroff', 'restart_session']}}, ['action'])),
+    'install_app': (t_install_app, 'Install (or remove) an app from Flathub for everyone on this device.',
+                    obj({'flathub_id': S, 'action': {'type': 'string', 'enum': ['install', 'remove']}}, ['flathub_id'])),
+}
+INSTRUCTIONS = ('This is a UraxOS device (a console-style Linux on a PS4 or a PC; KDE Plasma/KWin on Wayland, Fedora based, '
+                'immutable /usr). You have full control. Start with system_info. Use screenshot before mouse clicks. '
+                'Prefer run for anything a command can do. The owner sees a notice on screen while you work.')
+
+
+# ---------------------------------------------------------------- MCP over HTTP
+_fails = {}
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+    server_version = 'urax-ai/' + VERSION
+
+    def log_message(self, *args):
+        pass
+
+    def reply(self, code, body=None, headers=()):
+        data = b'' if body is None else json.dumps(body).encode()
+        self.send_response(code)
+        if body is not None:
+            self.send_header('Content-Type', 'application/json')
+        for k, v in headers:
+            self.send_header(k, v)
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def allowed(self):
+        peer = self.client_address[0].removeprefix('::ffff:')
+        if not any(ipaddress.ip_address(peer) in net for net in PRIVATE):
+            self.reply(403, {'error': 'Local network only'})
+            return None
+        fails = [t for t in _fails.get(peer, []) if time.monotonic() - t < 600]
+        _fails[peer] = fails
+        if len(fails) >= 10:
+            self.reply(429, {'error': 'Too many wrong tokens. Wait 10 minutes.'})
+            return None
+        want = token()
+        got = (self.headers.get('Authorization') or '').removeprefix('Bearer ').strip()
+        if not want or not hmac.compare_digest(got.encode(), want.encode()):
+            fails.append(time.monotonic())
+            self.reply(401, {'error': 'Wrong or missing token (Settings > Developer > AI Full Control)'},
+                       headers=[('WWW-Authenticate', 'Bearer')])
+            return None
+        return peer
+
+    def do_GET(self):
+        if self.path.split('?')[0] == '/':
+            self.reply(200, {'name': 'UraxOS AI Full Control', 'mcp': '/mcp'})
+        else:
+            self.reply(405, None, headers=[('Allow', 'POST')])
+
+    def do_DELETE(self):
+        self.reply(405, None, headers=[('Allow', 'POST')])
+
+    def do_POST(self):
+        if self.path.split('?')[0] != '/mcp':
+            self.reply(404, {'error': 'Use /mcp'})
+            return
+        peer = self.allowed()
+        if not peer:
+            return
+        size = int(self.headers.get('Content-Length') or 0)
+        if size > MAX_BODY:
+            self.reply(413, {'error': 'Too large'})
+            return
+        try:
+            msg = json.loads(self.rfile.read(size) or b'null')
+        except ValueError:
+            self.reply(400, {'jsonrpc': '2.0', 'id': None, 'error': {'code': -32700, 'message': 'Parse error'}})
+            return
+        batch = isinstance(msg, list)
+        answers = [a for a in (self.handle_one(m, peer) for m in (msg if batch else [msg])) if a is not None]
+        if not answers:
+            self.reply(202, None)
+        else:
+            self.reply(200, answers if batch else answers[0], headers=[('Mcp-Session-Id', 'urax')])
+
+    def handle_one(self, m, peer):
+        if not isinstance(m, dict) or 'method' not in m:
+            return None  # a response or junk: nothing to answer
+        mid, method, params = m.get('id'), m['method'], m.get('params') or {}
+        if mid is None:
+            return None  # notification
+        ok = lambda result: {'jsonrpc': '2.0', 'id': mid, 'result': result}
+        if method == 'initialize':
+            asked = params.get('protocolVersion')
+            audit(peer, f'connected: {json.dumps(params.get("clientInfo", {}))}')
+            notice(peer)
+            return ok({'protocolVersion': asked if asked in PROTOCOLS else PROTOCOLS[0],
+                       'capabilities': {'tools': {'listChanged': False}},
+                       'serverInfo': {'name': 'uraxos', 'title': 'UraxOS AI Full Control', 'version': VERSION},
+                       'instructions': INSTRUCTIONS})
+        if method == 'ping':
+            return ok({})
+        if method == 'tools/list':
+            return ok({'tools': [{'name': n, 'description': d, 'inputSchema': s} for n, (_, d, s) in TOOLS.items()]})
+        if method == 'tools/call':
+            name, args = params.get('name'), params.get('arguments') or {}
+            if name not in TOOLS:
+                return {'jsonrpc': '2.0', 'id': mid, 'error': {'code': -32602, 'message': f'Unknown tool {name}'}}
+            audit(peer, f'{name} {json.dumps(args)[:500]}')
+            notice(peer)
+            try:
+                out = TOOLS[name][0](args)
+                content = out if isinstance(out, list) else [{'type': 'text', 'text': str(out)}]
+                return ok({'content': content, 'isError': False})
+            except Exception as e:  # every failure goes back to the AI as text, never a dead connection
+                return ok({'content': [{'type': 'text', 'text': f'{type(e).__name__}: {e}'}], 'isError': True})
+        return {'jsonrpc': '2.0', 'id': mid, 'error': {'code': -32601, 'message': f'Method not found: {method}'}}
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def firewall(on):
+    if subprocess.run(['systemctl', 'is-active', '--quiet', 'firewalld']).returncode:
+        return
+    for net in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16'):
+        rule = f'rule family="ipv4" source address="{net}" port port="{PORT}" protocol="tcp" accept'
+        subprocess.run(['firewall-cmd', '--add-rich-rule' if on else '--remove-rich-rule', rule],
+                       capture_output=True, timeout=10)
+
+
+def main():
+    if '--firewall-off' in sys.argv:
+        firewall(False)
+        return
+    if not token():
+        sys.exit('No token: turn AI Full Control on in Settings > Developer')
+    firewall(True)
+    srv = Server(('0.0.0.0', PORT), Handler)
+    print(f'urax-ai listening on port {PORT}', flush=True)
+    srv.serve_forever()
+
+
+if __name__ == '__main__':
+    main()

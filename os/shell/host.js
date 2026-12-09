@@ -1537,6 +1537,19 @@
   let remoteAccess = {};
   let remoteBusy = false;
   dev2('remote-status').then(reply => { if (reply.ok) { remoteAccess = reply.result || {}; redraw(); } });
+  // AI Full Control: AI tools on the local network (Claude Code, Codex) connect straight to
+  // this device (svc/devtools -> urax-ai.service). It stays on across restarts until turned off.
+  let AI = null;
+  const loadAi = () => dev2('ai-status').then(r => { if (r.ok) { AI = r.result; redraw(); } });
+  loadAi();
+  async function setAi(on) {
+    const r = await dev2('ai-set', { on });
+    if (r.ok) { AI = r.result; toast('AI Full Control ' + (on ? 'on' : 'off')); }
+    else toast(r.error || 'Could not change AI Full Control');
+    redraw();
+    if (on) setTimeout(loadAi, 4000);
+  }
+  const aiCopy = (what, label) => dev2('ai-copy', { what }).then(r => toast(r.ok ? label + ' copied' : (r.error || 'Could not copy')));
   async function setRemoteAccess(feature, on) {
     if (remoteBusy) return;
     remoteBusy = true;
@@ -1554,7 +1567,7 @@
   watch('sshOn', v => dev2('ssh-set', { on: v }).then(r => { if (!r.ok) { toast(r.error); put({ sshOn: !v }); } else toast('SSH ' + (v ? 'on' : 'off')); }));
   watch('rdpOn', v => dev2('rdp-set', { on: v }).then(r => { if (!r.ok) { toast(r.error); put({ rdpOn: !v }); } else toast('Remote desktop ' + (v ? 'on' : 'off')); }));
   SC.splice(SC.indexOf(cat('About')), 0, {
-    n: 'Developer', d: 'SSH, remote desktop, Linux containers and logs',
+    n: 'Developer', d: 'SSH, remote desktop, AI Full Control, Linux containers and logs',
     i: '<path d="M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/>',
     r: () => {
       if (!DEV) return [inf('Developer', 'Reading…')];
@@ -1567,6 +1580,22 @@
       }
       rows.push(tg('Log live', null, () => !!remoteAccess.logs?.on, on => setRemoteAccess('logs', on)));
       if (remoteAccess.logs?.on) rows.push(inf('Log live address', 'http://' + remoteAccess.logs.address + ':' + remoteAccess.logs.port));
+      rows.push(hd('AI Full Control'));
+      rows.push(tg('AI Full Control', null, () => !!AI?.on, on => {
+        if (!on) { setAi(false); return; }
+        dgOpen({ t: 'Turn on AI Full Control?', x: 'AI tools on your local network (Claude Code, Codex) that have the token get full control of this device: commands as administrator, files, screen, mouse and keyboard. It stays on after restarts until you turn it off here.',
+          btns: [{ t: 'Turn on', f() { dgClose(); setAi(true); } }, { t: 'Cancel', dn: 1, f() { dgClose(); redraw(); } }] });
+      }));
+      if (AI?.on) {
+        rows.push(inf('Status', AI.running ? 'Running • stays on after restarts' : 'Starting…'),
+                  inf('Address', 'http://' + (AI.ip || '?') + ':' + AI.port + '/mcp'),
+                  ac('Copy command for Claude Code', () => aiCopy('claude', 'Claude Code command')),
+                  ac('Copy settings for Codex (config.toml)', () => aiCopy('codex', 'Codex settings')),
+                  ac('Copy token', () => aiCopy('token', 'Token')),
+                  ac('New token', () => dgOpen({ t: 'Make a new token?', x: 'AI tools set up with the old token stop working until you set them up again.',
+                    btns: [{ t: 'New token', f() { dgClose(); dev2('ai-new-token').then(r => { if (r.ok) { AI = r.result; toast('New token made'); redraw(); } else toast(r.error); }); } },
+                           { t: 'Cancel', dn: 1, f() { dgClose(); } }] })));
+      }
       rows.push(hd('Linux containers (Distrobox)'));
       DEV.boxes.forEach(b => rows.push(ac(b.n + ' • ' + b.status, () => dev2('box-enter', { name: b.n }))));
       rows.push(ac('New container', () => dgOpen({ t: 'New Linux container', x: 'Runs another Linux inside UraxOS, with its own apps.', list: true,

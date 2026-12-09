@@ -8,6 +8,10 @@ Ops:
   box-create {distro}      a Distrobox container (ubuntu | arch | debian | fedora)
   box-enter {name}         open a terminal inside it
   logs {unit?}             last lines of the system log (or one UraxOS service)
+  ai-status                AI Full Control: on?, address, token (administrators only)
+  ai-set {on}              turn it on (stays on across restarts) or off (administrator)
+  ai-new-token             replace the token: connected AI tools must be set up again
+  ai-copy {what}           copy the Claude Code command, the Codex settings or the token
 """
 import json
 import re
@@ -62,6 +66,46 @@ def remote_set(feature, enabled):
     return result
 
 
+AI_CONF = '/etc/uraxos/ai.json'
+AI_PORT = 8767
+
+
+def ai_status():
+    on = sh('systemctl', 'is-enabled', '--quiet', 'urax-ai.service')[0] == 0
+    running = active('urax-ai.service')
+    try:
+        with open(AI_CONF) as f:
+            token = json.load(f).get('token', '')
+    except (OSError, ValueError):
+        token = ''
+    ips = [ip for ip in addresses() if re.match(r'^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\.', ip)]
+    return {'on': on, 'running': running, 'token': token, 'ip': ips[0] if ips else '', 'port': AI_PORT}
+
+
+def ai_root(action):
+    code, output = sh('pkexec', '/usr/libexec/urax/urax-ps4-update', action, timeout=120)
+    if code:
+        try:
+            error = json.loads(output).get('error')
+        except ValueError:
+            error = None
+        return {'ok': False, 'error': error or 'An administrator is required'}
+    return {'ok': True, 'result': ai_status()}
+
+
+def ai_setup(what):
+    st = ai_status()
+    url = f"http://{st['ip'] or '<device address>'}:{AI_PORT}/mcp"
+    if what == 'claude':
+        return f"claude mcp add --scope user --transport http uraxos {url} --header \"Authorization: Bearer {st['token']}\""
+    if what == 'codex':
+        token = st['token']
+        return ('[mcp_servers.uraxos]\n'
+                f'url = "{url}"\n'
+                f'http_headers = {{ "Authorization" = "Bearer {token}" }}\n')
+    return st['token']
+
+
 def main():
     r = json.load(sys.stdin)
     op = r.get('op')
@@ -72,6 +116,16 @@ def main():
         out = notify_request({'op': 'developer-status'})
     elif op == 'remote-set':
         out = remote_set(r.get('feature'), r.get('on') is True)
+    elif op == 'ai-status':
+        out = {'ok': True, 'result': ai_status()}
+    elif op == 'ai-set':
+        out = ai_root('ai-enable' if r.get('on') is True else 'ai-disable')
+    elif op == 'ai-new-token':
+        out = ai_root('ai-new-token')
+    elif op == 'ai-copy':
+        text = ai_setup(r.get('what'))
+        p = subprocess.run(['wl-copy'], input=text, text=True, capture_output=True, timeout=5)
+        out = {'ok': p.returncode == 0, 'result': text, 'error': None if p.returncode == 0 else 'Could not copy'}
     elif op == 'ssh-set':
         code, _ = sh('systemctl', 'enable' if r.get('on') else 'disable', '--now', 'sshd.service')
         out = {'ok': code == 0, 'error': None if code == 0 else 'Only the administrator profile can change this'}

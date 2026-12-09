@@ -477,6 +477,36 @@ def control_first_app(action, app):
     return {}
 
 
+def ai_control(action):
+    """AI Full Control: a system service that stays on across restarts until turned off."""
+    import grp
+    import secrets
+    conf = Path('/etc/uraxos/ai.json')
+    if action == 'ai-disable':
+        subprocess.run(['systemctl', 'disable', '--now', 'urax-ai.service'], capture_output=True, timeout=30)
+        return {'on': False}
+    try:
+        tok = json.loads(conf.read_text()).get('token') if action == 'ai-enable' else None
+    except (OSError, ValueError):
+        tok = None
+    if not tok:
+        tok = 'urax-' + secrets.token_urlsafe(32)
+        conf.parent.mkdir(parents=True, exist_ok=True)
+        tmp = conf.with_suffix('.tmp')
+        tmp.write_text(json.dumps({'token': tok}))
+        # Readable by administrators (wheel) so Settings can show it; nobody else.
+        try:
+            os.chown(tmp, 0, grp.getgrnam('wheel').gr_gid)
+        except KeyError:
+            pass
+        tmp.chmod(0o640)
+        os.replace(tmp, conf)
+    subprocess.run(['systemctl', 'daemon-reload'], capture_output=True, timeout=60)  # a quick pack may have just added the unit
+    subprocess.run(['systemctl', 'enable', 'urax-ai.service'], capture_output=True, timeout=30)
+    subprocess.run(['systemctl', 'restart', 'urax-ai.service'], capture_output=True, timeout=30)
+    return {'on': True}
+
+
 def main(action, argument=None):
     if (ROOT / 'etc/uraxos/platform').read_text().strip() != 'ps4':
         raise ValueError('This updater works on the PS4 version of UraxOS')
@@ -521,6 +551,10 @@ def main(action, argument=None):
 
         firewall_access(*firewall_actions[action])
         return {}
+    if action in ('ai-enable', 'ai-disable', 'ai-new-token'):
+        if os.geteuid() != 0:
+            raise PermissionError('Use an administrator account')
+        return ai_control(action)
     if action in CONTROLS:
         if os.geteuid() != 0:
             raise PermissionError('Use an administrator account')
