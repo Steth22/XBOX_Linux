@@ -25,8 +25,11 @@ d3d=Auto
 run_game() {
   local start rc
   start=$(date +%s)
+  # KB & M Build: this game's controller-to-keyboard mapping while it runs.
+  [ -n "$APPID" ] && /usr/libexec/urax/urax-padmap --activate "$APPID" 2>/dev/null
   "$@"
   rc=$?
+  [ -n "$APPID" ] && /usr/libexec/urax/urax-padmap --deactivate "$APPID" 2>/dev/null
   if [ "$rc" -ne 0 ] && [ -n "${STEAM_COMPAT_DATA_PATH:-}" ] && [ $(( $(date +%s) - start )) -lt 20 ]; then
     local log="$HOME/.local/state/uraxos/games.log" tip
     mkdir -p "${log%/*}"

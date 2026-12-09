@@ -111,7 +111,7 @@ semodule -i /usr/share/uraxos/selinux/uraxos.cil || echo "::warning::uraxos SELi
 gtk-update-icon-cache -f -t /usr/share/icons/hicolor 2>/dev/null || true
 chmod 755 /usr/bin/urax-shell-ctl /usr/libexec/urax/urax-clipd
 systemctl --global enable urax-clipd.service urax-netusage.timer urax-guide.service
-chmod 755 /usr/libexec/urax/urax-guide
+chmod 755 /usr/libexec/urax/urax-guide /usr/libexec/urax/urax-padmap /usr/libexec/urax/svc/padmap
 
 # Built-in apps come from Flathub on first boot (see /usr/share/uraxos/apps.list).
 chmod 755 /usr/libexec/urax/urax-first-apps /usr/libexec/urax/urax-greeter-session

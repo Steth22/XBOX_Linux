@@ -141,6 +141,11 @@ pkill -u "$(id -u)" -f '^/usr/bin/python3 /usr/libexec/urax/urax-desk-watch' 2>/
 # Memory watch for this profile (one per profile, also across sign-ins).
 pkill -u "$(id -u)" -f '^/usr/bin/python3 /usr/libexec/urax/urax-memguard' 2>/dev/null
 [ -x /usr/libexec/urax/urax-memguard ] && setsid /usr/libexec/urax/urax-memguard >/dev/null 2>&1 < /dev/null &
+# Controller as keyboard and mouse (KB & M Build) and the controller touchpad as a mouse.
+pkill -u "$(id -u)" -f '^/usr/bin/python3 /usr/libexec/urax/urax-padmap' 2>/dev/null
+echo '{"op":"session-start"}' | /usr/libexec/urax/svc/padmap >/dev/null 2>&1
+[ -x /usr/libexec/urax/urax-padmap ] && setsid /usr/libexec/urax/urax-padmap >/dev/null 2>&1 < /dev/null &
+( sleep 15; echo '{"op":"session-start"}' | /usr/libexec/urax/svc/padmap >/dev/null 2>&1 ) &
 # Every sign-in starts with no ConsoleScreen leftovers (an older saved window rule made every
 # app open full screen, PC Mode included).
 ( sleep 8; echo '{"op":"console-apps","on":false}' | /usr/libexec/urax/svc/session >/dev/null 2>&1 ) &

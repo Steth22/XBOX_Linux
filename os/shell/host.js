@@ -1905,3 +1905,308 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
     return _restWake.apply(this, arguments);
   };
 })();
+
+// KB & M Build: the controller as a keyboard and mouse for a game (svc/padmap + urax-padmap),
+// in the Quick Menu (the app in front) and in Game settings. One controller button can press
+// several keys at once. Also: Accessibility in the Quick Menu (the controller's touchpad as a
+// mouse, controller as mouse in PC Mode, text size, contrast, motion), and the keyboard and
+// mouse in Console Mode (wheel scrolls, right-click / mouse Back / Backspace go back).
+(function () {
+  const U = window.urax;
+  if (!U || U.mode() !== 'console' || typeof QRALL === 'undefined') return;
+  const pm = (op, x) => U.svc('padmap', Object.assign({ op }, x || {}));
+  const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+  const gidOf = it => String(it && (it.sid || it.key || it.n) || 'default');
+
+  // Console Mode on screen: the controller belongs to the page, not to a game's mapping.
+  const hold = () => pm('hold', { on: !document.hidden }).catch(() => {});
+  document.addEventListener('visibilitychange', hold);
+  setTimeout(hold, 4000);
+
+  // ---- names and the keyboard ------------------------------------------------------------
+  const INPUTS = [['cross', '✕', 'Cross'], ['circle', '○', 'Circle'], ['square', '□', 'Square'], ['triangle', '△', 'Triangle'],
+    ['l1', 'L1', 'L1'], ['r1', 'R1', 'R1'], ['l2', 'L2', 'L2'], ['r2', 'R2', 'R2'], ['l3', 'L3', 'Left stick press'], ['r3', 'R3', 'Right stick press'],
+    ['up', '↑', 'D-pad up'], ['down', '↓', 'D-pad down'], ['left', '←', 'D-pad left'], ['right', '→', 'D-pad right'],
+    ['options', '≡', 'Options'], ['share', '⇪', 'Share'],
+    ['ls_up', 'L↑', 'Left stick up'], ['ls_down', 'L↓', 'Left stick down'], ['ls_left', 'L←', 'Left stick left'], ['ls_right', 'L→', 'Left stick right'],
+    ['rs_up', 'R↑', 'Right stick up'], ['rs_down', 'R↓', 'Right stick down'], ['rs_left', 'R←', 'Right stick left'], ['rs_right', 'R→', 'Right stick right']];
+  const STICK = { keys: 'Keys (below)', mouse: 'Mouse pointer', scroll: 'Scroll wheel', off: 'Off' };
+  const SPEEDS = [0.5, 0.75, 1, 1.5, 2, 3];
+  const LBL = { KEY_ESC: 'Esc', KEY_MINUS: '-', KEY_EQUAL: '=', KEY_BACKSPACE: 'Backspace', KEY_TAB: 'Tab', KEY_LEFTBRACE: '[', KEY_RIGHTBRACE: ']',
+    KEY_ENTER: 'Enter', KEY_LEFTCTRL: 'Ctrl', KEY_RIGHTCTRL: 'Right Ctrl', KEY_SEMICOLON: ';', KEY_APOSTROPHE: "'", KEY_GRAVE: '`',
+    KEY_LEFTSHIFT: 'Shift', KEY_RIGHTSHIFT: 'Right Shift', KEY_BACKSLASH: '\\', KEY_COMMA: ',', KEY_DOT: '.', KEY_SLASH: '/',
+    KEY_LEFTALT: 'Alt', KEY_RIGHTALT: 'Right Alt', KEY_SPACE: 'Space', KEY_CAPSLOCK: 'Caps Lock', KEY_NUMLOCK: 'Num Lock',
+    KEY_SCROLLLOCK: 'Scroll Lock', KEY_SYSRQ: 'Print Screen', KEY_PAUSE: 'Pause', KEY_INSERT: 'Insert', KEY_DELETE: 'Delete',
+    KEY_HOME: 'Home', KEY_END: 'End', KEY_PAGEUP: 'Page Up', KEY_PAGEDOWN: 'Page Down', KEY_UP: '↑', KEY_DOWN: '↓', KEY_LEFT: '←', KEY_RIGHT: '→',
+    KEY_LEFTMETA: 'Win', KEY_RIGHTMETA: 'Right Win', KEY_COMPOSE: 'Menu', KEY_KPSLASH: 'Num /', KEY_KPASTERISK: 'Num *',
+    KEY_KPMINUS: 'Num -', KEY_KPPLUS: 'Num +', KEY_KPENTER: 'Num Enter', KEY_KPDOT: 'Num .',
+    KEY_MUTE: 'Mute', KEY_VOLUMEDOWN: 'Vol -', KEY_VOLUMEUP: 'Vol +', KEY_PREVIOUSSONG: '⏮', KEY_PLAYPAUSE: '⏯', KEY_NEXTSONG: '⏭',
+    KEY_STOPCD: '⏹', KEY_CALC: 'Calc', KEY_MAIL: 'Mail', KEY_HOMEPAGE: 'Web',
+    BTN_LEFT: 'Left click', BTN_RIGHT: 'Right click', BTN_MIDDLE: 'Wheel click', BTN_SIDE: 'Mouse Back', BTN_EXTRA: 'Mouse Forward',
+    WHEEL_UP: 'Wheel up', WHEEL_DOWN: 'Wheel down', WHEEL_LEFT: 'Wheel left', WHEEL_RIGHT: 'Wheel right',
+    MOUSE_UP: 'Pointer up', MOUSE_DOWN: 'Pointer down', MOUSE_LEFT: 'Pointer left', MOUSE_RIGHT: 'Pointer right' };
+  for (let i = 0; i < 10; i++) LBL['KEY_' + i] = String(i);
+  for (let i = 0; i < 10; i++) LBL['KEY_KP' + i] = 'Num ' + i;
+  for (let i = 1; i <= 24; i++) LBL['KEY_F' + i] = 'F' + i;
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').forEach(c => { LBL['KEY_' + c] = c; });
+  const label = n => LBL[n] || n.replace(/^KEY_/, '');
+  const SHORT = { KEY_BACKSPACE: '⌫', KEY_CAPSLOCK: 'Caps', KEY_RIGHTCTRL: 'Ctrl', KEY_RIGHTSHIFT: 'Shift', KEY_RIGHTALT: 'Alt',
+    KEY_RIGHTMETA: 'Win', KEY_SYSRQ: 'PrtSc', KEY_SCROLLLOCK: 'ScrLk', KEY_NUMLOCK: 'Num', KEY_INSERT: 'Ins', KEY_DELETE: 'Del',
+    KEY_PAGEUP: 'PgUp', KEY_PAGEDOWN: 'PgDn', KEY_KPSLASH: '/', KEY_KPASTERISK: '*', KEY_KPMINUS: '-', KEY_KPPLUS: '+',
+    KEY_KPENTER: 'Enter', KEY_KPDOT: '.' };
+  for (let i = 0; i < 10; i++) SHORT['KEY_KP' + i] = String(i);
+  const cap = n => SHORT[n] != null ? SHORT[n] : label(n);
+
+  // A full-size (100%) keyboard: [name, x, y, w, h] in key units; the extra keys sit above it.
+  const KB = [];
+  const row = (y, x, keys) => keys.forEach(k => { if (typeof k === 'number') { x += k; return; } const [n, w = 1] = [].concat(k); KB.push([n, x, y, w, 1]); x += w; });
+  const extra = ['KEY_PREVIOUSSONG', 'KEY_PLAYPAUSE', 'KEY_NEXTSONG', 'KEY_STOPCD', 'KEY_MUTE', 'KEY_VOLUMEDOWN', 'KEY_VOLUMEUP', 'KEY_CALC', 'KEY_MAIL', 'KEY_HOMEPAGE'];
+  row(0, 0, extra.concat([0.5], Array.from({ length: 12 }, (_, i) => 'KEY_F' + (13 + i))));
+  row(1.5, 0, ['KEY_ESC', 1, 'KEY_F1', 'KEY_F2', 'KEY_F3', 'KEY_F4', 0.5, 'KEY_F5', 'KEY_F6', 'KEY_F7', 'KEY_F8', 0.5, 'KEY_F9', 'KEY_F10', 'KEY_F11', 'KEY_F12', 0.25, 'KEY_SYSRQ', 'KEY_SCROLLLOCK', 'KEY_PAUSE']);
+  row(2.75, 0, ['KEY_GRAVE', 'KEY_1', 'KEY_2', 'KEY_3', 'KEY_4', 'KEY_5', 'KEY_6', 'KEY_7', 'KEY_8', 'KEY_9', 'KEY_0', 'KEY_MINUS', 'KEY_EQUAL', ['KEY_BACKSPACE', 2], 0.25, 'KEY_INSERT', 'KEY_HOME', 'KEY_PAGEUP', 0.25, 'KEY_NUMLOCK', 'KEY_KPSLASH', 'KEY_KPASTERISK', 'KEY_KPMINUS']);
+  row(3.75, 0, [['KEY_TAB', 1.5], 'KEY_Q', 'KEY_W', 'KEY_E', 'KEY_R', 'KEY_T', 'KEY_Y', 'KEY_U', 'KEY_I', 'KEY_O', 'KEY_P', 'KEY_LEFTBRACE', 'KEY_RIGHTBRACE', ['KEY_BACKSLASH', 1.5], 0.25, 'KEY_DELETE', 'KEY_END', 'KEY_PAGEDOWN', 0.25, 'KEY_KP7', 'KEY_KP8', 'KEY_KP9']);
+  row(4.75, 0, [['KEY_CAPSLOCK', 1.75], 'KEY_A', 'KEY_S', 'KEY_D', 'KEY_F', 'KEY_G', 'KEY_H', 'KEY_J', 'KEY_K', 'KEY_L', 'KEY_SEMICOLON', 'KEY_APOSTROPHE', ['KEY_ENTER', 2.25], 3.5, 'KEY_KP4', 'KEY_KP5', 'KEY_KP6']);
+  row(5.75, 0, [['KEY_LEFTSHIFT', 2.25], 'KEY_Z', 'KEY_X', 'KEY_C', 'KEY_V', 'KEY_B', 'KEY_N', 'KEY_M', 'KEY_COMMA', 'KEY_DOT', 'KEY_SLASH', ['KEY_RIGHTSHIFT', 2.75], 1.25, 'KEY_UP', 1.25, 'KEY_KP1', 'KEY_KP2', 'KEY_KP3']);
+  row(6.75, 0, [['KEY_LEFTCTRL', 1.25], ['KEY_LEFTMETA', 1.25], ['KEY_LEFTALT', 1.25], ['KEY_SPACE', 6.25], ['KEY_RIGHTALT', 1.25], ['KEY_RIGHTMETA', 1.25], ['KEY_COMPOSE', 1.25], ['KEY_RIGHTCTRL', 1.25], 0.25, 'KEY_LEFT', 'KEY_DOWN', 'KEY_RIGHT', 0.25, ['KEY_KP0', 2], 'KEY_KPDOT']);
+  KB.push(['KEY_KPPLUS', 21.75, 3.75, 1, 2], ['KEY_KPENTER', 21.75, 5.75, 1, 2]);
+  // The mouse picture (svg-free PNG from the design pass) with its buttons as hot spots (% of the picture).
+  const MOUSE = [['BTN_LEFT', 12, 6, 34, 34], ['BTN_RIGHT', 54, 6, 34, 34], ['WHEEL_UP', 42, 11, 16, 7], ['BTN_MIDDLE', 42, 18, 16, 7],
+    ['WHEEL_DOWN', 42, 25, 16, 7], ['BTN_EXTRA', 3, 33, 9, 12], ['BTN_SIDE', 3, 46, 9, 12]];
+  const MOUSE_MORE = ['WHEEL_LEFT', 'WHEEL_RIGHT', 'MOUSE_UP', 'MOUSE_DOWN', 'MOUSE_LEFT', 'MOUSE_RIGHT'];
+
+  const css = el('style');
+  css.textContent = '#kbm{position:absolute;inset:0;z-index:60;background:rgba(5,8,16,.86);backdrop-filter:blur(10px);display:none;color:#E8F1FB;font-family:Cairo,sans-serif}' +
+    '#kbm.on{display:block}#kbm .kh{position:absolute;left:120px;top:70px;right:120px;display:flex;align-items:baseline;gap:24px}#kbm .kh b{font-size:44px;font-weight:700}#kbm .kh span{opacity:.6;font-size:24px}' +
+    '#kbm .kl{position:absolute;left:120px;right:120px;top:160px;bottom:110px;overflow:hidden}#kbm .kr{display:flex;align-items:center;gap:22px;height:70px;padding:0 24px;margin:0 0 8px;border-radius:14px;background:rgba(232,241,251,.06);font-size:26px;cursor:pointer}' +
+    '#kbm .kr.fc{background:rgba(79,179,246,.22);box-shadow:inset 0 0 0 3px var(--blue,#4FB3F6)}#kbm .kr .pb{min-width:74px;height:46px;border-radius:12px;display:grid;place-items:center;background:#1b2338;font-weight:700;font-size:24px}' +
+    '#kbm .kr .pn{width:300px;opacity:.85}#kbm .kr .kv{flex:1;display:flex;gap:10px;flex-wrap:wrap}#kbm .kc{padding:4px 14px;border-radius:9px;background:#0e1424;box-shadow:inset 0 -3px 0 rgba(79,179,246,.35);font-size:22px}' +
+    '#kbm .kr .none{opacity:.4}#kbm .kf{position:absolute;left:120px;bottom:44px;opacity:.65;font-size:22px}' +
+    '#kbp{position:absolute;inset:60px 70px;z-index:61;border-radius:28px;background:#0b0f1c;box-shadow:0 0 0 2px rgba(79,179,246,.35),0 30px 90px #000;display:none}#kbp.on{display:block}' +
+    '#kbp .pt{position:absolute;left:50px;top:30px;font-size:32px;font-weight:700}#kbp .pc{position:absolute;left:50px;top:84px;display:flex;gap:10px;align-items:center;font-size:24px;min-height:50px}' +
+    '#kbp .kb{position:absolute;left:50px;top:160px}#kbp .k{position:absolute;box-sizing:border-box;border-radius:9px;background:#1a2236;box-shadow:inset 0 -4px 0 rgba(0,0,0,.45);display:grid;place-items:center;font-size:19px;cursor:pointer;transition:transform .08s}' +
+    '#kbp .k.ex{background:#141b2c;font-size:17px;opacity:.9}#kbp .k.sel{background:#2b5f8c;box-shadow:inset 0 -4px 0 rgba(0,0,0,.35),0 0 14px rgba(79,179,246,.6)}' +
+    '#kbp .fc{outline:4px solid var(--blue,#4FB3F6);outline-offset:2px;transform:scale(1.06);z-index:2}#kbp .ms{position:absolute;right:60px;top:150px;width:300px;height:565px}' +
+    '#kbp .ms img{width:100%;height:100%;object-fit:contain;pointer-events:none}#kbp .hs{position:absolute;border-radius:12px;cursor:pointer}#kbp .hs.sel{background:rgba(79,179,246,.35)}' +
+    '#kbp .mm{position:absolute;right:40px;top:730px;width:340px;display:flex;flex-wrap:wrap;gap:8px}#kbp .mb,#kbp .fb{padding:8px 14px;border-radius:10px;background:#1a2236;font-size:19px;cursor:pointer}' +
+    '#kbp .mb.sel{background:#2b5f8c}#kbp .ft{position:absolute;left:50px;bottom:30px;display:flex;gap:14px;align-items:center}#kbp .fb{font-size:22px;padding:10px 26px}#kbp .hint{opacity:.55;font-size:20px;margin-left:20px}';
+  document.head.appendChild(css);
+  const box = el('div'); box.id = 'kbm';
+  const pick = el('div'); pick.id = 'kbp';
+  stage.append(box, pick);
+
+  // ---- the mapping list ------------------------------------------------------------------
+  const K = { on: false, map: null, id: '', name: '', live: false, i: 0, rows: [], top: 0, p: null };
+  function rows() {
+    const m = K.map, r = [{ k: 'on', n: 'KB & M Build', v: () => m.on ? 'On' : 'Off' },
+      { k: 'lstick', n: 'Left stick', v: () => STICK[m.lstick] }, { k: 'rstick', n: 'Right stick', v: () => STICK[m.rstick] },
+      { k: 'speed', n: 'Pointer speed', v: () => m.speed + 'x' }];
+    INPUTS.forEach(([id, g, n]) => {
+      if (id.startsWith('ls_') && m.lstick !== 'keys') return;
+      if (id.startsWith('rs_') && m.rstick !== 'keys') return;
+      r.push({ input: id, g, n });
+    });
+    return r;
+  }
+  function save() {
+    clearTimeout(save.t);
+    save.t = setTimeout(() => pm(K.live ? 'live' : 'set', { id: K.id, map: K.map }).then(r => { if (!r.ok) toast(r.error || 'Could not save the layout'); }), 250);
+  }
+  function draw() {
+    K.rows = rows();
+    K.i = Math.max(0, Math.min(K.i, K.rows.length - 1));
+    const per = 9;
+    if (K.i < K.top) K.top = K.i;
+    if (K.i >= K.top + per) K.top = K.i - per + 1;
+    box.innerHTML = '<div class="kh"><b>KB &amp; M Build</b><span>' + safeTxt(K.name) + '</span></div><div class="kl"></div>' +
+      '<div class="kf">Up/Down: choose  •  Left/Right: change  •  A / Enter: pick keys  •  B / Esc: done</div>';
+    const list = box.querySelector('.kl');
+    K.rows.slice(K.top, K.top + per).forEach((r, j) => {
+      const k = K.top + j, d = el('div', 'kr' + (k === K.i ? ' fc' : ''));
+      if (r.input) {
+        const keys = (K.map.buttons[r.input] || []);
+        d.innerHTML = '<span class="pb">' + r.g + '</span><span class="pn">' + r.n + '</span><span class="kv">' +
+          (keys.length ? keys.map(x => '<span class="kc">' + safeTxt(label(x)) + '</span>').join('<span>+</span>') : '<span class="none">Not used</span>') + '</span>';
+      } else d.innerHTML = '<span class="pn">' + r.n + '</span><span class="kv">‹ ' + r.v() + ' ›</span>';
+      d.onclick = () => { K.i = k; okRow(); };
+      list.appendChild(d);
+    });
+  }
+  const safeTxt = s => (uraxCommon && uraxCommon.esc ? uraxCommon.esc(s) : String(s));
+  function cycle(dx) {
+    const r = K.rows[K.i], m = K.map;
+    if (!r || r.input) return;
+    if (r.k === 'on') m.on = !m.on;
+    else if (r.k === 'speed') { const i = SPEEDS.indexOf(m.speed); m.speed = SPEEDS[Math.max(0, Math.min(SPEEDS.length - 1, (i < 0 ? 2 : i) + (dx < 0 ? -1 : 1)))]; }
+    else { const o = Object.keys(STICK), i = o.indexOf(m[r.k]); m[r.k] = o[(i + (dx < 0 ? -1 : 1) + o.length) % o.length]; }
+    save(); draw();
+  }
+  function okRow() { const r = K.rows[K.i]; if (!r) return; if (r.input) openPick(r); else cycle(1); }
+  function open(id, name, live) {
+    pm('get', { id }).then(r => {
+      if (!r.ok) { toast(r.error || 'KB & M Build is not available'); return; }
+      Object.assign(K, { on: true, map: r.result, id, name, live, i: 0, top: 0 });
+      draw(); box.classList.add('on');
+      pm('status').then(s => { if (s.ok && s.result && s.result.error) toast(s.result.error); });
+    });
+  }
+  function close() { if (K.p) { closePick(); return; } K.on = false; box.classList.remove('on'); save(); }
+
+  // ---- the key picker (keyboard left, mouse right, extra keys above the keyboard) ---------
+  const U_PX = 58;
+  function openPick(r) {
+    K.p = { input: r.input, keys: (K.map.buttons[r.input] || []).slice(), f: 0 };
+    const first = K.p.keys[0] || 'KEY_ESC';
+    pick.innerHTML = '<div class="pt">' + r.g + '  ' + r.n + '</div><div class="pc"></div><div class="kb"></div><div class="ms"><img src="kbm-mouse.png" alt=""></div><div class="mm"></div>' +
+      '<div class="ft"><span class="fb" data-a="done">Done</span><span class="fb" data-a="clear">Clear</span><span class="hint">A: add or remove a key (up to 4 pressed together)  •  B: done</span></div>';
+    const kb = pick.querySelector('.kb');
+    KB.forEach(([n, x, y, w, h]) => {
+      const k = el('div', 'k' + (y === 0 ? ' ex' : ''), safeTxt(cap(n)));
+      k.dataset.n = n;
+      k.style.cssText = 'left:' + x * U_PX + 'px;top:' + y * U_PX + 'px;width:' + (w * U_PX - 6) + 'px;height:' + (h * U_PX - 6) + 'px';
+      kb.appendChild(k);
+    });
+    const ms = pick.querySelector('.ms');
+    MOUSE.forEach(([n, x, y, w, h]) => { const s = el('div', 'hs'); s.dataset.n = n; s.title = label(n); s.style.cssText = 'left:' + x + '%;top:' + y + '%;width:' + w + '%;height:' + h + '%'; ms.appendChild(s); });
+    const mm = pick.querySelector('.mm');
+    MOUSE_MORE.forEach(n => { const b = el('span', 'mb', label(n)); b.dataset.n = n; mm.appendChild(b); });
+    pick.querySelectorAll('[data-n],[data-a]').forEach(e => { e.onclick = () => { K.p.f = items().indexOf(e); pDraw(); pOk(); }; });
+    K.p.f = Math.max(0, items().findIndex(e => e.dataset.n === first));
+    pick.classList.add('on');
+    pDraw();
+  }
+  const items = () => [...pick.querySelectorAll('[data-n],[data-a]')];
+  function pDraw() {
+    const it = items(), keys = K.p.keys;
+    it.forEach((e, j) => { e.classList.toggle('fc', j === K.p.f); if (e.dataset.n) e.classList.toggle('sel', keys.includes(e.dataset.n)); });
+    pick.querySelector('.pc').innerHTML = keys.length ? 'Presses: ' + keys.map(x => '<span class="kc">' + safeTxt(label(x)) + '</span>').join('<span>+</span>') : '<span style="opacity:.5">Presses nothing</span>';
+  }
+  function pNav(dx, dy) {
+    // Move to the nearest key in that direction (works across keyboard, mouse and buttons).
+    const it = items(), cur = it[K.p.f].getBoundingClientRect(), cx = cur.left + cur.width / 2, cy = cur.top + cur.height / 2;
+    // Keys in the same row (or column) come first, so Right from Space goes to Alt, not to N.
+    let best = -1, bd = Infinity;
+    it.forEach((e, j) => {
+      if (j === K.p.f) return;
+      const r = e.getBoundingClientRect(), x = r.left + r.width / 2 - cx, y = r.top + r.height / 2 - cy;
+      const along = dx ? x * dx : y * dy;
+      if (along <= 2) return;
+      const lap = dx ? Math.min(r.bottom, cur.bottom) - Math.max(r.top, cur.top) : Math.min(r.right, cur.right) - Math.max(r.left, cur.left);
+      const d = (lap > 4 ? 0 : 100000) + along + (dx ? Math.abs(y) : Math.abs(x)) * 2.5;
+      if (d < bd) { bd = d; best = j; }
+    });
+    if (best >= 0) { K.p.f = best; pDraw(); }
+  }
+  function pOk() {
+    const e = items()[K.p.f];
+    if (!e) return;
+    if (e.dataset.a === 'done') { closePick(); return; }
+    if (e.dataset.a === 'clear') { K.p.keys = []; pDraw(); return; }
+    const n = e.dataset.n, keys = K.p.keys, i = keys.indexOf(n);
+    if (i >= 0) keys.splice(i, 1);
+    else if (keys.length >= 4) { toast('Up to 4 keys on one button'); return; }
+    else keys.push(n);
+    pDraw();
+  }
+  function closePick() {
+    K.map.buttons[K.p.input] = K.p.keys;
+    K.p = null;
+    pick.classList.remove('on');
+    save(); draw();
+  }
+
+  // ---- controller, keyboard and mouse while the editor is open ----------------------------
+  const nav = (dx, dy) => { if (K.p) pNav(dx, dy); else if (dy) { K.i = Math.max(0, Math.min(K.rows.length - 1, K.i + dy)); draw(); } else cycle(dx); };
+  const _qNav = qNav, _ok = ok, _back = back;
+  qNav = function (dx, dy) { if (K.on) { nav(dx, dy); return; } return _qNav.apply(this, arguments); };
+  ok = function () { if (K.on) { K.p ? pOk() : okRow(); return; } return _ok.apply(this, arguments); };
+  back = function () { if (K.on) { close(); return; } return _back.apply(this, arguments); };
+  // Console Mode's own keys already reach qNav / ok / back (and move for Left / Right).
+  const _move = move;
+  move = function (d) { if (K.on) { nav(d, 0); return; } return _move.apply(this, arguments); };
+  addEventListener('keydown', e => {
+    if (!K.on || /^(Arrow|Enter$|Escape$| $)/.test(e.key)) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (e.key === 'Backspace' && !e.repeat) back();
+  }, true);
+
+  // ---- Quick Menu: KB & M Build for the app in front, and Accessibility -------------------
+  const appNow = () => (typeof apps !== 'undefined' && apps[idx]) || null;
+  const kbmRow = { t: 'KB & M Build', p: '<rect x="2.5" y="6" width="13" height="9" rx="1.5"/><path d="M5 9h1M8 9h1M11 9h1M5 12h7"/><rect x="17" y="8" width="4.5" height="8" rx="2.2"/><path d="M19.25 8v3"/>',
+    act: 1, hide: () => !appOpen, f() { qpClose(); const a = appNow(); open(gidOf(a), a ? a.n : 'App', true); } };
+  let TP = { found: false, enabled: true, speed: 0, tap: true }, DESK = false;
+  const tpLoad = () => pm('touchpad-get').then(r => { if (r.ok) TP = r.result; }).catch(() => {});
+  const deskLoad = () => pm('status').then(r => { if (r.ok) DESK = !!r.result.desktop; }).catch(() => {});
+  setTimeout(() => { tpLoad(); deskLoad(); }, 7000);
+  const onoff = v => v ? 'On' : 'Off';
+  const SPD = [[-0.6, 'Slow'], [0, 'Normal'], [0.6, 'Fast']];
+  const spdName = v => (SPD.reduce((a, b) => Math.abs(b[0] - v) < Math.abs(a[0] - v) ? b : a))[1];
+  const tpSet = x => pm('touchpad-set', x).then(r => {
+    if (!r.ok) { toast(r.error || 'Could not change the touchpad'); return; }
+    TP = r.result;
+    if (!TP.found) toast('No controller touchpad found. Connect a PlayStation controller.');
+    if (typeof qsDraw === 'function' && qpo) qsDraw();
+  });
+  const setS = (k, v) => { S[k] = v; if (typeof applyS === 'function') applyS(); if (typeof saveState === 'function') try { saveState(); } catch (_) {} if (qpo) qsDraw(); };
+  const FONTS = ['Small', 'Medium', 'Large'];
+  const accessRow = { t: 'Accessibility', p: '<circle cx="12" cy="5" r="2"/><path d="M5 9h14M12 9v6M8 21l4-6 4 6"/>', s: [
+    { get n() { return 'Touchpad as mouse: ' + onoff(TP.enabled); }, f() { tpSet({ enabled: !TP.enabled }); } },
+    { get n() { return 'Touchpad speed: ' + spdName(TP.speed); }, f() { const i = SPD.findIndex(x => x[1] === spdName(TP.speed)); tpSet({ speed: SPD[(i + 1) % SPD.length][0] }); } },
+    { get n() { return 'Tap to click: ' + onoff(TP.tap); }, f() { tpSet({ tap: !TP.tap }); } },
+    { get n() { return 'Controller as mouse (PC Mode): ' + onoff(DESK); }, f() {
+      pm('desktop', { on: !DESK }).then(r => { if (r.ok) { DESK = r.result.desktop; toast(DESK ? 'Right stick moves the pointer, R2 clicks, left stick scrolls' : 'Controller as mouse is off'); if (qpo) qsDraw(); } }); } },
+    { get n() { return 'Text size: ' + (S.font || 'Medium'); }, f() { setS('font', FONTS[(FONTS.indexOf(S.font || 'Medium') + 1) % FONTS.length]); } },
+    { get n() { return 'High contrast: ' + onoff(S.contrast); }, f() { setS('contrast', !S.contrast); } },
+    { get n() { return 'Reduce motion: ' + onoff(S.motion); }, f() { setS('motion', !S.motion); } }] };
+  const at = Math.max(0, QRALL.findIndex(r => r.t === 'Power'));
+  QRALL.splice(at, 0, accessRow);
+  const appAt = QRALL.findIndex(r => r.ap);
+  QRALL.splice(appAt >= 0 ? appAt + 1 : 1, 0, kbmRow);
+
+  // ---- Game settings ("Set Up"): KB & M Build per game ------------------------------------
+  if (typeof LCFG !== 'undefined' && typeof libSetCycle === 'function') {
+    LCFG.push(['kbm', 'KB & M Build', ['Off', 'On', 'Edit layout…']]);
+    const ON = {};
+    const _draw = libSetDraw;
+    libSetDraw = function () {
+      const it = libDet;
+      if (it && it.cfg) {
+        const id = gidOf(it);
+        if (!(id in ON)) { ON[id] = 'Off'; pm('get', { id }).then(r => { if (r.ok) { ON[id] = r.result.on ? 'On' : 'Off'; if (libDet === it) libSetDraw(); } }); }
+        it.cfg.kbm = ON[id];
+      }
+      return _draw.apply(this, arguments);
+    };
+    const _cycle = libSetCycle;
+    libSetCycle = function (dx) {
+      const it = libDet, row = LCFG[libSi];
+      if (!it || !row || row[0] !== 'kbm') return _cycle.apply(this, arguments);
+      const id = gidOf(it), before = ON[id] || 'Off';
+      const next = row[2][(row[2].indexOf(before) + (dx < 0 ? -1 : 1) + row[2].length) % row[2].length];
+      if (next === 'Edit layout…') { open(id, it.n, false); return; }
+      ON[id] = next;
+      pm('get', { id }).then(r => { if (r.ok) pm('set', { id, map: Object.assign(r.result, { on: next === 'On' }) }); });
+      libSetDraw();
+    };
+  }
+
+  // ---- keyboard and mouse in Console Mode --------------------------------------------------
+  const typing = () => { const a = document.activeElement; return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable); };
+  const busy = () => (typeof kbOn !== 'undefined' && kbOn) || (typeof restOn !== 'undefined' && restOn);
+  let wheelAt = 0;
+  addEventListener('wheel', e => {
+    if (busy() || typing() || e.ctrlKey) return;
+    const now = performance.now();
+    if (now - wheelAt < 140) return;
+    wheelAt = now;
+    const d = Math.sign(e.deltaY || e.deltaX);
+    if (!d) return;
+    const lists = K.on || qpo || dgOn || (typeof libOpen !== 'undefined' && libOpen) || (typeof galOpen !== 'undefined' && galOpen) || (typeof setOpen !== 'undefined' && setOpen);
+    if (lists) qNav(0, d); else if (typeof move === 'function') move(d);
+  }, { passive: true });
+  addEventListener('contextmenu', e => { if (typing()) return; e.preventDefault(); if (!busy()) back(); });
+  addEventListener('mouseup', e => { if (e.button === 3) { e.preventDefault(); back(); } });
+  addEventListener('keydown', e => {
+    if (K.on || e.key !== 'Backspace' || typing() || busy() || e.repeat) return;
+    e.preventDefault(); back();
+  });
+})();

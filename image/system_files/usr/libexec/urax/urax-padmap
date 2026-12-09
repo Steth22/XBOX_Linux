@@ -1,0 +1,404 @@
+#!/usr/bin/python3
+"""urax-padmap: the controller as a keyboard and mouse ("KB & M Build").
+
+Started with the Plasma session (one per profile). While a mapping is active the pads are
+grabbed (games no longer see them as controllers) and a virtual keyboard + mouse types what
+each button is mapped to. One button can press several keys at once (Ctrl+C, Shift+W, ...).
+
+  ~/.config/uraxos/padmap/<id>.json   a mapping per game (edited in Game settings / Quick Menu)
+  ~/.config/uraxos/padmap/active.json the mapping in use now (urax-run copies it at launch)
+  $XDG_RUNTIME_DIR/urax-padmap-hold   Console Mode is on screen: the pads go back to it
+  $XDG_RUNTIME_DIR/urax-padmap.json   state for the shell: {running, active, grabbed, error}
+
+Mapping: {"on": true, "buttons": {"cross": ["KEY_SPACE"], "r2": ["BTN_LEFT"], ...},
+          "lstick": "keys|mouse|scroll|off", "rstick": "...", "speed": 1.0}
+With a stick in "keys" mode its directions (ls_up, ls_down, ...) are ordinary buttons.
+
+The PS / Guide button is never mapped: while the pads are grabbed this program does what
+urax-guide does (tap = Home, hold = Quick Menu, Share = screenshot when Share is not mapped).
+
+CLI (urax-run):  urax-padmap --activate <id>   |   urax-padmap --deactivate <id>
+"""
+import fcntl
+import json
+import os
+import select
+import socket
+import struct
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+CONF = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'uraxos/padmap'
+ACTIVE = CONF / 'active.json'
+RUN = Path(os.environ.get('XDG_RUNTIME_DIR') or '/tmp')
+HOLD = RUN / 'urax-padmap-hold'
+STATE = RUN / 'urax-padmap.json'
+SOCK = Path(tempfile.gettempdir()) / 'uraxos-shell'
+NAME = b'UraxOS KB&M'
+
+EV_SYN, EV_KEY, EV_REL, EV_ABS = 0, 1, 2, 3
+REL_X, REL_Y, REL_HWHEEL, REL_WHEEL = 0, 1, 6, 8
+EVENT = struct.Struct('llHHi')
+EVIOCGRAB = 0x40044590
+UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_RELBIT = 0x40045564, 0x40045565, 0x40045566
+UI_DEV_SETUP, UI_DEV_CREATE, UI_DEV_DESTROY = 0x405c5503, 0x5501, 0x5502
+
+
+def eviocgabs(code):
+    return 0x80184540 + code
+
+
+# Keyboard (a full 100% board plus media and F13-F24) and mouse buttons, by Linux name.
+KEYS = {'KEY_ESC': 1, 'KEY_MINUS': 12, 'KEY_EQUAL': 13, 'KEY_BACKSPACE': 14, 'KEY_TAB': 15,
+        'KEY_LEFTBRACE': 26, 'KEY_RIGHTBRACE': 27, 'KEY_ENTER': 28, 'KEY_LEFTCTRL': 29, 'KEY_SEMICOLON': 39,
+        'KEY_APOSTROPHE': 40, 'KEY_GRAVE': 41, 'KEY_LEFTSHIFT': 42, 'KEY_BACKSLASH': 43, 'KEY_COMMA': 51,
+        'KEY_DOT': 52, 'KEY_SLASH': 53, 'KEY_RIGHTSHIFT': 54, 'KEY_KPASTERISK': 55, 'KEY_LEFTALT': 56,
+        'KEY_SPACE': 57, 'KEY_CAPSLOCK': 58, 'KEY_NUMLOCK': 69, 'KEY_SCROLLLOCK': 70, 'KEY_KP7': 71,
+        'KEY_KP8': 72, 'KEY_KP9': 73, 'KEY_KPMINUS': 74, 'KEY_KP4': 75, 'KEY_KP5': 76, 'KEY_KP6': 77,
+        'KEY_KPPLUS': 78, 'KEY_KP1': 79, 'KEY_KP2': 80, 'KEY_KP3': 81, 'KEY_KP0': 82, 'KEY_KPDOT': 83,
+        'KEY_F11': 87, 'KEY_F12': 88, 'KEY_KPENTER': 96, 'KEY_RIGHTCTRL': 97, 'KEY_KPSLASH': 98,
+        'KEY_SYSRQ': 99, 'KEY_RIGHTALT': 100, 'KEY_HOME': 102, 'KEY_UP': 103, 'KEY_PAGEUP': 104,
+        'KEY_LEFT': 105, 'KEY_RIGHT': 106, 'KEY_END': 107, 'KEY_DOWN': 108, 'KEY_PAGEDOWN': 109,
+        'KEY_INSERT': 110, 'KEY_DELETE': 111, 'KEY_MUTE': 113, 'KEY_VOLUMEDOWN': 114, 'KEY_VOLUMEUP': 115,
+        'KEY_PAUSE': 119, 'KEY_LEFTMETA': 125, 'KEY_RIGHTMETA': 126, 'KEY_COMPOSE': 127, 'KEY_CALC': 140,
+        'KEY_MAIL': 155, 'KEY_NEXTSONG': 163, 'KEY_PLAYPAUSE': 164, 'KEY_PREVIOUSSONG': 165,
+        'KEY_STOPCD': 166, 'KEY_HOMEPAGE': 172,
+        'BTN_LEFT': 0x110, 'BTN_RIGHT': 0x111, 'BTN_MIDDLE': 0x112, 'BTN_SIDE': 0x113, 'BTN_EXTRA': 0x114}
+KEYS.update({f'KEY_{n}': 2 + i for i, n in enumerate('1234567890')})
+KEYS.update({f'KEY_{c}': code for row, start in (('QWERTYUIOP', 16), ('ASDFGHJKL', 30), ('ZXCVBNM', 44))
+             for code, c in enumerate(row, start)})
+KEYS.update({f'KEY_F{i}': 58 + i for i in range(1, 11)})
+KEYS.update({f'KEY_F{i}': 170 + i for i in range(13, 25)})
+# Mouse wheel and pointer steps as "keys" (a button can scroll or nudge the pointer).
+MOTION = {'WHEEL_UP': (REL_WHEEL, 1), 'WHEEL_DOWN': (REL_WHEEL, -1), 'WHEEL_LEFT': (REL_HWHEEL, -1),
+          'WHEEL_RIGHT': (REL_HWHEEL, 1), 'MOUSE_UP': (REL_Y, -1), 'MOUSE_DOWN': (REL_Y, 1),
+          'MOUSE_LEFT': (REL_X, -1), 'MOUSE_RIGHT': (REL_X, 1)}
+
+# Controller inputs (Linux gamepad codes; PlayStation names, Xbox pads use the same codes).
+BUTTONS = {0x130: 'cross', 0x131: 'circle', 0x133: 'triangle', 0x134: 'square', 0x136: 'l1', 0x137: 'r1',
+           0x138: 'l2', 0x139: 'r2', 0x13a: 'share', 0x13b: 'options', 0x13d: 'l3', 0x13e: 'r3'}
+BTN_SOUTH, BTN_SELECT, BTN_MODE = 0x130, 0x13a, 0x13c
+ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ, HAT_X, HAT_Y = 0, 1, 2, 3, 4, 5, 0x10, 0x11
+
+DEFAULT = {'on': False, 'lstick': 'keys', 'rstick': 'mouse', 'speed': 1.0, 'buttons': {
+    'ls_up': ['KEY_W'], 'ls_down': ['KEY_S'], 'ls_left': ['KEY_A'], 'ls_right': ['KEY_D'],
+    'cross': ['KEY_SPACE'], 'circle': ['KEY_LEFTCTRL'], 'square': ['KEY_R'], 'triangle': ['KEY_E'],
+    'l1': ['KEY_Q'], 'r1': ['KEY_F'], 'l2': ['BTN_RIGHT'], 'r2': ['BTN_LEFT'], 'l3': ['KEY_LEFTSHIFT'],
+    'r3': ['KEY_V'], 'up': ['KEY_1'], 'down': ['KEY_2'], 'left': ['KEY_3'], 'right': ['KEY_4'],
+    'options': ['KEY_ESC'], 'share': ['KEY_TAB']}}
+
+
+def safe_id(i: str) -> str:
+    return ''.join(c for c in str(i) if c.isalnum() or c in '-_.')[:80] or 'default'
+
+
+def load(path: Path) -> dict:
+    try:
+        m = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return m if isinstance(m, dict) else {}
+
+
+def write_json(path: Path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix('.tmp')
+    tmp.write_text(json.dumps(data))
+    os.replace(tmp, path)
+
+
+PAUSED = RUN / 'urax-padmap-desktop'  # "controller as mouse" set aside while a game runs
+
+
+def activate(game: str):
+    """A game starts (urax-run): its own mapping, else the game gets the controller itself."""
+    m = load(CONF / f'{safe_id(game)}.json')
+    cur = load(ACTIVE)
+    if cur.get('game') == 'desktop':
+        write_json(PAUSED, cur)
+    if m.get('on'):
+        write_json(ACTIVE, dict(m, game=safe_id(game)))
+    elif cur.get('game') == 'desktop':
+        ACTIVE.unlink(missing_ok=True)
+
+
+def deactivate(game: str):
+    cur = load(ACTIVE)
+    if cur and cur.get('game') != safe_id(game):
+        return
+    ACTIVE.unlink(missing_ok=True)
+    desk = load(PAUSED)
+    PAUSED.unlink(missing_ok=True)
+    if desk.get('on'):
+        write_json(ACTIVE, desk)
+
+
+# ---------------------------------------------------------------- devices
+def bits(dev: Path, kind: str) -> int:
+    try:
+        words = (dev / 'device/capabilities' / kind).read_text().split()
+    except OSError:
+        return 0
+    n = 0
+    for w in words:
+        n = (n << 64) | int(w, 16)
+    return n
+
+
+def is_pad(dev: Path) -> bool:
+    try:
+        if (dev / 'device/name').read_text().strip().encode() == NAME:
+            return False
+    except OSError:
+        return False
+    return bool(bits(dev, 'key') >> BTN_SOUTH & 1) and bool(bits(dev, 'abs') >> ABS_X & 1)
+
+
+class Pad:
+    def __init__(self, node: str, fd: int):
+        self.node, self.fd, self.grabbed = node, fd, False
+        self.range = {}
+        for code in (ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ):
+            buf = bytearray(24)
+            try:
+                fcntl.ioctl(fd, eviocgabs(code), buf)
+                _, lo, hi, *_ = struct.unpack('6i', buf)
+                if hi > lo:
+                    self.range[code] = (lo, hi)
+            except OSError:
+                pass
+        self.axis = {c: 0.0 for c in (ABS_X, ABS_Y, ABS_RX, ABS_RY)}
+        self.analog_triggers = ABS_Z in self.range
+        self.down = set()  # controller inputs held now (names)
+        self.guide_at = None
+        self.guide_held = False
+
+    def norm(self, code, value):
+        lo, hi = self.range.get(code, (-32768, 32767))
+        return (value - lo) / (hi - lo) * 2 - 1
+
+    def grab(self, on: bool):
+        if on == self.grabbed:
+            return
+        try:
+            fcntl.ioctl(self.fd, EVIOCGRAB, 1 if on else 0)
+            self.grabbed = on
+        except OSError:
+            pass
+
+
+# ---------------------------------------------------------------- virtual keyboard + mouse
+class Out:
+    def __init__(self):
+        self.fd = os.open('/dev/uinput', os.O_WRONLY | os.O_NONBLOCK)
+        fcntl.ioctl(self.fd, UI_SET_EVBIT, EV_KEY)
+        fcntl.ioctl(self.fd, UI_SET_EVBIT, EV_REL)
+        for code in sorted(set(KEYS.values())):
+            fcntl.ioctl(self.fd, UI_SET_KEYBIT, code)
+        for rel in (REL_X, REL_Y, REL_HWHEEL, REL_WHEEL):
+            fcntl.ioctl(self.fd, UI_SET_RELBIT, rel)
+        setup = struct.pack('4H80sI', 0x06, 0x1d6b, 0x0104, 1, NAME, 0)  # BUS_VIRTUAL
+        fcntl.ioctl(self.fd, UI_DEV_SETUP, setup)
+        fcntl.ioctl(self.fd, UI_DEV_CREATE)
+        self.held = {}  # key code -> how many controller inputs hold it
+
+    def emit(self, typ, code, value, sync=True):
+        data = EVENT.pack(0, 0, typ, code, value)
+        if sync:
+            data += EVENT.pack(0, 0, EV_SYN, 0, 0)
+        try:
+            os.write(self.fd, data)
+        except OSError:
+            pass
+
+    def press(self, names, down: bool):
+        # A combo goes down in order (Ctrl then C) and comes up in reverse.
+        for name in (names if down else list(reversed(names))):
+            if name in MOTION:
+                if down:
+                    rel, sign = MOTION[name]
+                    self.emit(EV_REL, rel, sign * (1 if rel in (REL_WHEEL, REL_HWHEEL) else 24))
+                continue
+            code = KEYS.get(name)
+            if code is None:
+                continue
+            n = self.held.get(code, 0) + (1 if down else -1)
+            if down and n == 1:
+                self.emit(EV_KEY, code, 1)
+            elif not down and n <= 0:
+                self.emit(EV_KEY, code, 0)
+            self.held[code] = max(0, n)
+
+    def release_all(self):
+        for code, n in self.held.items():
+            if n:
+                self.emit(EV_KEY, code, 0)
+        self.held.clear()
+
+
+def send(cmd: str):
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(2)
+            s.connect(str(SOCK))
+            s.sendall(f'{cmd}\n'.encode())
+    except OSError:
+        pass
+
+
+# ---------------------------------------------------------------- main loop
+def run():
+    pads, out, mapping, mtime, last_scan = {}, None, None, None, 0.0
+    state = {'running': True, 'active': False, 'grabbed': False, 'error': ''}
+    try:
+        out = Out()
+    except OSError as e:
+        state['error'] = f'No access to /dev/uinput ({e.strerror})'
+    write_json(STATE, state)
+    wheel_acc = {REL_WHEEL: 0.0, REL_HWHEEL: 0.0}
+    move_acc = [0.0, 0.0]
+
+    def set_input(pad: Pad, name: str, down: bool):
+        if down == (name in pad.down):
+            return
+        (pad.down.add if down else pad.down.discard)(name)
+        keys = (mapping or {}).get('buttons', {}).get(name) or []
+        if out and keys:
+            out.press(keys, down)
+
+    while True:
+        now = time.monotonic()
+        if now - last_scan > 2:
+            last_scan = now
+            for dev in Path('/sys/class/input').glob('event*'):
+                node = '/dev/input/' + dev.name
+                if any(p.node == node for p in pads.values()) or not is_pad(dev):
+                    continue
+                try:
+                    fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
+                except OSError:
+                    continue
+                pads[fd] = Pad(node, fd)
+            # The mapping in use (re-read when it changes) and whether Console Mode holds the pads.
+            try:
+                m = ACTIVE.stat().st_mtime
+            except OSError:
+                m = None
+            if m != mtime:
+                mtime = m
+                mapping = load(ACTIVE) if m else None
+                if mapping:
+                    base = json.loads(json.dumps(DEFAULT))
+                    base.update({k: v for k, v in mapping.items() if k != 'buttons'})
+                    base['buttons'] = {k: [x for x in v if x in KEYS or x in MOTION][:4]
+                                       for k, v in (mapping.get('buttons') or {}).items() if isinstance(v, list)}
+                    mapping = base if base.get('on') else None
+                if out:
+                    out.release_all()
+                for p in pads.values():
+                    p.down.clear()
+        live = bool(mapping and out and not HOLD.exists())
+        for p in pads.values():
+            p.grab(live)
+        snap = {'running': True, 'active': bool(mapping), 'grabbed': live, 'game': (mapping or {}).get('game', ''),
+                'pads': len(pads), 'error': state['error']}
+        if snap != state:
+            state = snap
+            write_json(STATE, state)
+
+        # Pointer and wheel from the sticks, 120 times a second while one is pushed.
+        moving = live and any(abs(v) > 0.12 for p in pads.values() for v in p.axis.values())
+        try:
+            ready, _, _ = select.select(list(pads), [], [], 1 / 120 if moving else (0.1 if any(
+                p.guide_at for p in pads.values()) else 0.5))
+        except (OSError, ValueError):
+            ready = []
+        for fd in ready:
+            pad = pads[fd]
+            try:
+                data = os.read(fd, EVENT.size * 64)
+            except OSError:  # unplugged
+                pad.grab(False)
+                os.close(fd)
+                pads.pop(fd)
+                continue
+            if not pad.grabbed:
+                continue
+            for i in range(0, len(data) - EVENT.size + 1, EVENT.size):
+                _, _, typ, code, value = EVENT.unpack_from(data, i)
+                if typ == EV_KEY:
+                    if code == BTN_MODE:
+                        # urax-guide cannot see a grabbed pad: tap = Home, hold = Quick Menu.
+                        if value == 1:
+                            pad.guide_at, pad.guide_held = time.monotonic(), False
+                        elif value == 0 and pad.guide_at is not None:
+                            if not pad.guide_held:
+                                send('guide')
+                            pad.guide_at = None
+                        continue
+                    if code == BTN_SELECT and value == 1 and not mapping['buttons'].get('share'):
+                        send('share')
+                        continue
+                    if code in (0x138, 0x139) and pad.analog_triggers:
+                        continue  # the analog axis drives L2 / R2
+                    if code in BUTTONS and value in (0, 1):
+                        set_input(pad, BUTTONS[code], value == 1)
+                elif typ == EV_ABS:
+                    if code in (HAT_X, HAT_Y):
+                        a, b = ('left', 'right') if code == HAT_X else ('up', 'down')
+                        set_input(pad, a, value < 0)
+                        set_input(pad, b, value > 0)
+                    elif code in (ABS_Z, ABS_RZ):
+                        set_input(pad, 'l2' if code == ABS_Z else 'r2', (pad.norm(code, value) + 1) / 2 > 0.35)
+                    elif code in pad.axis:
+                        v = pad.norm(code, value)
+                        pad.axis[code] = v
+                        side = 'lstick' if code in (ABS_X, ABS_Y) else 'rstick'
+                        if mapping.get(side) == 'keys':
+                            pre = 'ls_' if side == 'lstick' else 'rs_'
+                            a, b = ('left', 'right') if code in (ABS_X, ABS_RX) else ('up', 'down')
+                            set_input(pad, pre + a, v < -0.5)
+                            set_input(pad, pre + b, v > 0.5)
+        for pad in pads.values():
+            if pad.guide_at is not None and not pad.guide_held and time.monotonic() - pad.guide_at >= 0.6:
+                pad.guide_held = True
+                send('guide-hold')
+        if moving:
+            speed = float(mapping.get('speed') or 1.0)
+            for pad in pads.values():
+                for side, (cx, cy) in (('lstick', (ABS_X, ABS_Y)), ('rstick', (ABS_RX, ABS_RY))):
+                    mode = mapping.get(side)
+                    if mode not in ('mouse', 'scroll'):
+                        continue
+                    for k, code in enumerate((cx, cy)):
+                        v = pad.axis[code]
+                        if abs(v) < 0.12:
+                            continue
+                        mag = ((abs(v) - 0.12) / 0.88) ** 2 * (1 if v > 0 else -1)
+                        if mode == 'mouse':
+                            move_acc[k] += mag * 14 * speed
+                        else:
+                            rel = REL_HWHEEL if k == 0 else REL_WHEEL
+                            wheel_acc[rel] += mag * 0.12 * speed * (1 if k == 0 else -1)
+            for k, rel in enumerate((REL_X, REL_Y)):
+                step = int(move_acc[k])
+                if step:
+                    out.emit(EV_REL, rel, step)
+                    move_acc[k] -= step
+            for rel in (REL_WHEEL, REL_HWHEEL):
+                step = int(wheel_acc[rel])
+                if step:
+                    out.emit(EV_REL, rel, step)
+                    wheel_acc[rel] -= step
+
+
+if __name__ == '__main__':
+    if len(sys.argv) == 3 and sys.argv[1] in ('--activate', '--deactivate'):
+        (activate if sys.argv[1] == '--activate' else deactivate)(sys.argv[2])
+        raise SystemExit(0)
+    try:
+        run()
+    finally:
+        STATE.unlink(missing_ok=True)

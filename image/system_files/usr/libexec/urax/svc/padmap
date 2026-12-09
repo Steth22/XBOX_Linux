@@ -1,0 +1,237 @@
+#!/usr/bin/python3
+"""svc/padmap: controller-as-keyboard-and-mouse mappings and the touchpad (runs as the profile).
+
+Ops:
+  get {id}              -> the game's mapping (defaults filled in)
+  set {id, map}         -> saves it; when that game is running the change applies at once
+  live {id, map}        -> Quick Menu: save and apply to the app in front now (on/off)
+  hold {on}             -> Console Mode on screen (true) or hidden (false): pads go back to it
+  status                -> {running, active, grabbed, game, pads, error}
+  desktop {on}          -> "Controller as mouse" outside games (right stick = pointer)
+  touchpad-get          -> {found, enabled, speed, tap}   the controller's touchpad as a mouse
+  touchpad-set {enabled?, speed?, tap?}
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+CONF = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'uraxos/padmap'
+ACTIVE = CONF / 'active.json'
+RUN = Path(os.environ.get('XDG_RUNTIME_DIR') or '/tmp')
+HOLD = RUN / 'urax-padmap-hold'
+STATE = RUN / 'urax-padmap.json'
+PAUSED = RUN / 'urax-padmap-desktop'
+ACCESS = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'uraxos/access.json'
+
+STICK = {'keys', 'mouse', 'scroll', 'off'}
+NAME = re.compile(r'^(KEY_[A-Z0-9]+|BTN_(LEFT|RIGHT|MIDDLE|SIDE|EXTRA)|WHEEL_(UP|DOWN|LEFT|RIGHT)|MOUSE_(UP|DOWN|LEFT|RIGHT))$')
+INPUT = re.compile(r'^(cross|circle|square|triangle|l1|r1|l2|r2|l3|r3|share|options|up|down|left|right|[lr]s_(up|down|left|right))$')
+DEFAULT = {'on': False, 'lstick': 'keys', 'rstick': 'mouse', 'speed': 1.0, 'buttons': {
+    'ls_up': ['KEY_W'], 'ls_down': ['KEY_S'], 'ls_left': ['KEY_A'], 'ls_right': ['KEY_D'],
+    'cross': ['KEY_SPACE'], 'circle': ['KEY_LEFTCTRL'], 'square': ['KEY_R'], 'triangle': ['KEY_E'],
+    'l1': ['KEY_Q'], 'r1': ['KEY_F'], 'l2': ['BTN_RIGHT'], 'r2': ['BTN_LEFT'], 'l3': ['KEY_LEFTSHIFT'],
+    'r3': ['KEY_V'], 'up': ['KEY_1'], 'down': ['KEY_2'], 'left': ['KEY_3'], 'right': ['KEY_4'],
+    'options': ['KEY_ESC'], 'share': ['KEY_TAB']}}
+# Outside games: the right stick moves the pointer, the left one scrolls, R2 / Cross click.
+DESKTOP = {'on': True, 'game': 'desktop', 'lstick': 'scroll', 'rstick': 'mouse', 'speed': 1.0, 'buttons': {
+    'r2': ['BTN_LEFT'], 'cross': ['BTN_LEFT'], 'l2': ['BTN_RIGHT'], 'square': ['BTN_RIGHT'],
+    'circle': ['KEY_ESC'], 'triangle': ['KEY_LEFTMETA'], 'r1': ['BTN_EXTRA'], 'l1': ['BTN_SIDE'],
+    'up': ['KEY_UP'], 'down': ['KEY_DOWN'], 'left': ['KEY_LEFT'], 'right': ['KEY_RIGHT'],
+    'options': ['KEY_ENTER'], 'r3': ['BTN_MIDDLE']}}
+
+
+def safe_id(i) -> str:
+    return ''.join(c for c in str(i or '') if c.isalnum() or c in '-_.')[:80] or 'default'
+
+
+def load(path: Path) -> dict:
+    try:
+        m = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return m if isinstance(m, dict) else {}
+
+
+def write_json(path: Path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix('.tmp')
+    tmp.write_text(json.dumps(data))
+    os.replace(tmp, path)
+
+
+def clean(m) -> dict:
+    m = m if isinstance(m, dict) else {}
+    out = json.loads(json.dumps(DEFAULT))
+    out['on'] = bool(m.get('on', False))
+    for side in ('lstick', 'rstick'):
+        if m.get(side) in STICK:
+            out[side] = m[side]
+    try:
+        out['speed'] = min(3.0, max(0.25, float(m.get('speed', 1.0))))
+    except (TypeError, ValueError):
+        pass
+    if isinstance(m.get('buttons'), dict):
+        out['buttons'] = {k: [x for x in v if isinstance(x, str) and NAME.match(x)][:4]
+                          for k, v in m['buttons'].items() if INPUT.match(str(k)) and isinstance(v, list)}
+    return out
+
+
+def get(i) -> dict:
+    f = CONF / f'{safe_id(i)}.json'
+    return clean(load(f)) if f.exists() else clean({})
+
+
+def put(i, m) -> dict:
+    m = clean(m)
+    write_json(CONF / f'{safe_id(i)}.json', m)
+    cur = load(ACTIVE)
+    if cur.get('game') == safe_id(i):
+        if m['on']:
+            write_json(ACTIVE, dict(m, game=safe_id(i)))
+        else:
+            ACTIVE.unlink(missing_ok=True)
+    return m
+
+
+def live(i, m) -> dict:
+    m = put(i, m)
+    if m['on']:
+        cur = load(ACTIVE)
+        if cur.get('game') == 'desktop':
+            write_json(PAUSED, cur)
+        write_json(ACTIVE, dict(m, game=safe_id(i)))
+    elif load(ACTIVE).get('game') == safe_id(i):
+        ACTIVE.unlink(missing_ok=True)
+    return m
+
+
+# ---------------------------------------------------------------- touchpad (KWin / libinput)
+KWIN = ['busctl', '--user']
+DEV = 'org.kde.KWin.InputDevice'
+
+
+def prop(path, name):
+    r = subprocess.run(KWIN + ['get-property', 'org.kde.KWin', path, DEV, name], capture_output=True, text=True, timeout=5)
+    if r.returncode:
+        return None
+    kind, _, val = r.stdout.strip().partition(' ')
+    if kind == 'b':
+        return val == 'true'
+    if kind in ('d', 'u', 'i'):
+        return float(val) if kind == 'd' else int(val)
+    return val.strip('"')
+
+
+def pad_touchpads() -> list:
+    """KWin's input devices that are a controller's touchpad (Sony, or named like a pad)."""
+    r = subprocess.run(KWIN + ['get-property', 'org.kde.KWin', '/org/kde/KWin/InputDevice',
+                               'org.kde.KWin.InputDeviceManager', 'devicesSysNames'], capture_output=True, text=True, timeout=5)
+    out = []
+    for name in re.findall(r'"(event\d+)"', r.stdout):
+        path = f'/org/kde/KWin/InputDevice/{name}'
+        if not prop(path, 'touchpad'):
+            continue
+        label = prop(path, 'name') or ''
+        if prop(path, 'vendor') == 0x054c or re.search(r'Wireless Controller|DualSense|DualShock', label, re.I):
+            out.append((path, label, prop(path, 'vendor'), prop(path, 'product')))
+    return out
+
+
+def touchpad_get() -> dict:
+    a = load(ACCESS).get('touchpad', {})
+    pads = pad_touchpads() if shutil.which('busctl') else []
+    res = {'found': bool(pads), 'enabled': a.get('enabled', True), 'speed': a.get('speed', 0.0), 'tap': a.get('tap', True)}
+    if pads:
+        res['enabled'] = bool(prop(pads[0][0], 'enabled'))
+    return res
+
+
+def touchpad_set(r) -> dict:
+    a = load(ACCESS)
+    t = a.get('touchpad', {})
+    for k in ('enabled', 'tap'):
+        if k in r:
+            t[k] = bool(r[k])
+    if 'speed' in r:
+        t['speed'] = min(1.0, max(-1.0, float(r['speed'])))
+    a['touchpad'] = t
+    write_json(ACCESS, a)
+    apply_touchpad(t)
+    return touchpad_get()
+
+
+def apply_touchpad(t: dict):
+    for path, label, vendor, product in pad_touchpads():
+        sets = [('enabled', 'b', t.get('enabled', True)), ('tapToClick', 'b', t.get('tap', True)),
+                ('pointerAcceleration', 'd', t.get('speed', 0.0))]
+        for name, kind, val in sets:
+            v = ('true' if val else 'false') if kind == 'b' else str(val)
+            subprocess.run(KWIN + ['set-property', 'org.kde.KWin', path, DEV, name, kind, v], capture_output=True, timeout=5)
+        # KWin keeps a device's settings here and applies them when the pad connects again.
+        if vendor is not None and product is not None and shutil.which('kwriteconfig6'):
+            grp = ['--group', 'Libinput', '--group', str(vendor), '--group', str(product), '--group', label]
+            for key, val in (('Enabled', t.get('enabled', True)), ('TapToClick', t.get('tap', True)),
+                             ('PointerAcceleration', t.get('speed', 0.0))):
+                subprocess.run(['kwriteconfig6', '--file', 'kcminputrc', *grp, '--key', key,
+                                str(val).lower() if isinstance(val, bool) else str(val)], capture_output=True)
+
+
+def main():
+    r = json.load(sys.stdin)
+    op = r.get('op')
+    if op == 'get':
+        return get(r.get('id'))
+    if op == 'set':
+        return put(r.get('id'), r.get('map'))
+    if op == 'live':
+        return live(r.get('id'), r.get('map'))
+    if op == 'hold':
+        if r.get('on'):
+            HOLD.touch()
+        else:
+            HOLD.unlink(missing_ok=True)
+        return {'hold': HOLD.exists()}
+    if op == 'status':
+        s = load(STATE) or {'running': False}
+        s['desktop'] = bool(load(ACCESS).get('desktop'))
+        return s
+    if op == 'desktop':
+        a = load(ACCESS)
+        a['desktop'] = bool(r.get('on'))
+        write_json(ACCESS, a)
+        cur = load(ACTIVE)
+        if a['desktop'] and (not cur or cur.get('game') == 'desktop'):
+            write_json(ACTIVE, DESKTOP)
+        elif not a['desktop']:
+            PAUSED.unlink(missing_ok=True)
+            if cur.get('game') == 'desktop':
+                ACTIVE.unlink(missing_ok=True)
+        return {'desktop': a['desktop']}
+    if op == 'touchpad-get':
+        return touchpad_get()
+    if op == 'touchpad-set':
+        return touchpad_set(r)
+    if op == 'session-start':
+        # Sign-in: no leftovers from the last session; re-apply the profile's choices.
+        ACTIVE.unlink(missing_ok=True)
+        HOLD.unlink(missing_ok=True)
+        a = load(ACCESS)
+        if a.get('desktop'):
+            write_json(ACTIVE, DESKTOP)
+        if a.get('touchpad'):
+            apply_touchpad(a['touchpad'])
+        return {}
+    raise ValueError('unknown op')
+
+
+if __name__ == '__main__':
+    try:
+        print(json.dumps({'ok': True, 'result': main()}))
+    except ValueError as e:
+        print(json.dumps({'ok': False, 'error': str(e)}))
+    except (OSError, subprocess.SubprocessError) as e:
+        print(json.dumps({'ok': False, 'error': getattr(e, 'strerror', None) or str(e) or 'Something went wrong'}))
