@@ -153,27 +153,35 @@ class Input:
     lock = threading.Lock()
 
     def __init__(self):
-        self.fd = os.open('/dev/uinput', os.O_WRONLY | os.O_NONBLOCK)
-        for ev in (EV_KEY, EV_REL, EV_ABS):
-            fcntl.ioctl(self.fd, UI_SET_EVBIT, ev)
-        for code in sorted(set(KEYS.values()) | set(BUTTONS.values())):
-            fcntl.ioctl(self.fd, UI_SET_KEYBIT, code)
-        for rel in (REL_HWHEEL, REL_WHEEL):
-            fcntl.ioctl(self.fd, UI_SET_RELBIT, rel)
-        for axis in (ABS_X, ABS_Y):
-            fcntl.ioctl(self.fd, UI_SET_ABSBIT, axis)
-            fcntl.ioctl(self.fd, UI_ABS_SETUP, struct.pack('H2xiiiiii', axis, 0, 0, ABS_MAX, 0, 0, 0))
-        # An absolute pointer, like a virtual machine's tablet: clicks land exactly where asked.
-        fcntl.ioctl(self.fd, UI_DEV_SETUP, struct.pack('4H80sI', 0x06, 0x1d6b, 0x0105, 1, b'UraxOS AI input', 0))
-        fcntl.ioctl(self.fd, UI_DEV_CREATE)
-        time.sleep(0.6)  # let the compositor pick the new device up
+        # Two devices. The pointer has only ABS_X/ABS_Y + mouse buttons, exactly what the kernel
+        # treats as an absolute mouse (a VM tablet): with anything more it becomes a joystick
+        # (js*) that games and the shell would take for a second controller.
+        self.kbd = self.make(b'UraxOS AI keyboard', [EV_KEY, EV_REL], sorted(set(KEYS.values())), [REL_HWHEEL, REL_WHEEL], [])
+        self.ptr = self.make(b'UraxOS AI pointer', [EV_KEY, EV_ABS], sorted(BUTTONS.values()), [], [ABS_X, ABS_Y])
+        time.sleep(1.0)  # the compositor needs a moment to take new devices; earlier input is lost
 
-    def emit(self, *events):
+    @staticmethod
+    def make(name, evs, keys, rels, axes):
+        fd = os.open('/dev/uinput', os.O_WRONLY | os.O_NONBLOCK)
+        for ev in evs:
+            fcntl.ioctl(fd, UI_SET_EVBIT, ev)
+        for code in keys:
+            fcntl.ioctl(fd, UI_SET_KEYBIT, code)
+        for rel in rels:
+            fcntl.ioctl(fd, UI_SET_RELBIT, rel)
+        for axis in axes:
+            fcntl.ioctl(fd, UI_SET_ABSBIT, axis)
+            fcntl.ioctl(fd, UI_ABS_SETUP, struct.pack('H2xiiiiii', axis, 0, 0, ABS_MAX, 0, 0, 0))
+        fcntl.ioctl(fd, UI_DEV_SETUP, struct.pack('4H80sI', 0x06, 0x1d6b, 0x0105 + len(axes), 1, name, 0))
+        fcntl.ioctl(fd, UI_DEV_CREATE)
+        return fd
+
+    def emit(self, *events, fd=None):
         data = b''.join(EVENT.pack(0, 0, t, c, v) for t, c, v in events) + EVENT.pack(0, 0, EV_SYN, 0, 0)
-        os.write(self.fd, data)
+        os.write(self.kbd if fd is None else fd, data)
 
     def key(self, code, down):
-        self.emit((EV_KEY, code, 1 if down else 0))
+        self.emit((EV_KEY, code, 1 if down else 0), fd=self.ptr if code in BUTTONS.values() else self.kbd)
         time.sleep(0.012)
 
     def tap(self, codes):
@@ -186,7 +194,7 @@ class Input:
         w, h = screen_size()
         ax = max(0, min(ABS_MAX, round(x * ABS_MAX / max(1, w - 1))))
         ay = max(0, min(ABS_MAX, round(y * ABS_MAX / max(1, h - 1))))
-        self.emit((EV_ABS, ABS_X, ax), (EV_ABS, ABS_Y, ay))
+        self.emit((EV_ABS, ABS_X, ax), (EV_ABS, ABS_Y, ay), fd=self.ptr)
         time.sleep(0.03)
 
 
