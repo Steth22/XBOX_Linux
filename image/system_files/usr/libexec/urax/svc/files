@@ -547,7 +547,7 @@ def main():
     if op == 'open':
         path = Path(r['path'])
         if path.suffix.lower() == '.exe':
-            raise ValueError('Use Check Installer to run Windows installers')
+            raise ValueError('Double-click a Windows installer to install it')
         if kind(path, False) == 'vid':
             subprocess.Popen(['/usr/libexec/urax/urax-video', str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              start_new_session=True)

@@ -215,7 +215,7 @@
           pcCtx(e, inTrash() ? [{ t: 'Restore', ic: 'restore', f: () => act('restore') }, { t: 'Delete permanently', ic: 'trash', f: () => act('del') }]
             : [{ t: 'Open', f: () => open(x) }, ...(x.virt ? [] : [...(!x.dir && st.sel.size === 1 ? [{ t: 'Open with…', f: () => uraxCommon.openWith(x.path) }] : []), ...(st.found && x.where ? [{ t: 'Open file location', ic: 'folder', f: () => go(x.where) }] : []), { sep: 1 }, { t: 'Cut', ic: 'cut', k: 'Ctrl+X', f: () => act('cut') }, { t: 'Copy', ic: 'copy', k: 'Ctrl+C', f: () => act('copy') },
               { t: 'Compress to ZIP', ic: 'zip', f: () => act('zip') }, ...(x.kind === 'zip' ? [{ t: 'Extract here', ic: 'zip', f: () => act('unzip') }] : []),
-              ...(!x.dir && st.sel.size === 1 ? [{ t: 'Check Installer', ic: 'store', f: () => uraxCommon.checkInstaller(x.path) }] : []),
+              ...(!x.dir && x.ext !== 'exe' && st.sel.size === 1 ? [{ t: 'Check Installer', ic: 'store', f: () => uraxCommon.checkInstaller(x.path) }] : []),
               { t: 'Rename', ic: 'rename', k: 'F2', f: () => act('ren') }, { t: 'Delete', ic: 'trash', k: 'Del', f: () => act('del') }, { sep: 1 }, { t: 'Properties', ic: 'info', f: () => props(x) }])]);
         };
       });
@@ -245,7 +245,7 @@
       }
       if (inTrash()) { props(x); return; }
       if (x.dir) go(x.path);
-      else if (x.ext === 'exe') uraxCommon.checkInstaller(x.path);
+      else if (x.ext === 'exe') uraxCommon.openExe(x.path);
       else fsv('open', { path: x.path }).then(r => { if (!r.ok) toast(r.error); });
     }
     function props(x) {

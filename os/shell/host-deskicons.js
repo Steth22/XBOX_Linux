@@ -184,7 +184,7 @@
     if (i.sys) { i.sys.app ? PAPPS[i.sys.app].open() : i.sys.f(); return; }
     if (i.f.dir) U.spawn('urax-shell --window files ' + shq(i.f.path));
     else if (/\.desktop$/.test(i.f.n)) U.spawn('gio launch ' + shq(i.f.path));
-    else if (/\.exe$/i.test(i.f.n)) uraxCommon.checkInstaller(i.f.path);
+    else if (/\.exe$/i.test(i.f.n)) uraxCommon.openExe(i.f.path);
     else fsv('open', { path: i.f.path });
   }
   const done = r => { if (!r.ok) toast(r.error); load(); return r; };
@@ -270,7 +270,7 @@
     pcCtx(e, [{ t: 'Open', f: () => open(i) },
       ...(n === 1 && !i.f.dir ? [{ t: 'Open with…', f: () => uraxCommon.openWith(i.f.path) }] : []),
       ...(i.f.kind === 'zip' ? [{ t: 'Extract here', ic: 'zip', f: () => fsv('extract', { path: i.f.path }).then(done) }] : []),
-      ...(n === 1 && !i.f.dir ? [{ t: 'Check Installer', ic: 'store', f: () => uraxCommon.checkInstaller(i.f.path) }] : []),
+      ...(n === 1 && !i.f.dir && !/\.exe$/i.test(i.f.n) ? [{ t: 'Check Installer', ic: 'store', f: () => uraxCommon.checkInstaller(i.f.path) }] : []),
       { sep: 1 },
       { t: 'Cut', ic: 'cut', k: 'Ctrl+X', f: () => clipSet('cut') }, { t: 'Copy', ic: 'copy', k: 'Ctrl+C', f: () => clipSet('copy') },
       { t: 'Compress to ZIP', ic: 'zip', f: () => fsv('compress', { paths: selFiles(), dir: st.desk }).then(done) },

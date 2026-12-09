@@ -265,31 +265,52 @@
     });
   }
 
+  const isv = (op, x) => U.svc('installer', Object.assign({ op }, x || {}));
+  function install(path, name) {
+    toast('Installing ' + name + '…');
+    isv('install', { path }).then(j => {
+      if (!j.ok) { toast(j.error || 'Install failed'); return; }
+      const poll = () => isv('status', { job: j.result.job }).then(s => {
+        if (!s.ok) { toast(s.error || 'Could not check installation status'); return; }
+        const x = s.result;
+        if (!x.done) { setTimeout(poll, 1000); return; }
+        if (x.ok) { toast((x.name || name) + ' installed'); if (typeof U.rescan === 'function') U.rescan(); }
+        else toast(x.error || 'Install failed');
+      });
+      setTimeout(poll, 800);
+    });
+  }
+
+  // Double-click on a Windows .exe: an installed app opens; otherwise a window asks whether to
+  // install it (kdialog, run by svc/installer; the page asks itself when kdialog is missing).
+  function openExe(path) {
+    isv('open', { path }).then(r => {
+      const c = r.ok && r.result;
+      if (!c || !c.ok) { toast((c && c.why) || r.error || "This file can't be opened"); return; }
+      if (c.launched) toast('Opening ' + c.name + '…');
+      else if (c.ask === 'yes') install(path, c.name);
+      else if (c.ask === 'page') dgOpen({ t: c.name, x: "This App Hasn't been Installed yet, do you want to install it?", btns: [
+        { t: 'No', dn: 1, f() { dgClose(); } },
+        { t: 'Yes', f() { dgClose(); install(path, c.name); } }] });
+    });
+  }
+
+  // Proton (or Wine) is fetched once per profile in the background after sign-in, not on the
+  // first install. The greeter and app windows leave it to the console or the PC desktop bar.
+  if (U.mode() === 'console' || (U.mode() === 'desktop' && U.surface() === 'bar'))
+    setTimeout(() => isv('prepare').catch(() => {}), 20000);
+
   function checkInstaller(path) {
-    const isv = (op, x) => U.svc('installer', Object.assign({ op }, x || {}));
     isv('check', { path }).then(r => {
       const c = r.ok && r.result;
       if (!c || !c.ok) { toast((c && c.why) || r.error || "This file can't be installed"); return; }
-      function install() {
-        toast('Installing ' + c.name + '…');
-        isv('install', { path }).then(j => {
-          if (!j.ok) { toast(j.error || 'Install failed'); return; }
-          const poll = () => isv('status', { job: j.result.job }).then(s => {
-            if (!s.ok) { toast(s.error || 'Could not check installation status'); return; }
-            const x = s.result;
-            if (!x.done) { setTimeout(poll, 1000); return; }
-            if (x.ok) { toast((x.name || c.name) + ' installed'); if (typeof U.rescan === 'function') U.rescan(); }
-            else toast(x.error || 'Install failed');
-          });
-          setTimeout(poll, 800);
-        });
-      }
+      const go = () => install(path, c.name);
       if (c.how === 'wine') {
         dgOpen({ t: 'Run Windows installer?', x: c.name + ' will run with Wine and can access your profile files. Continue only if you trust this installer.', btns: [
           { t: 'Cancel', dn: 1, f() { dgClose(); } },
-          { t: 'Install', f() { dgClose(); install(); } }
+          { t: 'Install', f() { dgClose(); go(); } }
         ] });
-      } else install();
+      } else go();
     });
   }
 
@@ -384,5 +405,5 @@
       document.head.append(cursors);
     }
   });
-  window.uraxCommon = { notifications, clearNotifications, approvalButtons, privacy, nsvc, catalogApps, steamClient, esc, safe, wrong, checkInstaller, openWith, power, splash };
+  window.uraxCommon = { notifications, clearNotifications, approvalButtons, privacy, nsvc, catalogApps, steamClient, esc, safe, wrong, checkInstaller, openExe, openWith, power, splash };
 })();

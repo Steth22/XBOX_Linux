@@ -10,6 +10,9 @@ Ops:
                      how: flatpakref | bundle | appimage | unpack | flathub | wine
   install {path}  -> starts the install in the background -> {job}
   status {job}    -> {done, ok, name, error, pct}
+  open {path}     -> double-click on a .exe: {launched, name} when installed, else asks in a
+                     window (kdialog) -> {ask: yes|no|page}; 'page' = no kdialog, the page asks
+  prepare         -> fetch Proton / Wine once in the background -> {ready}
 
 Kinds handled:
   .flatpakref / .flatpakrepo  -> flatpak install --from
@@ -507,7 +510,8 @@ def proton_path() -> str:
     """A Proton already on this profile (no download), else 'GE-Proton' (umu fetches it once)."""
     steam = HOME / '.local/share/Steam'
     num = lambda p: [int(n) for n in re.findall(r'\d+', p.name)]
-    for found in (sorted((steam / 'compatibilitytools.d').glob('GE-Proton*'), key=num),
+    ge = [*(steam / 'compatibilitytools.d').glob('GE-Proton*'), *(HOME / '.local/share/umu/compatibilitytools').glob('GE-Proton*')]
+    for found in (sorted(ge, key=num),
                   sorted((p for p in (steam / 'steamapps/common').glob('Proton *') if p.name[7:8].isdigit()), key=num),
                   list((steam / 'steamapps/common').glob('Proton - Experimental'))):
         good = [p for p in found if (p / 'proton').is_file()]
@@ -529,12 +533,96 @@ def proton_environment(prefix: Path) -> dict:
     return env
 
 
+# Windows support is fetched once per profile right after sign-in (Proton and its runtime, about
+# 1 GB, or Wine when umu-run is missing), so the first install does not wait for the download.
+READY = HOME / '.local/share/uraxos/windows-ready'
+
+
+def windows_ready() -> bool:
+    try:
+        return READY.read_text().strip() == ('proton' if shutil.which('umu-run') else 'wine')
+    except OSError:
+        return False
+
+
+def prepare_windows():
+    import fcntl
+
+    if os.geteuid() == 0 or windows_ready():
+        return
+    WINE_APPS.mkdir(parents=True, exist_ok=True)
+    with (WINE_APPS / '.prepare.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return  # another window already started it
+        slow = ['nice', '-n', '15', 'ionice', '-c', '3'] if shutil.which('ionice') else ['nice', '-n', '15']
+        if shutil.which('umu-run'):
+            # A throwaway prefix: umu downloads Proton and the Steam runtime, then Wine sets up once.
+            warm = WINE_APPS / '.prepare-prefix'
+            env = proton_environment(warm)
+            ok = subprocess.run([*slow, 'umu-run', 'wineboot', '-u'], env=env, capture_output=True, timeout=5400).returncode == 0
+            shutil.rmtree(warm, ignore_errors=True)
+            kind = 'proton'
+        else:
+            RUN.mkdir(parents=True, exist_ok=True)
+            job = RUN / 'prepare.json'
+            ensure_wine(job, 'Windows apps')
+            job.unlink(missing_ok=True)
+            ok, kind = bool(shutil.which('wine')) or wine_flatpak_installed(), 'wine'
+        if ok:
+            READY.parent.mkdir(parents=True, exist_ok=True)
+            READY.write_text(kind)
+            subprocess.run(['notify-send', '-a', 'Installer', '-i', 'system-software-install', 'Windows apps are ready',
+                            'Double-click a Windows installer to install it.'], capture_output=True)
+
+
+def windows_key(installer: Path) -> str:
+    return hashlib.sha256(installer.name.casefold().encode()).hexdigest()[:20]
+
+
+def installed_shortcuts(installer: Path) -> list:
+    """The Start menu shortcuts an earlier install of this installer registered: [(name, link_key)]."""
+    folder = WINE_APPS / windows_key(installer)
+    drive = folder / 'prefix/drive_c'
+    out = []
+    for f in sorted(folder.glob('*.json')):
+        try:
+            link = drive / json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        if link.is_file() and (MENU / f'urax-app-wine-{folder.name}-{f.stem}.desktop').is_file():
+            out.append((' '.join(link.stem.split()), f.stem))
+    return out
+
+
+def open_windows(p: Path) -> dict:
+    """Double-click on a Windows .exe: run the installed app, else ask whether to install it."""
+    shortcuts = installed_shortcuts(p) if p.suffix.lower() == '.exe' else []
+    if shortcuts:
+        # The shortcut named most like the installer ("Discord" for DiscordSetup.exe), else the first.
+        words = set(re.findall(r'[a-z]{3,}', p.stem.lower()))
+        name, link_key = max(shortcuts, key=lambda s: len(words & set(re.findall(r'[a-z]{3,}', s[0].lower()))))
+        subprocess.Popen([sys.executable, __file__, '--launch-windows', windows_key(p), link_key], start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+        return {'ok': True, 'launched': True, 'name': name}
+    info = check(p)
+    if not shutil.which('kdialog'):
+        return {'ok': True, 'ask': 'page', 'name': info['name'], 'how': info['how']}
+    try:
+        answer = subprocess.run(['kdialog', '--title', info['name'], '--yes-label', 'Yes', '--no-label', 'No', '--yesno',
+                                 "This App Hasn't been Installed yet, do you want to install it?"], timeout=110).returncode
+    except subprocess.TimeoutExpired:
+        answer = 1
+    return {'ok': True, 'ask': 'yes' if answer == 0 else 'no', 'name': info['name'], 'how': info['how']}
+
+
 def install_windows(job: Path, installer: Path):
     import fcntl
 
     if os.geteuid() == 0:
         raise NotInstallable('Windows apps must be installed from a regular UraxOS profile')
-    key = hashlib.sha256(installer.name.casefold().encode()).hexdigest()[:20]
+    key = windows_key(installer)
     folder = WINE_APPS / key
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     prefix = folder / 'prefix'
@@ -545,7 +633,7 @@ def install_windows(job: Path, installer: Path):
         runner = runner_of(folder) if prefix.exists() else ('proton' if shutil.which('umu-run') else 'wine')
         if runner == 'proton':
             env = proton_environment(prefix)
-            first = env['PROTONPATH'] == 'GE-Proton'
+            first = env['PROTONPATH'] == 'GE-Proton' and not windows_ready()
             log(job, name=f'{app}: getting Proton first (only once, about 1 GB)' if first else app, pct=5 if first else 15)
             command = ['umu-run', 'start', '/wait', '/unix', str(installer.resolve())]
         else:
@@ -677,6 +765,17 @@ def main():
             return {'ok': True, 'name': info['name'], 'how': info['how'], 'ms': int((time.time() - t) * 1000)}
         except NotInstallable as e:
             return {'ok': False, 'why': str(e)}
+    if op == 'open':
+        try:
+            return open_windows(Path(r.get('path') or ''))
+        except NotInstallable as e:
+            return {'ok': False, 'why': str(e)}
+    if op == 'prepare':
+        if windows_ready():
+            return {'ready': True}
+        subprocess.Popen([sys.executable, __file__, '--prepare'], start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+        return {'ready': False}
     if op == 'install':
         path = r.get('path') or ''
         RUN.mkdir(parents=True, exist_ok=True)
@@ -699,6 +798,12 @@ def main():
 if __name__ == '__main__':
     if len(sys.argv) == 4 and sys.argv[1] == '--launch-windows':
         launch_windows(sys.argv[2], sys.argv[3])
+    if len(sys.argv) == 2 and sys.argv[1] == '--prepare':
+        try:
+            prepare_windows()
+        except Exception:  # noqa: BLE001  offline or a failed download: the next sign-in tries again
+            pass
+        raise SystemExit(0)
     if len(sys.argv) == 4 and sys.argv[1] == '--job':
         run_job(Path(sys.argv[2]), sys.argv[3])
         raise SystemExit(0)
