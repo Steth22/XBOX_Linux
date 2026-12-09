@@ -83,6 +83,19 @@ def session():
     env = {'HOME': pwd.getpwuid(uid).pw_dir, 'USER': name, 'LOGNAME': name, 'XDG_RUNTIME_DIR': str(run),
            'DBUS_SESSION_BUS_ADDRESS': f'unix:path={run}/bus', 'PATH': '/usr/local/bin:/usr/bin:/bin',
            'LANG': os.environ.get('LANG', 'C.UTF-8')}
+    # What apps started in the session get (e.g. VK_DRIVER_FILES for the PS4's own Mesa): take it
+    # from the compositor, so commands, games and screenshots run exactly as if started there.
+    for comp in ('kwin_wayland', 'plasmashell', 'urax-shell'):
+        pid = subprocess.run(['pgrep', '-u', str(uid), '-x', comp], capture_output=True, text=True).stdout.split()
+        if pid:
+            try:
+                for item in Path(f'/proc/{pid[0]}/environ').read_bytes().split(b'\0'):
+                    key, _, value = item.decode('utf-8', 'replace').partition('=')
+                    if key and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', key) and key not in ('PWD', 'OLDPWD', 'SHLVL', '_'):
+                        env.setdefault(key, value)
+            except OSError:
+                pass
+            break
     sockets = sorted(p.name for p in run.glob('wayland-*') if not p.name.endswith('.lock'))
     if sockets:
         env['WAYLAND_DISPLAY'] = sockets[0]

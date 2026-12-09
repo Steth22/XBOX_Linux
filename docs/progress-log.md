@@ -301,3 +301,12 @@ bundle, last release pack, pack tools).
 - Vulkan check at sign-in runs without the display (it died on X auth and said "none");
   RADV works on the PS4 (AMD Liverpool).
 - Verify on the PS4: screenshot in Console and PC mode, uinput pointer lands on the right spot.
+- PS4 games on the PS4 itself (2026-12-09 evening): Flathub shadPS4 is built for x86-64-v3 and dies
+  with SIGILL on the Jaguar. UraxOS builds upstream shadPS4 with -march=btver2 in Fedora 45
+  (release shadps4-jaguar, ~26 MB xz); svc/installer uses it when the CPU has no AVX2. Its first
+  run asked about save migration in a window behind the console: the launcher pre-creates
+  ~/.local/share/shadPS4/home/1000. With the session's Mesa (VK_DRIVER_FILES=/opt/ps4-mesa)
+  the GPU side starts; Fedora's RADV (KAVERI, 26.3.1) aborts in ACO on v_sub_f16.
+  Next blocker (Minecraft CUSA00265): jump to 0xffffffff after loading, likely missing system
+  modules (sys_modules from the owner's own console firmware) or an incomplete dump (199 MB).
+- urax-ai: commands get the session's environment (from kwin_wayland), e.g. VK_DRIVER_FILES.

@@ -910,6 +910,11 @@ def launch_ps4(tid: str):
             subprocess.run(['notify-send', '-a', 'UraxOS', '-i', 'dialog-warning', 'This PS4 game cannot start',
                             f'Could not get the PS4 translator: {e}'], capture_output=True)
             raise SystemExit(1)
+    # shadPS4's first run asks (in a window that opens behind the console) whether to move saves
+    # "from the old location", even when there are none; the profile folder already there = no question.
+    home = Path.home() / '.local/share/shadPS4/home/1000'
+    for sub in ('savedata', 'trophy', 'inputs'):
+        (home / sub).mkdir(parents=True, exist_ok=True)
     os.chdir(PS4_APPS / tid)
     os.execvp(command[0], command)
 
