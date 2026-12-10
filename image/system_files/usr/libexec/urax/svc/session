@@ -254,6 +254,36 @@ def drop_old_rule() -> None:
         kwin_call('/KWin', 'org.kde.KWin.reconfigure')
 
 
+KEEP_NAME = 'urax-console-keepfull'
+KEEP = """// UraxOS Console Mode: a game or app window that went full screen stays full screen. On a
+// console nothing should drop a game into a desktop window (shadPS4 handles F11 itself, past
+// its hotkey settings; Alt+Enter and others do the same). Dialogs and UraxOS windows are left alone.
+const full = new Map();
+function watch(w) {
+    if (!w.normalWindow || String(w.resourceClass).indexOf('uraxos') === 0) return;
+    if (w.fullScreen) full.set(String(w.internalId), true);
+    w.fullScreenChanged.connect(function () {
+        const id = String(w.internalId);
+        if (w.fullScreen) full.set(id, true);
+        else if (full.get(id)) w.fullScreen = true;
+    });
+}
+workspace.windowAdded.connect(watch);
+workspace.windowRemoved.connect(function (w) { full.delete(String(w.internalId)); });
+workspace.windowList().forEach(watch);
+"""
+
+
+def load_script(name: str, source: str) -> None:
+    kwin_call('/Scripting', 'org.kde.kwin.Scripting.unloadScript', f'string:{name}')
+    path = Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp')) / f'{name}.js'
+    path.write_text(source)
+    reply = kwin_call('/Scripting', 'org.kde.kwin.Scripting.loadScript', f'string:{path}', f'string:{name}')
+    num = reply.split()[-1] if reply.split() else ''
+    if num.lstrip('-').isdigit() and int(num) >= 0:
+        kwin_call(f'/Scripting/Script{num}', 'org.kde.kwin.Script.run')
+
+
 def load_window_guard() -> None:
     kwin_call('/Scripting', 'org.kde.kwin.Scripting.unloadScript', f'string:{GUARD_NAME}')
     path = Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp')) / f'{GUARD_NAME}.js'
@@ -269,6 +299,8 @@ def console_apps(on: bool) -> dict:
     temporary KWin script (nothing saved), so PC Mode and other launches are never affected."""
     drop_old_rule()
     load_window_guard()
+    if os.environ.get('URAX_SESSION') == 'console':
+        load_script(KEEP_NAME, KEEP)  # once per call: unload + load, so repeats do not stack
     kwin_call('/Scripting', 'org.kde.kwin.Scripting.unloadScript', f'string:{SCRIPT_NAME}')
     if on:
         path = Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp')) / f'{SCRIPT_NAME}.js'
