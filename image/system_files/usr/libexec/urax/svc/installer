@@ -1019,6 +1019,27 @@ def shadps4_session_hotkeys():
         os.replace(tmp, path)
 
 
+def running_ps4_games() -> set:
+    """Title IDs of this profile's running shadPS4 games (its main thread renames itself, so the
+    command line is read, not the process name)."""
+    found = set()
+    for proc in Path('/proc').iterdir():
+        if not proc.name.isdigit():
+            continue
+        try:
+            if proc.stat().st_uid != os.getuid():
+                continue
+            argv = (proc / 'cmdline').read_bytes().split(b'\0')
+        except OSError:
+            continue
+        if argv and argv[0].endswith(b'/shadps4'):
+            for arg in argv:
+                m = re.search(rb'/([A-Z]{4}\d{5})/?$', arg)
+                if m:
+                    found.add(m.group(1).decode())
+    return found
+
+
 def launch_ps4(tid: str):
     if os.geteuid() == 0 or not TITLE_ID.match(tid) or not (PS4_APPS / tid / 'eboot.bin').is_file():
         raise SystemExit(1)
@@ -1032,6 +1053,15 @@ def launch_ps4(tid: str):
         subprocess.run(['notify-send', '-a', 'UraxOS', '-i', 'dialog-warning', 'This PS4 game cannot start',
                         'PS4 games need Vulkan graphics, and the graphics driver here does not offer it.'],
                        capture_output=True)
+        raise SystemExit(1)
+    # One PS4 game at a time: a second start (Play pressed again, or another game) opened a second
+    # shadPS4 next to the first one, two games sharing the PS4's CPU and memory (2026-12-10).
+    running = running_ps4_games()
+    if tid in running:
+        raise SystemExit(0)  # already running: its window is the one to go back to
+    if running:
+        subprocess.run(['notify-send', '-a', 'UraxOS', '-i', 'dialog-information', 'A PS4 game is already running',
+                        'Close it first (Quick Menu > Close), then start this game.'], capture_output=True)
         raise SystemExit(1)
     command = ps4_command(tid)
     if not cpu_has_avx2() and not jaguar_ready():  # first launch, or an older build on the device
