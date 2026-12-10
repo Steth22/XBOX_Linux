@@ -22,13 +22,13 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
 | 14 | 2026-12-10 PS4 | Console home: the long title "MINECRAFT: PLAYSTATION®4 EDITION" runs under the notification card and is cut off at the right edge. | Screenshot 12:31 | FIXED pack 82 (one line, max 1270px, ellipsis) |
 | 15 | 2026-12-10 PS4 | The "AI Full Control" notification pops up on every AI connection, also over a game. | Screenshots 12:31, 12:34 | KEEP (security notice: the owner must see when an AI controls the device) |
 | 16 | 2026-12-10 PS4 | Two Minecraft saves are both named "New World" (033044, 035210), easy to open the wrong one. | Load screen | OPEN (owner's data, note only) |
-| 18 | 2026-12-10 PS4 | A PC Mode window (Settings > Bluetooth devices, desktop window with title bar) is open over the game in Console Mode; opened from the stray PC taskbar (#1). Console Mode should not show PC-style app windows over a game. | Screenshot 12:40 | OPEN |
+| 18 | 2026-12-10 PS4 | A PC Mode window (Settings > Bluetooth devices, desktop window with title bar) is open over the game in Console Mode; opened from the stray PC taskbar (#1). Console Mode should not show PC-style app windows over a game. | Screenshot 12:40 | FIXED with #1 (no PC desktop in Console Mode, so no PC taskbar to open it from) |
 | 19 | 2026-12-10 PS4 | Bluetooth lists "Wireless Controller – Ready to pair" under Other devices though it was paired. | Screenshot 12:40 | see #22 |
 | 20 | 2026-12-10 PS4 | Bluetooth list shows a bare MAC address (23-5E-A0-0C-FA-2B) as a device name. | Screenshot 12:40 | FIXED pack 85 ("Unknown device") |
 | 21 | 2026-12-10 PS4 | Pairing from Settings fails in Console Mode: no Bluetooth agent ("Authentication attempt without agent"), each try waits out 20–60 s. | journal 12:37–12:41 (`bt-pair 60335ms`) | FIXED pack 80 (`--agent NoInputNoOutput` on pair) |
 | 22 | 2026-12-10 PS4 | The DualShock was "Paired: yes, Bonded: no" (link key lost): BlueZ rejects it on every reconnect ("Rejected connection from !bonded device"), and Settings treated it as already paired. | bluetoothctl info; journal 12:40:05 | FIXED pack 80 (Settings re-pairs such a device); controller itself: waiting for owner to charge / re-pair |
 | 23 | 2026-12-10 PS4 | `bluetoothd`: "Unexpected NULL btd_adv_monitor_manager object upon power down" each time Bluetooth is turned off. | journal 12:38:55, 12:39:34 | OPEN (BlueZ, likely harmless) |
-| 24 | 2026-12-10 mockup | Files: a folder made with New gets the date 08/12/2026 19:28 instead of now (the mockup's file clock is fixed). | Mockup screenshot 13:01 | OPEN |
+| 24 | 2026-12-10 mockup | Files: a folder made with New gets the date 08/12/2026 19:28 instead of now (seeded files get random past dates; new ones did too). | Mockup screenshot 13:01 | FIXED pack 86 (new files: now, size 0) |
 | 25 | 2026-12-10 PS4 | `input-remapper-service` shows as two processes. | ps 13:12: second is a child of the first (same service) | NOTE (by design) |
 | 17 | 2026-12-10 PS4 | `pgrep shadps4` misses the process (its name is `shadPS4…`); tooling detail for checks. | Checks 12:23 | NOTE |
 
