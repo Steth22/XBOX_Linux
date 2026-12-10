@@ -6,8 +6,8 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
 
 | # | Seen | Problem | Evidence | Status |
 |---|------|---------|----------|--------|
-| 1 | 2026-12-10 PS4 | In Console Mode the PC Mode taskbar shows over a running game (looks like "PC Mode"). A second shell (`urax-shell.prev`, PC bar surface) runs inside the console session. | Screenshot 12:35 (taskbar over fullscreen Minecraft); journal `urax-shell.prev[421585]: bar takes the taskbar only` 12:26:12 | WORKING |
-| 2 | 2026-12-10 PS4 | F11 in a PS4 game in Console Mode drops it out of fullscreen; a second F11 does not bring it back. Not shadPS4's hotkey (F11 stays active with `hotkey_fullscreen` commented out, while F3 stops working). | Screenshots 12:33–12:34 | WORKING |
+| 1 | 2026-12-10 PS4 | In Console Mode the PC Mode taskbar shows over a running game (looks like "PC Mode"). A second shell (`urax-shell.prev`, PC bar surface) runs inside the console session. | Screenshot 12:35 (taskbar over fullscreen Minecraft); journal `urax-shell.prev[421585]: bar takes the taskbar only` 12:26:12. Cause: `urax-desk-watch` (setsid from PC Mode) counted the console's kwin_wayland as PC alive and started the PC desktop there. | FIXED pack 79 (taskbar gone on the PS4, 12:40) |
+| 2 | 2026-12-10 PS4 | F11 in a PS4 game in Console Mode drops it out of fullscreen; a second F11 does not bring it back. Not shadPS4's hotkey (F11 stays active with `hotkey_fullscreen` commented out, while F3 stops working). Probably the stray PC desktop (#1) took F11. | Screenshots 12:33–12:34 | RETEST after #1 |
 | 3 | 2026-12-10 PS4 | shadPS4 hotkeys F2/F3/F4/F5 open emulator menus (settings, friends/invitations, virtual users) during play in Console Mode. | Screenshot 12:23 (settings + Invitations) | FIXED pack 78 (commented out in Console Mode, restored elsewhere) |
 | 4 | 2026-12-10 PS4 | A run of F9 pause/resume presses deadlocked shadPS4: main thread stuck in `pthread_mutex_lock`, input dead, frame frozen with "Emulation Paused"; only SIGKILL ended it (SIGTERM ignored). | gdb backtrace 12:30; 9 pause + 9 resume lines in shad_log | FIXED pack 78 (F9/F8 off in Console Mode); upstream bug still there |
 | 5 | 2026-12-10 PS4 | Screen showed "Emulation Paused" while the log's last line was "Game Resumed" (state and overlay disagree). | Screenshot 12:29 vs shad_log | OPEN |
@@ -22,6 +22,9 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
 | 14 | 2026-12-10 PS4 | Console home: the long title "MINECRAFT: PLAYSTATION®4 EDITION" runs under the notification card and is cut off at the right edge. | Screenshot 12:31 | OPEN |
 | 15 | 2026-12-10 PS4 | The "AI Full Control" notification pops up on every AI connection, also over a game. | Screenshots 12:31, 12:34 | OPEN (decide) |
 | 16 | 2026-12-10 PS4 | Two Minecraft saves are both named "New World" (033044, 035210), easy to open the wrong one. | Load screen | OPEN (owner's data, note only) |
+| 18 | 2026-12-10 PS4 | A PC Mode window (Settings > Bluetooth devices, desktop window with title bar) is open over the game in Console Mode; opened from the stray PC taskbar (#1). Console Mode should not show PC-style app windows over a game. | Screenshot 12:40 | OPEN |
+| 19 | 2026-12-10 PS4 | Bluetooth lists "Wireless Controller – Ready to pair" under Other devices: the DualShock may have lost its pairing. | Screenshot 12:40 | OPEN (check) |
+| 20 | 2026-12-10 PS4 | Bluetooth list shows a bare MAC address (23-5E-A0-0C-FA-2B) as a device name. | Screenshot 12:40 | OPEN |
 | 17 | 2026-12-10 PS4 | `pgrep shadps4` misses the process (its name is `shadPS4…`); tooling detail for checks. | Checks 12:23 | NOTE |
 
 ## Owner tasks queued
