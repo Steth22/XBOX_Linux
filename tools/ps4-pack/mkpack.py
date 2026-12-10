@@ -9,8 +9,8 @@ from pathlib import Path, PurePosixPath
 
 repo, old_manifest, old_pack, base, out = sys.argv[1:6]
 out = Path(out); out.mkdir(parents=True, exist_ok=True)
-PREFIXES = ('usr/libexec/urax/', 'usr/share/uraxos/ui/', 'usr/share/icons/Urax/')
-FILES = ('usr/bin/urax-shell', 'usr/share/uraxos/image.env', 'etc/polkit-1/rules.d/49-uraxos-ps4-wifi.rules')
+PREFIXES = ('usr/libexec/urax/', 'usr/share/uraxos/ui/', 'usr/share/icons/Urax/', 'usr/share/uraxos/apps/')
+FILES = ('usr/bin/urax-shell', 'usr/share/uraxos/apps.list', 'usr/lib/systemd/system/urax-first-apps.service', 'usr/share/uraxos/image.env', 'etc/polkit-1/rules.d/49-uraxos-ps4-wifi.rules')
 UI = {'os/shell/' + n: 'usr/share/uraxos/ui/' + n for n in (
     'bridge.js host.js host-pc.js host-greeter.js host-common.js host-i18n.js host-desk.js host-deskicons.js '
     'host-win.js host-files.js host-taskmgr.js host-store.js host-apps.js').split()}

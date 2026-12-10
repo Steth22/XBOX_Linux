@@ -113,7 +113,7 @@ chmod 755 /usr/bin/urax-shell-ctl /usr/libexec/urax/urax-clipd
 systemctl --global enable urax-clipd.service urax-netusage.timer urax-guide.service
 chmod 755 /usr/libexec/urax/urax-guide /usr/libexec/urax/urax-padmap /usr/libexec/urax/svc/padmap /usr/libexec/urax/urax-mc-tune /usr/libexec/urax/urax-automount /usr/libexec/urax/urax-console-session /usr/libexec/urax/urax-console-inner /usr/libexec/urax/urax-ai
 
-# Built-in apps come from Flathub on first boot (see /usr/share/uraxos/apps.list).
+# System apps install from Flathub as soon as there is internet (/usr/share/uraxos/apps.list).
 chmod 755 /usr/libexec/urax/urax-first-apps /usr/libexec/urax/urax-greeter-session
 systemctl enable urax-first-apps.service urax-appstream.timer
 chmod 755 /usr/libexec/urax/urax-update-check

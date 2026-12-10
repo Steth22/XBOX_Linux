@@ -6,6 +6,24 @@
   const U = window.urax;
   const nsvc = (op, x) => U.svc('notify', Object.assign({ op }, x || {}));
 
+  // System apps under UraxOS names and icons (owner decision 2026-12-10). The Flatpak stays as
+  // it is; only how Console and PC Mode show it changes.
+  const BRAND = {
+    'com.google.Chrome': ['Urax Browser', 'browser'],
+    'com.dec05eba.gpu_screen_recorder': ['Urax Recorder', 'recorder'],
+    'org.kde.elisa': ['Urax Music', 'music'],
+    'org.kde.okular': ['Urax Reader', 'reader'],
+    'org.kde.kcalc': ['Urax Calculator', 'calculator'],
+    'org.kde.kclock': ['Urax Clock', 'clock'],
+    'org.kde.marknote': ['Urax Notes', 'notes'],
+    'org.gnome.SoundRecorder': ['Urax Sound Recorder', 'soundrec'],
+    'com.usebottles.bottles': ['Urax Windows Apps', 'winapps'],
+    'com.heroicgameslauncher.hgl': ['Urax Game Launcher', 'games'],
+    'org.kde.kamoso': ['Urax Camera', 'camera'],
+    'org.kde.kolourpaint': ['Urax Painter', 'painter'],
+    'org.kde.haruna': ['Urax Video Player', 'video'],
+  };
+  window.uraxBrand = BRAND;
   function catalogApps(callback) {
     U.apps(async list => {
       if (!Array.isArray(list)) { callback(list); return; }
@@ -14,6 +32,8 @@
       const icons = reply?.ok ? reply.result : {};
       callback(list.map(app => {
         const icon = icons?.[app.id];
+        const brand = BRAND[app.id];
+        if (brand) return { ...app, n: brand[0], icon: 'file:///usr/share/uraxos/apps/' + brand[1] + '.svg' };
         return { ...app, icon: typeof icon === 'string' && icon.startsWith('file:///') ? icon : null };
       }));
     });

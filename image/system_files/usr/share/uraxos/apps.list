@@ -1,21 +1,15 @@
-# Apps UraxOS installs from Flathub on first boot (one Flatpak id per line).
-# They update with the store and can be removed in Settings > Apps.
-com.brave.Browser
-com.discordapp.Discord
+# UraxOS system apps (owner decision 2026-12-10): installed from Flathub as soon as there is
+# internet, shown under Urax names and icons (host-common.js BRAND). One Flatpak id per line.
+com.google.Chrome
+com.dec05eba.gpu_screen_recorder
 org.kde.elisa
 org.kde.okular
 org.kde.kcalc
 org.kde.kclock
-org.kde.kweather
 org.kde.marknote
 org.gnome.SoundRecorder
 com.usebottles.bottles
 com.heroicgameslauncher.hgl
-com.dec05eba.gpu_screen_recorder
-org.mozilla.Thunderbird
 org.kde.kamoso
 org.kde.kolourpaint
 org.kde.haruna
-org.kde.alligator
-org.gnome.Maps
-org.gnome.NetworkDisplays

@@ -4,7 +4,7 @@
 # Exits 1 when anything is still missing; the service then tries again a few minutes later,
 # so Wi-Fi set up after the first boot is enough (no restart needed).
 set -u
-STAMP=/var/lib/urax/apps-installed
+STAMP=/var/lib/urax/apps-installed-v2
 PAUSED=/var/lib/urax/brave-install-paused
 BRAVE=com.brave.Browser
 case "${1:-}" in ''|--brave) ;; *) exit 2 ;; esac
@@ -12,12 +12,8 @@ mkdir -p /var/lib/urax /run/urax
 exec 9>/run/urax/first-apps.lock
 flock -n 9 || exit 0
 
-# No automatic downloads: apps are installed only when the user asks (Store, or Brave from
-# Settings). The boot-time service run (no arguments) just marks itself done and stops.
-if [ -z "${1:-}" ]; then
-  touch "$STAMP"
-  exit 0
-fi
+# Owner decision 2026-12-10: the system apps (apps.list) come preinstalled, so the boot-time
+# run (no arguments) installs them all in the background. Brave stays an on-request install.
 
 add_remote() {
   timeout 60 flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
@@ -52,7 +48,7 @@ with open(p, 'w') as f:
     c.write(f, space_around_delimiters=False)
 EOF
 }
-if [ ! -e "$PAUSED" ]; then
+if [ "${1:-}" = --brave ] && [ ! -e "$PAUSED" ]; then
   add_remote && install_app "$BRAVE" || exit 1
   if [ ! -e /var/lib/urax/brave-default-set ]; then
     set_browser && touch /var/lib/urax/brave-default-set
@@ -69,6 +65,14 @@ for app in "${APPS[@]}"; do
 done
 if [ "$failed" -eq 0 ]; then
   touch "$STAMP"
+  # Chrome is the default browser unless the owner set Brave up.
+  if [ ! -e /var/lib/urax/brave-default-set ] && flatpak info --system com.google.Chrome >/dev/null 2>&1; then
+    sed -i 's/com\.brave\.Browser\.desktop/com.google.Chrome.desktop/' /etc/xdg/mimeapps.list 2>/dev/null
+    grep -q 'com.google.Chrome.desktop' /etc/xdg/mimeapps.list 2>/dev/null || {
+      mkdir -p /etc/xdg
+      printf '[Default Applications]\nx-scheme-handler/http=com.google.Chrome.desktop\nx-scheme-handler/https=com.google.Chrome.desktop\ntext/html=com.google.Chrome.desktop\n' >> /etc/xdg/mimeapps.list
+    }
+  fi
   exit 0
 fi
 echo "$failed app(s) could not be installed; trying again later"

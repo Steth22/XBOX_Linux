@@ -1,6 +1,6 @@
 [Unit]
-Description=UraxOS: install the built-in apps from Flathub (first boot)
-ConditionPathExists=!/var/lib/urax/apps-installed
+Description=UraxOS: install the system apps from Flathub (as soon as there is internet)
+ConditionPathExists=!/var/lib/urax/apps-installed-v2
 After=network-online.target
 Wants=network-online.target
 # Keep retrying until it works (no internet on the first boot is normal).
