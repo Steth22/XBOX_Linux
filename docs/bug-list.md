@@ -28,7 +28,8 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
 | 21 | 2026-12-10 PS4 | Pairing from Settings fails in Console Mode: no Bluetooth agent ("Authentication attempt without agent"), each try waits out 20–60 s. | journal 12:37–12:41 (`bt-pair 60335ms`) | FIXED pack 80 (`--agent NoInputNoOutput` on pair) |
 | 22 | 2026-12-10 PS4 | The DualShock was "Paired: yes, Bonded: no" (link key lost): BlueZ rejects it on every reconnect ("Rejected connection from !bonded device"), and Settings treated it as already paired. | bluetoothctl info; journal 12:40:05 | FIXED pack 80 (Settings re-pairs such a device); controller itself: waiting for owner to charge / re-pair |
 | 23 | 2026-12-10 PS4 | `bluetoothd`: "Unexpected NULL btd_adv_monitor_manager object upon power down" each time Bluetooth is turned off. | journal 12:38:55, 12:39:34 | OPEN (BlueZ, likely harmless) |
+| 24 | 2026-12-10 mockup | Files: a folder made with New gets the date 08/12/2026 19:28 instead of now (the mockup's file clock is fixed). | Mockup screenshot 13:01 | OPEN |
 | 17 | 2026-12-10 PS4 | `pgrep shadps4` misses the process (its name is `shadPS4…`); tooling detail for checks. | Checks 12:23 | NOTE |
 
 ## Owner tasks queued
-- Rebuild the Files window in the HTML mockup (Windows 11 File Explorer layout, UraxOS dark theme, hover/selected #4FB3F6, Fluent icons).
+- DONE 2026-12-10: Files window in the HTML mockup rebuilt in the Windows 11 File Explorer layout (Fluent UI System Icons, MIT; license in design/assets).
