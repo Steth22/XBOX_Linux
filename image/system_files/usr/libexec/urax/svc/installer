@@ -22,7 +22,10 @@ Kinds handled:
                                  when the program misses libraries, Flathub's build instead
   Windows .exe               -> Wine, in a separate prefix for each installer
   PS4 game folder (eboot.bin) -> copied to ~/.local/share/urax-apps/ps4/<TITLE_ID> and run by
-                                 shadPS4 (Flathub), which translates the PS4 system calls and
+                                 shadPS4 (Flathub; on the PS4 itself our Jaguar build). An update
+                                 folder (CATEGORY gp) goes to <TITLE_ID>-UPDATE, which shadPS4
+                                 lays over the game; an add-on (ac) to shadPS4's addcont folder.
+                                 shadPS4 translates the PS4 system calls and
                                  graphics; the game's own code runs on the processor directly.
                                  Folders come from the player's own dumps; .pkg files are not
                                  handled (they are encrypted, and shadPS4 no longer reads them).
@@ -256,20 +259,33 @@ def param_sfo(path: Path) -> dict:
 
 
 def ps4_folder(p: Path):
-    """The game folder for a double-clicked eboot.bin (or the folder itself), else None."""
+    """The PS4 folder (game, update or add-on) for a double-clicked eboot.bin or the folder itself."""
     folder = p if p.is_dir() else p.parent
-    if (folder / 'eboot.bin').is_file() and (folder / 'sce_sys' / 'param.sfo').is_file():
+    if (folder / 'sce_sys' / 'param.sfo').is_file():
         return folder
     return None
 
 
 def ps4_check(folder: Path) -> dict:
+    """What a PS4 folder is, from param.sfo's CATEGORY: gd = game, gp = update (patch), ac = add-on (DLC)."""
     sfo = param_sfo(folder / 'sce_sys' / 'param.sfo')
     tid = str(sfo.get('TITLE_ID', '')).strip()
     if not TITLE_ID.match(tid):
         raise NotInstallable('This PS4 game folder has no valid title ID')
-    name = ' '.join(str(sfo.get('TITLE', '')).split()) or tid
-    return {'how': 'ps4', 'name': name, 'id': tid}
+    title = ' '.join(str(sfo.get('TITLE', '')).split()) or tid
+    category = str(sfo.get('CATEGORY', '')).strip().lower()
+    if category.startswith('gp'):
+        version = str(sfo.get('APP_VER', '')).strip()
+        return {'how': 'ps4', 'kind': 'update', 'id': tid, 'version': version,
+                'name': f'{title} update {version}'.strip()}
+    if category == 'ac':
+        label = str(sfo.get('CONTENT_ID', ''))[20:].strip()
+        if not re.fullmatch(r'[A-Za-z0-9_-]{1,16}', label):
+            raise NotInstallable('This PS4 add-on has no valid content ID')
+        return {'how': 'ps4', 'kind': 'dlc', 'id': tid, 'label': label, 'name': title}
+    if not (folder / 'eboot.bin').is_file():
+        raise NotInstallable('This PS4 game folder has no eboot.bin')
+    return {'how': 'ps4', 'kind': 'game', 'id': tid, 'name': title}
 
 
 def check(p: Path) -> dict:
@@ -844,6 +860,25 @@ def launch_windows(key: str, link_key: str):
     os.execvpe(command[0], command, env)
 
 
+def shadps4_data() -> Path:
+    """shadPS4's own data folder: our Jaguar build uses ~/.local/share, Flathub's its sandbox."""
+    if not cpu_has_avx2():
+        return HOME / '.local/share/shadPS4'
+    return HOME / '.var/app' / SHADPS4 / 'data/shadPS4'
+
+
+def ps4_target(info: dict) -> Path:
+    """Where shadPS4 looks for each kind: the game folder, a sibling "-UPDATE" folder that it lays
+    over the game, and addcont/<title ID>/<entitlement label> for add-ons."""
+    tid = info['id']
+    kind = info.get('kind', 'game')
+    if kind == 'update':
+        return PS4_APPS / f'{tid}-UPDATE'
+    if kind == 'dlc':
+        return shadps4_data() / 'addcont' / tid / info['label']
+    return PS4_APPS / tid
+
+
 def install_ps4(job: Path, src: Path, info: dict):
     if os.geteuid() == 0:
         raise NotInstallable('PS4 games must be installed from a regular UraxOS profile')
@@ -858,16 +893,19 @@ def install_ps4(job: Path, src: Path, info: dict):
         if not have:
             log(job, name=info['name'], note='Getting the PS4 translator (only the first time)', pct=5)
             flatpak(job, ['flathub', SHADPS4], 'shadPS4')
-    dest = PS4_APPS / tid
+    dest = ps4_target(info)
+    kind = info.get('kind', 'game')
+    if kind != 'game' and not (PS4_APPS / tid / 'eboot.bin').is_file():
+        raise NotInstallable('Install the game first, then its update or add-on')
     log(job, name=info['name'], note='', pct=40, phase=None, total=0, done_bytes=0, speed=None, eta=None)
     if src.resolve() != dest.resolve():
-        PS4_APPS.mkdir(parents=True, exist_ok=True)
-        stage = PS4_APPS / f'.{tid}.part'
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        stage = dest.parent / f'.{dest.name}.part'
         shutil.rmtree(stage, ignore_errors=True)
         total = sum(f.stat().st_size for f in src.rglob('*') if f.is_file()) or 1
         done = [0]
         started = time.monotonic()
-        log(job, name=info['name'], note='Copying the game', phase='copy', total=total, done_bytes=0, speed=None, eta=None)
+        log(job, name=info['name'], note={'update': 'Copying the update', 'dlc': 'Copying the add-on'}.get(kind, 'Copying the game'), phase='copy', total=total, done_bytes=0, speed=None, eta=None)
 
         def copy(a, b):
             shutil.copy2(a, b)
@@ -877,7 +915,7 @@ def install_ps4(job: Path, src: Path, info: dict):
             log(job, pct=40 + int(55 * done[0] / total), done_bytes=done[0], speed=int(rate),
                 eta=int((total - done[0]) / rate) if rate > 0 else None)
         shutil.copytree(src, stage, copy_function=copy, symlinks=False)
-        old = PS4_APPS / f'.{tid}.old'
+        old = dest.parent / f'.{dest.name}.old'
         if dest.exists():
             shutil.rmtree(old, ignore_errors=True)
             dest.rename(old)
@@ -885,6 +923,8 @@ def install_ps4(job: Path, src: Path, info: dict):
         shutil.rmtree(old, ignore_errors=True)
     # shadPS4 runs in a Flatpak sandbox: let it read the installed games.
     subprocess.run(['flatpak', 'override', '--user', f'--filesystem={PS4_APPS}', SHADPS4], capture_output=True)
+    if kind != 'game':  # the game's own menu entry starts it with the update / add-on
+        return info['name']
     icon = dest / 'sce_sys' / 'icon0.png'
     write_entry(f'ps4-{tid}', info['name'], f'/usr/libexec/urax/svc/installer --launch-ps4 {tid}',
                 str(icon) if icon.is_file() else 'applications-games', comment='PS4 game', categories='Game;')
@@ -933,7 +973,12 @@ def launch_ps4(tid: str):
 
 def open_ps4(folder: Path, info: dict) -> dict:
     tid = info['id']
-    if (MENU / f'urax-app-ps4-{tid}.desktop').is_file() and (PS4_APPS / tid / 'eboot.bin').is_file():
+    game = (MENU / f'urax-app-ps4-{tid}.desktop').is_file() and (PS4_APPS / tid / 'eboot.bin').is_file()
+    target = ps4_target(info)
+    here = info.get('kind', 'game') == 'game' or (target / 'sce_sys' / 'param.sfo').is_file()
+    if here and info.get('kind') == 'update':  # an older update there: offer this one
+        here = str(param_sfo(target / 'sce_sys' / 'param.sfo').get('APP_VER', '')).strip() == info.get('version')
+    if game and here:
         subprocess.Popen([sys.executable, __file__, '--launch-ps4', tid], start_new_session=True,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
         return {'ok': True, 'launched': True, 'name': info['name']}
