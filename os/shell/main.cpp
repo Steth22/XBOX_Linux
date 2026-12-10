@@ -178,7 +178,9 @@ int main(int argc, char *argv[]) {
     auto *view = new ShellView;
     view->setPage(page);
     view->setWindowTitle(surface == "console" ? "UraxOS" : "UraxOS " + surface);
-    if (surface == "bar") {
+    // The console surface too: holding PS over a game shows only the Quick Menu, with the game
+    // still visible behind it (the page paints its own black background otherwise).
+    if (surface == "bar" || surface == "console") {
       view->setAttribute(Qt::WA_TranslucentBackground);
       view->setStyleSheet("background:transparent");
       page->setBackgroundColor(Qt::transparent);
@@ -424,7 +426,8 @@ int main(int argc, char *argv[]) {
         v->raise();
         v->activateWindow();
         v->setFocus();
-        if (line == "guide-hold") v->page()->runJavaScript("setTimeout(() => window.qpOpen && qpOpen(), 400)");
+        // Held over a game or app: the Quick Menu over it (qpOverlay), not over Home.
+        if (line == "guide-hold") v->page()->runJavaScript("setTimeout(() => window.qpOverlay ? qpOverlay() : window.qpOpen && qpOpen(), 50)");
         continue;
       }
       if (appwin) {  // a second "open Settings" brings the existing window forward

@@ -2324,3 +2324,42 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
     }
   });
 })();
+
+// Quick Menu over a game (Console Mode): holding PS while a game or app is in front shows only
+// the Quick Menu, with the game still visible behind it (the console window is translucent,
+// main.cpp). Closing the menu brings the game back; an item that opens a console screen
+// (Settings, Library, a dialog...) ends the overlay and shows the console as usual.
+(function () {
+  const U = window.urax;
+  if (!U || U.mode() !== 'console' || typeof qpOpen !== 'function') return;
+  const css = document.createElement('style');
+  css.textContent = 'html{background:#000}' +
+    'html.qov,html.qov body,html.qov #fit,html.qov #stage{background:transparent!important}' +
+    'html.qov #stage>*:not(#qp):not(#dg):not(#kb):not(#toast):not(#nwrap){opacity:0!important;pointer-events:none!important}' +
+    'html.qov #stage::before{content:"";position:absolute;inset:0;background:rgba(0,0,0,.45);pointer-events:none}';
+  document.head.appendChild(css);
+  const root = document.documentElement;
+  let gameWin = null;
+  const consoleBusy = () => !!(qpo || (typeof setOpen !== 'undefined' && setOpen) || (typeof libOpen !== 'undefined' && libOpen) ||
+    (typeof galOpen !== 'undefined' && galOpen) || (typeof dgOn !== 'undefined' && dgOn) || (typeof K !== 'undefined' && K.on));
+  window.qpOverlay = function () {
+    U.windows(list => {
+      list = Array.isArray(list) ? list : [];
+      const g = list.find(w => w.active) || list.find(w => w.full && !w.min) || list.find(w => !w.min);
+      if (!g) { qpOpen(); return; }  // nothing running: the plain Quick Menu over Home
+      gameWin = g.id;
+      root.classList.add('qov');
+      qpOpen();
+    });
+  };
+  const close = qpClose;
+  qpClose = function () {
+    close.apply(this, arguments);
+    if (!root.classList.contains('qov')) return;
+    setTimeout(() => {
+      root.classList.remove('qov');
+      if (!consoleBusy() && gameWin) U.winActivate(gameWin);  // back to the game
+      gameWin = null;
+    }, 80);
+  };
+})();
