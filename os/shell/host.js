@@ -206,7 +206,7 @@
     if (!again && /--launch-ps4 /.test(exec)) {
       U.windows(list => {
         const g = (Array.isArray(list) ? list : []).find(w => /shadps4/i.test((w.app || '') + ' ' + (w.title || '')));
-        if (g) { toast('Back to ' + name); U.winActivate(g.id); } else run(name, exec, true);
+        if (g) { toast('Back to ' + name); U.svc('session', { op: 'raise', app: g.app }); } else run(name, exec, true);
       });
       return;
     }
@@ -2356,7 +2356,7 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
       list = Array.isArray(list) ? list : [];
       const g = list.find(w => w.active) || list.find(w => w.full && !w.min) || list.find(w => !w.min);
       if (!g) { qpOpen(); return; }  // nothing running: the plain Quick Menu over Home
-      gameWin = g.id;
+      gameWin = g.app;
       root.classList.add('qov');
       qpOpen();
     });
@@ -2367,7 +2367,7 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
     if (!root.classList.contains('qov')) return;
     setTimeout(() => {
       root.classList.remove('qov');
-      if (!consoleBusy() && gameWin) U.winActivate(gameWin);  // back to the game
+      if (!consoleBusy() && gameWin) U.svc('session', { op: 'raise', app: gameWin });  // back to the game
       gameWin = null;
     }, 80);
   };
