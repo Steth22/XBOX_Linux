@@ -23,6 +23,7 @@ import socket
 import struct
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 SESSION_CMD = ['/usr/libexec/urax/urax-plasma-session']
@@ -337,12 +338,23 @@ def raise_app(app: str) -> dict:
     Quick Menu over a game). KWin's activate request leaves a minimized window minimized."""
     if not re.fullmatch(r'[A-Za-z0-9._-]{1,80}', app or ''):
         return {'ok': False, 'error': 'bad app'}
-    load_script('urax-raise', """workspace.windowList().forEach(function (w) {
+    # A fresh script name each time: KWin refuses (-1) to load a name it still has loaded, and the
+    # unload of the previous one is not always done yet, so a reused name ran only the first time.
+    name = f'urax-raise-{os.getpid()}-{time.monotonic_ns()}'
+    path = Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp')) / 'urax-raise.js'
+    path.write_text("""workspace.windowList().forEach(function (w) {
     if (String(w.resourceClass) !== %s || !w.normalWindow) return;
     w.minimized = false;
     workspace.activeWindow = w;
 });
 """ % json.dumps(app))
+    reply = kwin_call('/Scripting', 'org.kde.kwin.Scripting.loadScript', f'string:{path}', f'string:{name}')
+    num = reply.split()[-1] if reply.split() else ''
+    if not (num.lstrip('-').isdigit() and int(num) >= 0):
+        return {'ok': False, 'error': 'KWin did not load the script'}
+    kwin_call(f'/Scripting/Script{num}', 'org.kde.kwin.Script.run')
+    time.sleep(0.3)
+    kwin_call('/Scripting', 'org.kde.kwin.Scripting.unloadScript', f'string:{name}')
     return {'ok': True}
 
 
