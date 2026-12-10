@@ -32,6 +32,7 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
 | 25 | 2026-12-10 PS4 | `input-remapper-service` shows as two processes. | ps 13:12: second is a child of the first (same service) | NOTE (by design) |
 | 26 | 2026-12-10 PS4 | Leaving Console Mode for PC Mode gave a black screen: the console's dead display (wayland-0) stayed in the user manager's environment, urax-shell --desktop aborted twice ("no Qt platform plugin"), and no desk watcher was left to retry. | journal 13:27:19-13:29, coredumps | FIXED pack 87 (unset stale env + restart urax-desk-watch per PC Mode start) |
 | 27 | 2026-12-10 PS4 | DS4 plugged in by USB in Console Mode: "sixaxis: Authentication attempt without agent", so the cable pairing is refused. | journal 13:23:50 | OPEN |
+| 28 | 2026-12-10 PS4 | PC Mode > Switch to Console Mode: the console screen opened first, then asked "Switch to Console Mode?"; "Switch" showed power options and nothing switched. KWin asks every window to close at logout; the UraxOS shell windows answer a close with their power menu, so the KDE logout never finished (screen black). | Owner report 13:3x; journal 13:32:59; plasma-shutdown stuck | FIXED pack 88 (no question when nothing is open; switch/sign-out closes the shell windows first, then KDE logout, forced after 15 s) |
 | 17 | 2026-12-10 PS4 | `pgrep shadps4` misses the process (its name is `shadPS4…`); tooling detail for checks. | Checks 12:23 | NOTE |
 
 ## Owner tasks queued

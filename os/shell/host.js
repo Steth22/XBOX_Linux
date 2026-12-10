@@ -2304,7 +2304,8 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
   };
   const ask = (to, stay) => names().then(open => {
     const target = to === 'pc' ? 'PC Mode' : 'Console Mode', here = to === 'pc' ? 'Console Mode' : 'PC Mode';
-    if (to === 'pc' && !open.length) { go(to); return; }
+    // Nothing open: nothing to lose, so no question (the owner had chosen the switch already).
+    if (!open.length) { go(to); return; }
     const list = open.length ? ' Open now: ' + open.slice(0, 5).join(', ') + (open.length > 5 ? ' and ' + (open.length - 5) + ' more' : '') + '.' : '';
     dgOpen({ t: 'Switch to ' + target + '?', x: here + ' closes so ' + target + ' gets the whole system.' + list + (open.length ? ' Save your work first.' : ''), btns: [
       { t: 'Switch', f() { dgClose(); go(to); } },

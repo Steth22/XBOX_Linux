@@ -95,13 +95,28 @@ def session_kind() -> str:
     return kind if kind in ('console', 'pc') else ''
 
 
+# Ending PC Mode runs detached: it closes the UraxOS windows first, and this service is a child
+# of one of them. KWin asks every window to close at logout; the UraxOS shell windows answer
+# that with their power menu instead (Alt+F4 behaviour), so the logout never finished and the
+# owner saw power options after "Switch" (2026-12-10). Apps then get the normal KDE logout (they
+# can save); if Plasma is still up after 15 s, its session manager and KWin are stopped.
+END_PLASMA = r"""
+sleep 1
+pkill -u "$(id -u)" -f '^/usr/bin/python3 /usr/libexec/urax/urax-desk-watch'
+pkill -u "$(id -u)" -x urax-shell
+sleep 1
+busctl --user --timeout=10 call org.kde.Shutdown /Shutdown org.kde.Shutdown logout
+for _ in $(seq 15); do pgrep -u "$(id -u)" -x startplasma-way >/dev/null || exit 0; sleep 1; done
+systemctl --user stop plasma-ksmserver.service plasma-kwin_wayland.service graphical-session.target
+"""
+
+
 def end_plasma() -> bool:
-    try:
-        r = subprocess.run(['busctl', '--user', '--timeout=8', 'call', 'org.kde.Shutdown',
-                            '/Shutdown', 'org.kde.Shutdown', 'logout'], capture_output=True, text=True, timeout=10)
-        return r.returncode == 0
-    except (FileNotFoundError, subprocess.TimeoutExpired):
+    if not subprocess.run(['pgrep', '-u', str(os.getuid()), '-x', 'startplasma-way'], capture_output=True).stdout:
         return False
+    subprocess.Popen(['sh', '-c', END_PLASMA], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+    return True
 
 
 def end_console() -> bool:
@@ -145,6 +160,10 @@ def logout() -> dict:
         if sid:
             process = subprocess.run(['loginctl', 'terminate-session', sid], capture_output=True, timeout=12)
             return {'ok': process.returncode == 0, 'error': 'Could not close the current session'}
+    # PC Mode of the switching sessions: end Plasma the same way as a mode switch (no next mode
+    # is written, so the sign-in loop ends and the profile picker comes back).
+    if session_kind() == 'pc' and end_plasma():
+        return {'ok': True}
     if os.environ.get('DBUS_SESSION_BUS_ADDRESS') and 'kde' in os.environ.get('XDG_CURRENT_DESKTOP', '').lower():
         try:
             result = subprocess.run(['busctl', '--user', '--timeout=8', 'call', 'org.kde.Shutdown',
