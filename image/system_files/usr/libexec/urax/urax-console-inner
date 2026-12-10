@@ -2,6 +2,12 @@
 # Runs inside the lean Console Mode session's KWin (see urax-console-session). KWin ends the
 # session when this script ends.
 RUN=${XDG_RUNTIME_DIR:-/tmp}
+# The apps' output log (bridge.js launch) is never trimmed by anything else: a PS4 game's output
+# grew it to ~900,000 lines. Keep the last 2000 lines once it passes 4 MB.
+APPLOG="$HOME/.local/state/uraxos/apps.log"
+if [ -f "$APPLOG" ] && [ "$(stat -c %s "$APPLOG" 2>/dev/null || echo 0)" -gt 4194304 ]; then
+  tail -n 2000 "$APPLOG" > "$APPLOG.new" 2>/dev/null && mv -f "$APPLOG.new" "$APPLOG"
+fi
 # Apps started by systemd or D-Bus (portals, notifications, the clipboard helper) must find
 # this session's display.
 dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XAUTHORITY \

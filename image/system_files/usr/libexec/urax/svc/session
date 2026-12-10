@@ -295,24 +295,36 @@ workspace.windowList().forEach(watch);
 """
 
 
+def unload_script(name: str) -> None:
+    last = Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp')) / f'{name}.loaded'
+    try:
+        previous = last.read_text().strip()
+    except OSError:
+        previous = ''
+    for old in {name, previous} - {''}:
+        kwin_call('/Scripting', 'org.kde.kwin.Scripting.unloadScript', f'string:{old}')
+    last.unlink(missing_ok=True)
+
+
 def load_script(name: str, source: str) -> None:
-    kwin_call('/Scripting', 'org.kde.kwin.Scripting.unloadScript', f'string:{name}')
-    path = Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp')) / f'{name}.js'
+    """Load a lasting KWin script, replacing the one loaded before under this name. Each load has
+    a fresh KWin name (KWin refuses a name it still has loaded, and an unload is not always done
+    in time); the last one is kept in the runtime folder so the next load can unload it."""
+    run = Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp'))
+    last = run / f'{name}.loaded'
+    unload_script(name)  # also the plain name, loaded by an older version
+    fresh = f'{name}-{time.monotonic_ns()}'
+    path = run / f'{name}.js'
     path.write_text(source)
-    reply = kwin_call('/Scripting', 'org.kde.kwin.Scripting.loadScript', f'string:{path}', f'string:{name}')
+    reply = kwin_call('/Scripting', 'org.kde.kwin.Scripting.loadScript', f'string:{path}', f'string:{fresh}')
     num = reply.split()[-1] if reply.split() else ''
     if num.lstrip('-').isdigit() and int(num) >= 0:
         kwin_call(f'/Scripting/Script{num}', 'org.kde.kwin.Script.run')
+        last.write_text(fresh)
 
 
 def load_window_guard() -> None:
-    kwin_call('/Scripting', 'org.kde.kwin.Scripting.unloadScript', f'string:{GUARD_NAME}')
-    path = Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp')) / f'{GUARD_NAME}.js'
-    path.write_text(GUARD)
-    reply = kwin_call('/Scripting', 'org.kde.kwin.Scripting.loadScript', f'string:{path}', f'string:{GUARD_NAME}')
-    num = reply.split()[-1] if reply.split() else ''
-    if num.lstrip('-').isdigit() and int(num) >= 0:
-        kwin_call(f'/Scripting/Script{num}', 'org.kde.kwin.Script.run')
+    load_script(GUARD_NAME, GUARD)
 
 
 def console_apps(on: bool) -> dict:
@@ -322,14 +334,10 @@ def console_apps(on: bool) -> dict:
     load_window_guard()
     if os.environ.get('URAX_SESSION') == 'console':
         load_script(KEEP_NAME, KEEP)  # once per call: unload + load, so repeats do not stack
-    kwin_call('/Scripting', 'org.kde.kwin.Scripting.unloadScript', f'string:{SCRIPT_NAME}')
     if on:
-        path = Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp')) / f'{SCRIPT_NAME}.js'
-        path.write_text(SCRIPT)
-        reply = kwin_call('/Scripting', 'org.kde.kwin.Scripting.loadScript', f'string:{path}', f'string:{SCRIPT_NAME}')
-        num = reply.split()[-1] if reply.split() else ''
-        if num.lstrip('-').isdigit() and int(num) >= 0:
-            kwin_call(f'/Scripting/Script{num}', 'org.kde.kwin.Script.run')
+        load_script(SCRIPT_NAME, SCRIPT)
+    else:
+        unload_script(SCRIPT_NAME)
     return {'ok': True}
 
 
