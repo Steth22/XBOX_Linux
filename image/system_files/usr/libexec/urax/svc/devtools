@@ -15,6 +15,8 @@ Ops:
   ai-copy {what}           copy the Claude Code command, the Codex settings or the token
 """
 import json
+import os
+from pathlib import Path
 import re
 import socket
 import subprocess
@@ -69,6 +71,8 @@ def remote_set(feature, enabled):
 
 AI_CONF = '/etc/uraxos/ai.json'
 AI_PORT = 8767
+# Left by urax-ai when the owner stops an AI with Options / Esc; removing it allows AI control again.
+AI_STOP = Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}') / 'urax-ai-stopped'
 
 
 def ai_status():
@@ -80,7 +84,8 @@ def ai_status():
     except (OSError, ValueError):
         token = ''
     ips = [ip for ip in addresses() if re.match(r'^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\.', ip)]
-    return {'on': on, 'running': running, 'token': token, 'ip': ips[0] if ips else '', 'port': AI_PORT}
+    return {'on': on, 'running': running, 'token': token, 'ip': ips[0] if ips else '', 'port': AI_PORT,
+            'stopped': AI_STOP.exists()}
 
 
 def ai_root(action):
@@ -118,6 +123,9 @@ def main():
     elif op == 'remote-set':
         out = remote_set(r.get('feature'), r.get('on') is True)
     elif op == 'ai-status':
+        out = {'ok': True, 'result': ai_status()}
+    elif op == 'ai-allow':
+        AI_STOP.unlink(missing_ok=True)
         out = {'ok': True, 'result': ai_status()}
     elif op == 'ai-set':
         out = ai_root('ai-enable' if r.get('on') is True else 'ai-disable')

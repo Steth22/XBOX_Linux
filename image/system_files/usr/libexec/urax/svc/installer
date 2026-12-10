@@ -1056,7 +1056,21 @@ def launch_ps4(tid: str):
         raise SystemExit(1)
     # One PS4 game at a time: a second start (Play pressed again, or another game) opened a second
     # shadPS4 next to the first one, two games sharing the PS4's CPU and memory (2026-12-10).
+    # A lock held for the game's whole life (the file descriptor passes through exec to shadPS4):
+    # two starts close together both saw no game yet and both started one (Codex audit #3).
+    RUN.mkdir(parents=True, exist_ok=True)
+    lock = os.open(RUN / 'ps4-game.lock', os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        locked = True
+    except OSError:
+        locked = False
     running = running_ps4_games()
+    if not locked and tid not in running:
+        subprocess.run(['notify-send', '-a', 'UraxOS', '-i', 'dialog-information', 'A PS4 game is already starting',
+                        'Wait for it, or close it first (Quick Menu > Close), then start this game.'], capture_output=True)
+        raise SystemExit(1)
+    os.set_inheritable(lock, True)
     if tid in running:
         raise SystemExit(0)  # already running: its window is the one to go back to
     if running:

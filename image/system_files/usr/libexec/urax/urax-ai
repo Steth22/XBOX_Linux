@@ -13,6 +13,7 @@ profile sees a notice while an AI is working.
 """
 import base64
 import fcntl
+import select
 import hmac
 import ipaddress
 import json
@@ -131,6 +132,161 @@ def notice(peer):
                  'Turn it off in Settings > Developer.'], timeout=5)
     except (ToolError, OSError, subprocess.SubprocessError):
         pass
+
+
+# ---------------------------------------------------------------- the AI at the controls
+# Owner decision 2026-12-10: while an AI controls the device, an orange frame says so ("AI is
+# Running Right Now", urax-shell --ai-overlay), the owner's own keyboard, mouse and controllers
+# are held (EVIOCGRAB: only this service reads them), and Options or Esc stops the AI. A stop
+# lasts until the owner allows it again (Settings > Developer > AI Full Control). Read-only
+# tools (looking at the screen, logs, files) do not count as control.
+READ_ONLY = {'screenshot', 'system_info', 'logs', 'read_file', 'list_dir'}
+IDLE_AFTER = 20  # seconds without a control call: the frame goes and the owner has the device back
+EVIOCGRAB = 0x40044590
+KEY_ESC, BTN_START = 1, 0x13b
+NOT_GRABBED = ('UraxOS AI', 'Power Button', 'Sleep Button', 'Lid Switch', 'Video Bus', 'PC Speaker')
+
+
+class Control:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.busy = 0
+        self.last = 0.0
+        self.on = False
+        self.grabbed = {}  # fd -> device node
+        self.overlay = None
+        threading.Thread(target=self.watch, daemon=True).start()
+
+    @staticmethod
+    def stop_flag():
+        s = session()
+        return Path(f'/run/user/{s[1]}/urax-ai-stopped') if s else Path('/run/urax-ai-stopped')
+
+    def begin(self, tool):
+        if tool in READ_ONLY:
+            return False
+        if self.stop_flag().exists():
+            raise ToolError('The owner stopped AI control (Options or Esc on the device). Do not retry: ask the '
+                            'owner, who can allow it again in Settings > Developer > AI Full Control.')
+        with self.lock:
+            self.busy += 1
+            self.last = time.monotonic()
+            if not self.on:
+                self.start()
+        return True
+
+    def end(self):
+        with self.lock:
+            self.busy = max(0, self.busy - 1)
+            self.last = time.monotonic()
+
+    def start(self):
+        self.on = True
+        self.grab()
+        s = session()
+        if s and self.overlay is None:
+            name, _, env = s
+            try:
+                self.overlay = subprocess.Popen(
+                    ['runuser', '-u', name, '--', 'env', '-i', *[f'{k}={v}' for k, v in env.items()],
+                     '/usr/bin/urax-shell', '--ai-overlay'],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            except OSError:
+                self.overlay = None
+
+    def finish(self):
+        self.on = False
+        for fd in list(self.grabbed):
+            try:
+                fcntl.ioctl(fd, EVIOCGRAB, 0)
+            except OSError:
+                pass
+            os.close(fd)
+        self.grabbed.clear()
+        if self.overlay is not None:
+            self.overlay.terminate()
+            try:
+                self.overlay.wait(3)
+            except subprocess.TimeoutExpired:
+                self.overlay.kill()
+            self.overlay = None
+
+    def grab(self):
+        """Hold every real input device (keyboards, mice, touchpads, controllers), not ours."""
+        held = set(self.grabbed.values())
+        for dev in sorted(Path('/sys/class/input').glob('event*')):
+            node = '/dev/input/' + dev.name
+            if node in held:
+                continue
+            try:
+                name = (dev / 'device' / 'name').read_text().strip()
+            except OSError:
+                continue
+            if name.startswith(NOT_GRABBED):
+                continue
+            try:
+                fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
+            except OSError:
+                continue
+            try:
+                fcntl.ioctl(fd, EVIOCGRAB, 1)
+            except OSError:
+                os.close(fd)
+                continue
+            self.grabbed[fd] = node
+
+    def owner_stop(self):
+        try:
+            flag = self.stop_flag()
+            flag.write_text(time.strftime('%Y-%m-%d %H:%M:%S\n'))
+            s = session()
+            if s:
+                os.chown(flag, s[1], -1)
+        except OSError:
+            pass
+        audit('owner', 'stopped AI control (Options/Esc)')
+        with self.lock:
+            self.finish()
+        try:
+            as_user(['notify-send', '-a', 'UraxOS', '-i', 'preferences-system-network-remote', 'AI control stopped',
+                     'You have the device back. To let the AI work again: Settings > Developer > AI Full Control.'], timeout=5)
+        except (ToolError, OSError, subprocess.SubprocessError):
+            pass
+
+    def watch(self):
+        rescan = 0.0
+        while True:
+            fds = list(self.grabbed)
+            if not fds:
+                time.sleep(0.3)
+            else:
+                try:
+                    ready, _, _ = select.select(fds, [], [], 0.3)
+                except (OSError, ValueError):
+                    ready = []
+                for fd in ready:
+                    try:
+                        data = os.read(fd, EVENT.size * 64)
+                    except OSError:  # unplugged
+                        with self.lock:
+                            if self.grabbed.pop(fd, None):
+                                os.close(fd)
+                        continue
+                    for i in range(0, len(data) - EVENT.size + 1, EVENT.size):
+                        _, _, typ, code, value = EVENT.unpack_from(data, i)
+                        if typ == EV_KEY and value == 1 and code in (KEY_ESC, BTN_START):
+                            self.owner_stop()
+                            break
+            now = time.monotonic()
+            with self.lock:
+                if self.on and self.busy == 0 and now - self.last > IDLE_AFTER:
+                    self.finish()
+                elif self.on and now - rescan > 3:  # a controller switched on meanwhile
+                    rescan = now
+                    self.grab()
+
+
+CONTROL = None
 
 
 # ---------------------------------------------------------------- virtual keyboard + pointer
@@ -361,19 +517,37 @@ def t_list_dir(a):
     return f'{p} ({len(rows)} entries)\n' + '\n'.join(rows)
 
 
+def overlay_shot(uid, out):
+    """The screen without the AI frame: the frame's own process hides itself for the shot."""
+    sock = f'/run/user/{uid}/urax-ai-overlay.sock'
+    if not os.path.exists(sock):
+        return False
+    import socket
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c:
+            c.settimeout(8)
+            c.connect(sock)
+            c.sendall(f'shot {out}\n'.encode())
+            return c.recv(16).startswith(b'ok') and out.exists()
+    except OSError:
+        return False
+
+
 def t_screenshot(a):
     s = session()
     if not s:
         raise ToolError('Nobody is signed in yet, so there is no screen to capture')
     out = Path(f'/run/user/{s[1]}/urax-ai-shot.jpg')
     out.unlink(missing_ok=True)
-    r = as_user(['spectacle', '-b', '-n', '-f', '-o', str(out)], timeout=25)
+    r = None
+    if not overlay_shot(s[1], out):
+        r = as_user(['spectacle', '-b', '-n', '-f', '-o', str(out)], timeout=25)
     for _ in range(40):
         if out.exists() and out.stat().st_size > 0:
             break
         time.sleep(0.1)
     if not out.exists():
-        raise ToolError('Could not capture the screen: ' + (r.stderr or b'').decode('utf-8', 'replace')[-300:])
+        raise ToolError('Could not capture the screen: ' + ((r.stderr if r else b'') or b'').decode('utf-8', 'replace')[-300:])
     time.sleep(0.2)
     data = out.read_bytes()
     out.unlink(missing_ok=True)
@@ -713,12 +887,17 @@ class Handler(BaseHTTPRequestHandler):
                 return {'jsonrpc': '2.0', 'id': mid, 'error': {'code': -32602, 'message': f'Unknown tool {name}'}}
             audit(peer, f'{name} {json.dumps(args)[:500]}')
             notice(peer)
+            counted = False
             try:
+                counted = CONTROL.begin(name)
                 out = TOOLS[name][0](args)
                 content = out if isinstance(out, list) else [{'type': 'text', 'text': str(out)}]
                 return ok({'content': content, 'isError': False})
             except Exception as e:  # every failure goes back to the AI as text, never a dead connection
                 return ok({'content': [{'type': 'text', 'text': f'{type(e).__name__}: {e}'}], 'isError': True})
+            finally:
+                if counted:
+                    CONTROL.end()
         return {'jsonrpc': '2.0', 'id': mid, 'error': {'code': -32601, 'message': f'Method not found: {method}'}}
 
 
@@ -743,6 +922,8 @@ def main():
     if not token():
         sys.exit('No token: turn AI Full Control on in Settings > Developer')
     firewall(True)
+    global CONTROL
+    CONTROL = Control()
     srv = Server(('0.0.0.0', PORT), Handler)
     print(f'urax-ai listening on port {PORT}', flush=True)
     srv.serve_forever()

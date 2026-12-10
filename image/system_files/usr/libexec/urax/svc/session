@@ -13,6 +13,7 @@ Ops:
   prefs-get / prefs-set {"key", "value"}  per-user shell preferences (boot mode, tile order...).
   taskbar-get / taskbar-set {"pins"}       saved taskbar launchers for this profile.
 """
+import fcntl
 import json
 import _prefs
 import os
@@ -306,21 +307,30 @@ def unload_script(name: str) -> None:
     last.unlink(missing_ok=True)
 
 
+def script_lock(name: str):
+    """Serialize load/unload of one lasting script: overlapping console-apps calls loaded two
+    copies and kept only one name in .loaded, so the other was never unloaded (Codex audit #7)."""
+    f = open(Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp')) / f'{name}.lock', 'w')
+    fcntl.flock(f, fcntl.LOCK_EX)
+    return f
+
+
 def load_script(name: str, source: str) -> None:
     """Load a lasting KWin script, replacing the one loaded before under this name. Each load has
     a fresh KWin name (KWin refuses a name it still has loaded, and an unload is not always done
     in time); the last one is kept in the runtime folder so the next load can unload it."""
     run = Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp'))
     last = run / f'{name}.loaded'
-    unload_script(name)  # also the plain name, loaded by an older version
-    fresh = f'{name}-{time.monotonic_ns()}'
-    path = run / f'{name}.js'
-    path.write_text(source)
-    reply = kwin_call('/Scripting', 'org.kde.kwin.Scripting.loadScript', f'string:{path}', f'string:{fresh}')
-    num = reply.split()[-1] if reply.split() else ''
-    if num.lstrip('-').isdigit() and int(num) >= 0:
-        kwin_call(f'/Scripting/Script{num}', 'org.kde.kwin.Script.run')
-        last.write_text(fresh)
+    with script_lock(name):
+        unload_script(name)  # also the plain name, loaded by an older version
+        fresh = f'{name}-{time.monotonic_ns()}'
+        path = run / f'{name}.js'
+        path.write_text(source)
+        reply = kwin_call('/Scripting', 'org.kde.kwin.Scripting.loadScript', f'string:{path}', f'string:{fresh}')
+        num = reply.split()[-1] if reply.split() else ''
+        if num.lstrip('-').isdigit() and int(num) >= 0:
+            kwin_call(f'/Scripting/Script{num}', 'org.kde.kwin.Script.run')
+            last.write_text(fresh)
 
 
 def load_window_guard() -> None:
@@ -337,7 +347,8 @@ def console_apps(on: bool) -> dict:
     if on:
         load_script(SCRIPT_NAME, SCRIPT)
     else:
-        unload_script(SCRIPT_NAME)
+        with script_lock(SCRIPT_NAME):
+            unload_script(SCRIPT_NAME)
     return {'ok': True}
 
 
@@ -345,7 +356,16 @@ def kwin_once(tag: str, source: str) -> bool:
     """Run a short KWin script once. A fresh name each time: KWin refuses (-1) a name it still
     has loaded, and the unload of the previous one is not always done yet."""
     name = f'urax-{tag}-{os.getpid()}-{time.monotonic_ns()}'
-    path = Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp')) / f'urax-{tag}.js'
+    # A file of its own: two raises close together overwrote one shared file before KWin read it.
+    # KWin may read it a moment after run(): old ones are removed here, not right after.
+    run = Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp'))
+    for old in run.glob(f'urax-{tag}-*.js'):
+        try:
+            if time.time() - old.stat().st_mtime > 60:
+                old.unlink()
+        except OSError:
+            pass
+    path = run / f'{name}.js'
     path.write_text(source)
     reply = kwin_call('/Scripting', 'org.kde.kwin.Scripting.loadScript', f'string:{path}', f'string:{name}')
     num = reply.split()[-1] if reply.split() else ''

@@ -6,6 +6,7 @@
 //   urax-shell --window <name> [--page p] [file]  one of our app windows (Settings, Files...).
 //       When PC Mode is running, the desktop process opens it (one Chromium for the desktop and
 //       every UraxOS window instead of one each); otherwise it runs as its own process.
+#include "aioverlay.h"
 #include "bridge.h"
 #include "desktoppad.h"
 #include "windows.h"
@@ -110,6 +111,8 @@ int main(int argc, char *argv[]) {
   QApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
   qputenv("QTWEBENGINE_CHROMIUM_FLAGS", qgetenv("QTWEBENGINE_CHROMIUM_FLAGS") + " --autoplay-policy=no-user-gesture-required");
   QApplication app(argc, argv);
+  // The AI-at-the-controls frame (started by urax-ai): its own small process, no web engine.
+  if (app.arguments().contains("--ai-overlay")) return runAiOverlay(app);
   app.setApplicationName("UraxOS");
   app.setDesktopFileName("uraxos-shell");
   const bool dev = app.arguments().contains("--dev");

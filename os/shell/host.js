@@ -216,9 +216,16 @@
     // A PS4 game that is already running: bring its window back (shadPS4 runs one game; a second
     // start used to open a second copy, and the installer now refuses one, which left a black screen).
     if (!again && /--launch-ps4 /.test(exec)) {
+      // Match this game's title ID in the window title (shadPS4 shows it there): another PS4
+      // game in front must not be raised under this game's name (Codex audit #4).
+      const tid = (exec.match(/--launch-ps4 ([A-Z]{4}\d{5})/) || [])[1];
       U.windows(list => {
-        const g = (Array.isArray(list) ? list : []).find(w => /shadps4/i.test((w.app || '') + ' ' + (w.title || '')));
-        if (g) { toast('Back to ' + name); window.uxRaise(g.app); } else run(name, exec, true);
+        const ps4 = (Array.isArray(list) ? list : []).filter(w => /shadps4/i.test((w.app || '') + ' ' + (w.title || '')));
+        const mine = ps4.find(w => tid && (w.title || '').includes(tid));
+        const other = ps4.find(w => /[A-Z]{4}\d{5}/.test(w.title || '') && !(tid && (w.title || '').includes(tid)));
+        if (mine || (ps4.length && !other)) { toast('Back to ' + name); window.uxRaise((mine || ps4[0]).app); }
+        else if (other) toast('Another PS4 game is running. Close it first (Quick Menu > Close app)');
+        else run(name, exec, true);
       });
       return;
     }
@@ -1475,7 +1482,7 @@
     setTimeout(() => {
       root.classList.remove('qov');
       window.uxOverlay = false;
-      if (!keepConsole && !(typeof dgOn !== 'undefined' && dgOn)) window.uxRaise(cmGame);
+      if (!keepConsole && !(typeof dgOn !== 'undefined' && dgOn)) { window.uxRaise(cmGame); window.uxResumedAt = performance.now(); }
       cmGame = null;
     }, 80);
   }
@@ -1889,6 +1896,8 @@
           btns: [{ t: 'Turn on', f() { dgClose(); setAi(true); } }, { t: 'Cancel', dn: 1, f() { dgClose(); redraw(); } }] });
       }));
       if (AI?.on) {
+        if (AI.stopped) rows.push(ac('AI stopped by you • Allow AI control again', () => dev2('ai-allow').then(r => {
+          if (r.ok) { AI = r.result; toast('The AI can control this device again'); redraw(); } else toast(r.error || 'Could not allow it'); })));
         rows.push(inf('Status', AI.running ? 'Running • stays on after restarts' : 'Starting…'),
                   inf('Address', 'http://' + (AI.ip || '?') + ':' + AI.port + '/mcp'),
                   ac('Pair a computer (2 minutes)', () => dev2('ai-pair').then(r => {
@@ -2643,6 +2652,14 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
   let gameWin = null;
   const consoleBusy = () => !!(qpo || (typeof setOpen !== 'undefined' && setOpen) || (typeof libOpen !== 'undefined' && libOpen) ||
     (typeof galOpen !== 'undefined' && galOpen) || (typeof dgOn !== 'undefined' && dgOn) || (typeof kbOn !== 'undefined' && kbOn));
+  // An item whose screen comes after a slow service reply (Friends, a dialog) opened after the
+  // game was already back in front, hidden behind it (Codex audit #8): bring the console back.
+  const _dgOpen = dgOpen;
+  dgOpen = function () {
+    const r = _dgOpen.apply(this, arguments);
+    if (document.hidden && performance.now() - (window.uxResumedAt || -1e9) < 5000) U.consoleMode();
+    return r;
+  };
   window.qpOverlay = function (snapshot) {
     window.uxOverlay = true;  // set at once: the console's window tidy-up must not minimize the game
     U.windows(list => {
@@ -2662,7 +2679,7 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
     setTimeout(() => {
       root.classList.remove('qov');
       window.uxOverlay = false;
-      if (!consoleBusy() && gameWin) window.uxRaise(gameWin);  // back to the game
+      if (!consoleBusy() && gameWin) { window.uxRaise(gameWin); window.uxResumedAt = performance.now(); }  // back to the game
       gameWin = null;
     }, 80);
   };
