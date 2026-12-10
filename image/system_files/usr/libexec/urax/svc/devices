@@ -123,8 +123,17 @@ def bt_do(action: str, mac: str) -> dict:
     if not MAC.match(mac or ''):
         return {'ok': False, 'error': 'bad address'}
     if action == 'pair':
+        # A pairing without its stored link key ("Paired: yes, Bonded: no") is refused by BlueZ on
+        # every reconnect ("Rejected connection from !bonded device"): start it over.
+        if re.search(r'Paired: yes', sh('bluetoothctl', 'info', mac, timeout=3)) and \
+                re.search(r'Bonded: no', sh('bluetoothctl', 'info', mac, timeout=3)):
+            bluez('remove', mac, timeout=10)
+            bluez('--timeout', '8', 'scan', 'on', timeout=12)
         for step in ('pair', 'trust', 'connect'):
-            ok, out, error = bluez('--timeout', '20', step, mac, timeout=25)
+            # The pairing needs an agent to answer BlueZ; Console Mode runs no desktop agent, so
+            # without this every pair waited out its timeout ("Authentication attempt without agent").
+            agent = ('--agent', 'NoInputNoOutput') if step == 'pair' else ()
+            ok, out, error = bluez(*agent, '--timeout', '20', step, mac, timeout=25)
             existing = (step == 'pair' and 'AlreadyExists' in out) or (step == 'connect' and 'AlreadyConnected' in out)
             if not ok and not existing:
                 return {'ok': False, 'error': error}
