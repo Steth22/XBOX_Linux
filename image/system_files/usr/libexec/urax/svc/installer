@@ -1045,10 +1045,18 @@ def launch_ps4(tid: str):
         raise SystemExit(1)
     # shadPS4 draws through Vulkan. The sign-in checks once per boot whether the GPU offers it
     # (urax-plasma-session, $XDG_RUNTIME_DIR/urax-vulkan): say so instead of a silent crash.
+    state = Path(os.environ.get('XDG_RUNTIME_DIR') or '/tmp') / 'urax-vulkan'
     try:
-        vulkan = (Path(os.environ.get('XDG_RUNTIME_DIR') or '/tmp') / 'urax-vulkan').read_text().strip()
+        vulkan = state.read_text().strip()
     except OSError:
         vulkan = ''
+    if vulkan != 'gpu':  # "none" from a slow sign-in may be wrong: ask the driver again now
+        try:
+            out = subprocess.run(['vulkaninfo', '--summary'], capture_output=True, text=True, timeout=60).stdout
+            vulkan = 'gpu' if re.search(r'PHYSICAL_DEVICE_TYPE_(INTEGRATED|DISCRETE)_GPU', out) else 'none'
+            state.write_text(vulkan + '\n')
+        except (OSError, subprocess.SubprocessError):
+            pass
     if vulkan == 'none':
         subprocess.run(['notify-send', '-a', 'UraxOS', '-i', 'dialog-warning', 'This PS4 game cannot start',
                         'PS4 games need Vulkan graphics, and the graphics driver here does not offer it.'],

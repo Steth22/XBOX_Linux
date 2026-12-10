@@ -84,9 +84,12 @@ if [ "$(cat /etc/uraxos/platform 2>/dev/null)" = ps4 ]; then
   # The answer is kept for this boot (vulkaninfo takes a moment on the PS4).
   vkstate=${XDG_RUNTIME_DIR:-/tmp}/urax-vulkan
   if [ "$(cat "$vkstate" 2>/dev/null)" != gpu ] && command -v vulkaninfo >/dev/null 2>&1; then
-    if timeout 20 env -u DISPLAY -u WAYLAND_DISPLAY vulkaninfo --summary 2>/dev/null | grep -Eq 'PHYSICAL_DEVICE_TYPE_(INTEGRATED|DISCRETE)_GPU'; then
+    # A slow sign-in can make vulkaninfo time out: that is "not known yet", never "none"
+    # (a wrong "none" blocked every PS4 game for the whole boot, 2026-12-10).
+    vkout=$(timeout 40 env -u DISPLAY -u WAYLAND_DISPLAY vulkaninfo --summary 2>/dev/null); vkrc=$?
+    if printf '%s' "$vkout" | grep -Eq 'PHYSICAL_DEVICE_TYPE_(INTEGRATED|DISCRETE)_GPU'; then
       echo gpu > "$vkstate"
-    else
+    elif [ "$vkrc" -ne 124 ] && [ "$vkrc" -ne 137 ]; then
       echo none > "$vkstate"
     fi
   fi

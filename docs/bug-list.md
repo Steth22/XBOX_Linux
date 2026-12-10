@@ -55,3 +55,9 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
 
 ## Owner tasks queued
 - DONE 2026-12-10: Files window in the HTML mockup rebuilt in the Windows 11 File Explorer layout (Fluent UI System Icons, MIT; license in design/assets).
+
+## 47. PS4 games (Minecraft) would not start: "no Vulkan" from a slow sign-in (FIXED pack 112)
+- Seen 2026-12-10: Play on Minecraft did nothing. The sign-in Vulkan check timed out (20 s) on a
+  busy PS4 and wrote "none" for the whole boot, so svc/installer refused every PS4 game.
+- Fix: a timeout is "unknown", not "none" (40 s); the PS4 launcher asks the driver again
+  whenever the answer is not "gpu".
