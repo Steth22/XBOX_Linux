@@ -939,6 +939,29 @@ def ps4_command(tid: str) -> list:
     return ['flatpak', 'run', f'--command={SHADPS4_BIN}', SHADPS4, *SHADPS4_ARGS, str(eboot)]
 
 
+def shadps4_console_defaults():
+    """UraxOS settings for shadPS4, set once (a marker file) so later changes by the player stay.
+
+    background_controller_input: the game is the only thing on screen; without it a moment
+      without window focus (a notification, the shell stepping aside) silently drops the pad.
+    pipeline_cache_enabled: keep compiled shaders between launches; compiling them again on
+      the PS4's 1.6 GHz cores is slow and stutters."""
+    path = shadps4_data() / 'config.json'
+    marker = shadps4_data() / '.urax-defaults-1'
+    if marker.exists():
+        return
+    try:
+        conf = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return  # shadPS4 writes it on its first run; the next launch sets these
+    conf.setdefault('Input', {})['background_controller_input'] = True
+    conf.setdefault('Vulkan', {})['pipeline_cache_enabled'] = True
+    tmp = path.with_suffix('.urax-tmp')
+    tmp.write_text(json.dumps(conf, indent=4))
+    os.replace(tmp, path)
+    marker.touch()
+
+
 def launch_ps4(tid: str):
     if os.geteuid() == 0 or not TITLE_ID.match(tid) or not (PS4_APPS / tid / 'eboot.bin').is_file():
         raise SystemExit(1)
@@ -967,6 +990,7 @@ def launch_ps4(tid: str):
     home = Path.home() / '.local/share/shadPS4/home/1000'
     for sub in ('savedata', 'trophy', 'inputs'):
         (home / sub).mkdir(parents=True, exist_ok=True)
+    shadps4_console_defaults()
     os.chdir(PS4_APPS / tid)
     os.execvp(command[0], command)
 
