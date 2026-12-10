@@ -191,7 +191,10 @@ button{font-family:inherit}
 #kb .kr{display:flex;gap:6px;margin-bottom:6px}
 #kb .kk{flex:1;height:68px;display:grid;place-items:center;font-size:32px;background:rgba(232,241,251,.09);cursor:pointer;font-family:'Cairo',system-ui,sans-serif}
 #kb .kk.sd{flex:none;width:150px;font-size:26px;background:rgba(232,241,251,.16)}#kb .kk.sd.ev{background:transparent;cursor:default}
-#kb .kk.on2{background:rgba(79,179,246,.4)}#kb .kk.fc{background:var(--blue);color:#0B1220}#kb .kk.pr{background:#fff;color:#0B1220}
+#kb .kk.on2{background:rgba(79,179,246,.4)}#kb .kk.fc{background:var(--blue);color:#0B1220}
+#kb .km{position:absolute;right:16px;bottom:64px;min-width:260px;display:flex;flex-direction:column;gap:6px;padding:10px;background:#0e1628;border:1px solid #2A3A55;border-radius:10px;box-shadow:0 16px 50px rgba(0,0,0,.7);z-index:2}
+#kb .km b{padding:12px 18px;border-radius:8px;font-weight:600;font-size:22px;color:#E8F1FB;cursor:pointer}
+#kb .km b.fc{background:var(--blue);color:#0B1220}#kb .kk.pr{background:#fff;color:#0B1220}
 #kb .kh{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 26px;font-size:19px;color:var(--muted);margin-top:8px}
 
 /* glyphs + hint bars */
@@ -606,7 +609,7 @@ if(p&&$('#boot').classList.contains('gone')){const b=i=>p.buttons[i]&&p.buttons[
 if(n.l||n.r||n.u||n.d||n.a||n.b)lastIn='pad';if(n.l&&!gp.l)move(-1);if(n.r&&!gp.r)move(1);if(n.a&&!gp.a)ok();if(n.b&&!gp.b)back();if(n.u&&!gp.u)qNav(0,-1);if(n.d&&!gp.d)qNav(0,1);if(n.h&&!gp.h)ubDown();if(!n.h&&gp.h)ubUp();const sq=!!(p.buttons[2]&&p.buttons[2].pressed);if(sq&&!gp.sq){if(kbOn)kbBack();else if(dgOn){}else if(libOpen&&!libDet&&!nMode)libSortStep();else if(galOpen&&gv<0&&!nMode)gSelT();else fwClose()}{const b4=!!(p.buttons[4]&&p.buttons[4].pressed),b5=!!(p.buttons[5]&&p.buttons[5].pressed);if(!kbOn&&!nMode){if(b4&&!gp.b4){libTabStep(-1);gTabStep(-1)}if(b5&&!gp.b5){libTabStep(1);gTabStep(1)}}gp.b4=b4;gp.b5=b5}if(kbOn){const now=performance.now(),bp=i=>!!(p.buttons[i]&&p.buttons[i].pressed),l1=bp(4),r1=bp(5),r2=bp(7),op=bp(9),tri=bp(3),rx=p.axes[2]||0,ry=p.axes[3]||0;
 const rep=(id,on,f)=>{if(on){if(!gp['t'+id]){gp['t'+id]=now+420}else if(now>gp['t'+id]){gp['t'+id]=now+80;f()}}else gp['t'+id]=0};
 if(l1&&!gp.l1)kbCur(-1);if(r1&&!gp.r1)kbCur(1);rep('l1',l1,()=>kbCur(-1));rep('r1',r1,()=>kbCur(1));
-if((r2&&!gp.r2||op&&!gp.op)&&kbEnter)kbEnter();
+if(r2&&!gp.r2&&kbEnter)kbEnter();if(op&&!gp.op)kbMenuT();const l3=bp(10);if(l3&&!gp.l3)kbSymT();gp.l3=l3;
 rep('sq',sq,kbBack);rep('tri',tri,kbSpace);
 ['l','r','u','d'].forEach(k=>rep('n'+k,n[k],()=>{if(k==='l')move(-1);else if(k==='r')move(1);else qNav(0,k==='u'?-1:1)}));
 const rl=rx<-.6,rr=rx>.6,ru=ry<-.6,rd=ry>.6;
@@ -896,37 +899,41 @@ function fwClose(){if(!fwOn)return;fwOn=false;clearInterval(fwT);fw.classList.re
 let kbOn=false,kbLang='en',kbLayer='abc',kbShift=false,kbCaps=false,kbLt=0,kbR=1,kbC=0,kbIn=null,kbEnter=null,lastIn='kb';
 const kbEl=document.createElement('div');kbEl.id='kb';stage.appendChild(kbEl);kbEl.onmousedown=e=>e.preventDefault();
 const D10=['1','2','3','4','5','6','7','8','9','0'],SPC='\u200b';
-const KB={en:[D10.concat(['⌫']),'qwertyuiop'.split('').concat(['⇧']),'asdfghjkl'.split('').concat(['123']),'zxcvbnm,.?'.split('').concat(['LANG']),['␣','↵']],
-ar:[['١','٢','٣','٤','٥','٦','٧','٨','٩','٠','⌫'],'ضصثقفغعهخحجد'.split('').concat(['⇧']),'شسيبلاتنمكط'.split('').concat(['123']),'ئءؤرىةوزظ،؟'.split('').concat(['LANG']),['␣','↵']],
-sym:[D10.concat(['⌫']),'@#$%&*-+=/'.split('').concat(['ABC']),['(',')','[',']','{','}','<','>','!',':'].concat([SPC]),['~','^','_',';',"'",'"','`','|','\\','.'].concat(['LANG']),['␣','↵']]};
+const KB={en:[D10.concat(['⌫']),'qwertyuiop'.split('').concat(['⇧']),'asdfghjkl'.split('').concat(['123']),'zxcvbnm,.?'.split('').concat(['LANG']),['OPT','␣','↵']],
+ar:[['١','٢','٣','٤','٥','٦','٧','٨','٩','٠','⌫'],'ضصثقفغعهخحجد'.split('').concat(['⇧']),'شسيبلاتنمكط'.split('').concat(['123']),'ئءؤرىةوزظ،؟'.split('').concat(['LANG']),['OPT','␣','↵']],
+sym:[D10.concat(['⌫']),'@#$%&*-+=/'.split('').concat(['ABC']),['(',')','[',']','{','}','<','>','!',':'].concat(['1/2']),['~','^','_',';',"'",'"','`','|','\\','.'].concat(['LANG']),['OPT','␣','↵']],
+sym2:[['€','£','¥','₹','¢','°','•','…','§','¶','⌫'],['«','»','“','”','‘','’','¿','¡','±','×','ABC'],['÷','≈','≠','≤','≥','√','∞','µ','©','®','1/2'],['™','✓','★','♥','←','→','↑','↓','¦','¬','LANG'],['OPT','␣','↵']]};
 const KBAR2=['ً','ٌ','ٍ','َ','ُ','ِ','ّ','ْ','ـ','؛','ذ','؟'];
 const kbUp=()=>kbShift||kbCaps;
-const kbRows=()=>{if(kbLayer==='sym')return KB.sym;const r=KB[kbLang].map(x=>x.slice());if(kbUp()&&kbLang==='ar')r[1]=KBAR2.concat([r[1][r[1].length-1]]);return r};
-const KSIDE=['⌫','⇧','123','ABC','LANG','↵',SPC];
+const kbRows=()=>{if(kbLayer==='sym'||kbLayer==='sym2')return KB[kbLayer];const r=KB[kbLang].map(x=>x.slice());if(kbUp()&&kbLang==='ar')r[1]=KBAR2.concat([r[1][r[1].length-1]]);return r};
+const KSIDE=['⌫','⇧','123','ABC','LANG','↵',SPC,'OPT','1/2'];
 function kbDraw(){const rows=kbRows();if(kbC>rows[kbR].length-1)kbC=rows[kbR].length-1;
-let h='<div class="kt"><span>'+(kbLang==='ar'?'العربية':'English')+(kbLayer==='sym'?' • symbols':'')+'</span><span>Urax Keyboard</span></div>';
+let h='<div class="kt"><span>'+(kbLang==='ar'?'العربية':'English')+(kbLayer==='sym'?' • symbols 1/2':kbLayer==='sym2'?' • symbols 2/2':'')+(kbSel?' • Select: move with ◀ ▶ or L1/R1, then ✕':'')+'</span><span>Urax Keyboard</span></div>';
 rows.forEach((r,ri)=>{h+='<div class="kr">';r.forEach((t,ci)=>{let c='kk';if(KSIDE.includes(t))c+=' sd';if(t===SPC)c+=' ev';if(ri===kbR&&ci===kbC)c+=' fc';if(t==='⇧'&&kbUp())c+=' on2';
-let lab=t;if(t==='⇧'&&kbCaps)lab='⇪';if(t==='␣'||t===SPC)lab='';else if(t==='LANG')lab=kbLang==='en'?'ع':'EN';else if(kbLang==='en'&&kbLayer==='abc'&&kbUp()&&/^[a-z]$/.test(t))lab=t.toUpperCase();else if(/[\u064B-\u0652]/.test(t))lab='ـ'+t;
+let lab=t;if(t==='OPT')lab='•••';else if(t==='1/2')lab=kbLayer==='sym2'?'2/2':'1/2';if(t==='⇧'&&kbCaps)lab='⇪';if(t==='␣'||t===SPC)lab='';else if(t==='LANG')lab=kbLang==='en'?'ع':'EN';else if(kbLang==='en'&&kbLayer==='abc'&&kbUp()&&/^[a-z]$/.test(t))lab=t.toUpperCase();else if(/[\u064B-\u0652]/.test(t))lab='ـ'+t;
 h+='<div class="'+c+'" data-r="'+ri+'" data-c="'+ci+'">'+lab+'</div>'});h+='</div>'});
-h+='<div class="kh">'+hint([['x','Type'],['sq','Delete'],['tri','Space'],['L1R1','Cursor'],['L2','Capital'],['R2','Enter'],['rs','Cursor'],['o','Close']])+'</div>';
-kbEl.innerHTML=h;kbEl.querySelectorAll('.kk').forEach(d=>d.onclick=()=>{kbR=+d.dataset.r;kbC=+d.dataset.c;kbPress()})}
-function kbOpen(inp,onEnter){kbIn=inp;kbEnter=onEnter;kbOn=true;inp.inputMode='none';kbLang=S.lang==='English'?'en':'ar';kbLayer='abc';kbShift=false;kbCaps=false;kbR=1;kbC=0;kbDraw();kbEl.classList.add('on');$('#hints').style.visibility='hidden';$('#nrep').classList.add('kbo');inp.focus();inp.setSelectionRange(inp.value.length,inp.value.length)}
+h+='<div class="kh">'+hint([['x','Type'],['sq','Delete'],['tri','Space'],['L1R1','Cursor'],['L2','Capital'],['opt','Options'],['R2','Enter'],['o','Close']])+'</div>';
+if(kbMenu)h+='<div class="km">'+kbMenu.map((m,i)=>'<b data-i="'+i+'"'+(i===kbMi?' class="fc"':'')+'>'+m[0]+'</b>').join('')+'</div>';
+kbEl.innerHTML=h;kbEl.querySelectorAll('.kk').forEach(d=>d.onclick=()=>{kbR=+d.dataset.r;kbC=+d.dataset.c;kbPress()});kbEl.querySelectorAll('.km b').forEach(d=>d.onclick=()=>{kbMi=+d.dataset.i;kbMenuOk()})}
+function kbOpen(inp,onEnter){kbMenu=null;kbSel=false;kbIn=inp;kbEnter=onEnter;kbOn=true;inp.inputMode='none';kbLang=S.lang==='English'?'en':'ar';kbLayer='abc';kbShift=false;kbCaps=false;kbR=1;kbC=0;kbDraw();kbEl.classList.add('on');$('#hints').style.visibility='hidden';$('#nrep').classList.add('kbo');inp.focus();inp.setSelectionRange(inp.value.length,inp.value.length)}
 function kbHide(){kbOn=false;kbEl.classList.remove('on');$('#hints').style.visibility='';$('#nrep').classList.remove('kbo')}
-function kbClose(){if(!kbOn)return;kbHide();if(kbIn)kbIn.focus()}
-function kbMove(dx,dy){const rows=kbRows();if(dx){let c=kbC;do{c+=dx>0?1:-1}while(c>=0&&c<rows[kbR].length&&rows[kbR][c]===SPC);if(c>=0&&c<rows[kbR].length)kbC=c}
+function kbClose(){if(!kbOn)return;if(kbMenu||kbSel){kbMenu=null;kbSel=false;kbDraw();return}kbHide();if(kbIn)kbIn.focus()}
+function kbMove(dx,dy){if(kbMenu){if(dy){kbMi=(kbMi+dy+kbMenu.length)%kbMenu.length;kbDraw()}return}if(kbSel){if(dx)kbCur(dx);return}const rows=kbRows();if(dx){let c=kbC;do{c+=dx>0?1:-1}while(c>=0&&c<rows[kbR].length&&rows[kbR][c]===SPC);if(c>=0&&c<rows[kbR].length)kbC=c}
 else if(dy){const nr=Math.max(0,Math.min(rows.length-1,kbR+(dy>0?1:-1)));if(nr!==kbR){const cur=kbEl.querySelector('.kk.fc'),cx=cur.offsetLeft+cur.offsetWidth/2;let best=0,bd=1e9;kbEl.querySelectorAll('.kr')[nr].querySelectorAll('.kk').forEach((k,i)=>{if(rows[nr][i]===SPC)return;const d=Math.abs(k.offsetLeft+k.offsetWidth/2-cx);if(d<bd){bd=d;best=i}});kbR=nr;kbC=best}}kbDraw()}
 function kbType(ch){const i=kbIn;if(!i)return;if(i.maxLength>0&&i.value.length>=i.maxLength)return;const a=i.selectionStart==null?i.value.length:i.selectionStart,b=i.selectionEnd==null?a:i.selectionEnd;i.setRangeText(ch,a,b,'end');i.dispatchEvent(new Event('input'))}
 function kbBack(){const i=kbIn;if(!i)return;const a=i.selectionStart,b=i.selectionEnd;if(a!==b)i.setRangeText('',a,b,'end');else if(a>0)i.setRangeText('',a-1,a,'end');i.dispatchEvent(new Event('input'));kbFlash()}
-function kbCur(d){const i=kbIn;if(!i)return;const x=Math.max(0,Math.min(i.value.length,(i.selectionStart||0)+d));i.setSelectionRange(x,x)}
+function kbCur(d){const i=kbIn;if(!i)return;if(kbSel){kbFoc=Math.max(0,Math.min(i.value.length,kbFoc+d));i.setSelectionRange(Math.min(kbAnchor,kbFoc),Math.max(kbAnchor,kbFoc));return}const x=Math.max(0,Math.min(i.value.length,(i.selectionStart||0)+d));i.setSelectionRange(x,x)}
 function kbSpace(){kbType(' ');kbFlash()}
 function kbLangT(){kbLang=kbLang==='en'?'ar':'en';kbLayer='abc';kbShift=false;kbCaps=false;kbDraw()}
 function kbEdge(end){const i=kbIn;if(!i)return;const x=end?i.value.length:0;i.setSelectionRange(x,x)}
 function kbDelWord(){const i=kbIn;if(!i)return;const a=i.selectionStart,v=i.value.slice(0,a),m=v.replace(/\s+$/,'').replace(/\S+$/,'');i.setRangeText('',m.length,a,'end');kbFlash()}
 function kbShiftT(){const n=performance.now();if(kbCaps){kbCaps=false;kbShift=false}else if(kbShift&&n-kbLt<450){kbCaps=true;kbShift=false}else kbShift=!kbShift;kbLt=n;kbDraw()}
-function kbSymT(){kbLayer=kbLayer==='sym'?'abc':'sym';kbR=1;kbC=0;kbDraw()}
+function kbSymT(){kbLayer=kbLayer==='abc'?'sym':'abc';kbR=1;kbC=0;kbDraw()}
 function kbFlash(){const f=kbEl.querySelector('.kk.fc');if(f){f.classList.add('pr');setTimeout(kbDraw,110)}}
-function kbPress(){const t=kbRows()[kbR][kbC];
+function kbPress(){if(kbMenu){kbMenuOk();return}if(kbSel){kbSel=false;kbMenu=kbMenuItems();kbMi=0;kbDraw();return}const t=kbRows()[kbR][kbC];
 if(t===SPC)return;
+if(t==='OPT'){kbMenuT();return}
+if(t==='1/2'){kbLayer=kbLayer==='sym'?'sym2':'sym';kbDraw();return}
 if(t==='⇧'){kbShiftT();return}
 if(t==='⌫'){kbBack();return}
 if(t==='↵'){if(kbEnter)kbEnter();return}
@@ -934,6 +941,20 @@ if(t==='␣'){kbSpace();return}
 if(t==='123'||t==='ABC'){kbSymT();return}
 if(t==='LANG'){kbLangT();return}
 kbType(kbUp()&&kbLang==='en'&&kbLayer==='abc'?t.toUpperCase():t);if(kbShift)kbShift=false;kbFlash()}
+/* Options (OPTIONS button or the ••• key), like the PS4 keyboard: Select, Select All, Copy, Cut, Paste.
+   Copy keeps the text in the keyboard's own clipboard too, so Paste works where the system clipboard is unavailable.
+   A password is never copied out. */
+let kbMenu=null,kbMi=0,kbSel=false,kbAnchor=0,kbFoc=0,kbClip='';
+const kbPw=()=>!!kbIn&&kbIn.type==='password';
+function kbMenuItems(){const i=kbIn,has=!!i&&i.selectionStart!==i.selectionEnd,L=[];if(has&&!kbPw())L.push(['Copy',kbCopy],['Cut',kbCut]);L.push(['Select',kbSelStart],['Select All',kbSelAll],['Paste',kbPaste]);return L}
+function kbMenuT(){if(kbMenu){kbMenu=null;kbDraw();return}kbSel=false;kbMenu=kbMenuItems();kbMi=0;kbDraw()}
+function kbMenuOk(){const it=kbMenu&&kbMenu[kbMi];kbMenu=null;if(it)it[1]();kbDraw()}
+function kbSelStart(){const i=kbIn;if(!i)return;kbSel=true;kbAnchor=kbFoc=i.selectionEnd==null?i.value.length:i.selectionEnd;i.setSelectionRange(kbAnchor,kbAnchor)}
+function kbSelAll(){const i=kbIn;if(!i)return;i.focus();i.setSelectionRange(0,i.value.length);if(i.value&&!kbPw()){kbMenu=kbMenuItems();kbMi=0}}
+function kbSelText(){const i=kbIn;return i?i.value.slice(i.selectionStart,i.selectionEnd):''}
+function kbCopy(){const s=kbSelText();if(!s||kbPw())return;kbClip=s;try{navigator.clipboard.writeText(s).catch(()=>{})}catch(e){}const i=kbIn;i.setSelectionRange(i.selectionEnd,i.selectionEnd)}
+function kbCut(){const s=kbSelText();if(!s||kbPw())return;const i=kbIn,a=i.selectionStart;kbCopy();i.setRangeText('',a,a+s.length,'end');i.setSelectionRange(a,a);i.dispatchEvent(new Event('input'))}
+async function kbPaste(){let s=kbClip;try{const c=await Promise.race([navigator.clipboard.readText(),new Promise(r=>setTimeout(()=>r(''),300))]);if(c)s=c}catch(e){}const i=kbIn;if(!s||!i)return;if(i.maxLength>0)s=s.slice(0,Math.max(0,i.maxLength-i.value.length+(i.selectionEnd-i.selectionStart)));kbType(s);kbDraw()}
 addEventListener('pointerdown',e=>{if(e.pointerType==='touch')lastIn='touch'});
 /* ===== Virtual controller (on-screen remote for testing without a real pad) ===== */
 const VP={b:Array(17).fill(0),t:Array(17).fill(0),a:[0,0,0,0],on:false};

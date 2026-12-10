@@ -193,7 +193,8 @@
     if (p) {
       const b = i => p.buttons[i] && p.buttons[i].pressed, ax = p.axes[0] || 0, ay = p.axes[1] || 0;
       const n = { l: b(14) || ax < -.6, r: b(15) || ax > .6, u: b(12) || ay < -.6, d: b(13) || ay > .6, a: b(0) || b(11), bk: b(1),
-        r2: b(7) || (p.buttons[7] && p.buttons[7].value > .5), ps: b(16) };
+        r2: b(7) || (p.buttons[7] && p.buttons[7].value > .5), ps: b(16),
+        sq: b(2), tri: b(3), l1: b(4), r1: b(5), l2: b(6) || (p.buttons[6] && p.buttons[6].value > .5), opt: b(9), l3: b(10) };
       const edge = k => n[k] && !fpad[k];
       if (st === 'users' && edge('ps')) { qmIsOn() ? qmClose() : qmOpen(); }
       if (qmIsOn()) {
@@ -213,6 +214,9 @@
         if (edge('u')) kbMove(0, -1); if (edge('d')) kbMove(0, 1);
         if (edge('a')) kbPress();
         if (edge('r2') && kbEnter) kbEnter();  // R2 = done, like the PS keyboard
+        // The rest of the PS keyboard's buttons (the console's pad loop is off while the sign-in screen is up).
+        if (edge('sq')) kbBack(); if (edge('tri')) kbSpace(); if (edge('l1')) kbCur(-1); if (edge('r1')) kbCur(1);
+        if (edge('l2')) kbShiftT(); if (edge('opt')) kbMenuT(); if (edge('l3')) kbSymT();
       } else if (st === 'new' || st === 'pin') {
         if (edge('l')) step(-1, 0); if (edge('r')) step(1, 0);
         if (edge('u')) step(0, -1); if (edge('d')) step(0, 1);
@@ -222,7 +226,9 @@
         const cnt = items().length;
         if (edge('u') || edge('l')) { wsel = (wsel - 1 + cnt) % cnt; winDraw(); }
         if (edge('d') || edge('r')) { wsel = (wsel + 1) % cnt; winDraw(); }
-        if (edge('a')) { const pin = document.getElementById('wpin'); if (pin) numOpen(pin, () => pin.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))); else { const g = document.getElementById('wgo'); if (g) g.click(); } }
+        if (edge('a')) { const pin = document.getElementById('wpin'), pw = document.getElementById('wpw');
+          if (pw) kbOpen(pw, () => { kbHide(); pw._submit(); });
+          else if (pin) numOpen(pin, () => pin.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))); else { const g = document.getElementById('wgo'); if (g) g.click(); } }
       }
       fpad = n;
     }
@@ -388,20 +394,26 @@
       '#wlog .wn{font-size:44px;font-weight:600}' +
       '#wlog .wp{display:flex;gap:8px}#wlog .wp input{width:300px;height:52px;box-sizing:border-box;border-radius:6px;border:1px solid rgba(255,255,255,.35);border-bottom:2px solid #4FB3F6;background:rgba(0,0,0,.35);color:#fff;font:600 22px Cairo,sans-serif;padding:0 16px;outline:none;letter-spacing:6px}' +
       '#wlog .wb{height:52px;min-width:150px;border-radius:6px;border:0;background:rgba(255,255,255,.18);color:#fff;font:600 20px Cairo,sans-serif;cursor:pointer}#wlog .wb:hover,#wlog .wb:focus{background:rgba(255,255,255,.3);outline:0}' +
-      '#wlog .wm{min-height:30px;font-size:20px}' +
+      '#wlog .wm{min-height:30px;font-size:20px}#wlog .wp .wgo{min-width:52px;width:52px;padding:0;display:grid;place-items:center}#wlog .wgo svg{width:26px;height:26px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}' +
       '#wlog .wxl{position:absolute;left:28px;bottom:28px;display:flex;flex-direction:column;gap:6px}' +
       '#wlog .wxi{display:flex;align-items:center;gap:14px;padding:8px 16px 8px 8px;border-radius:6px;cursor:pointer;font-size:20px;min-width:260px}' +
       '#wlog .wxi:hover{background:rgba(255,255,255,.12)}#wlog .wxi.on{background:rgba(255,255,255,.22)}' +
       '#wlog .wxi i{width:48px;height:48px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-weight:800;color:#0B1220;background-size:cover!important}' +
       '#wlog .wr{position:absolute;right:28px;bottom:28px;display:flex;gap:10px}#wlog .wr button{width:54px;height:54px;border-radius:6px;border:0;background:none;color:#fff;cursor:pointer;display:grid;place-items:center}' +
       '#wlog .wr button:hover{background:rgba(255,255,255,.14)}#wlog .wr svg{width:28px;height:28px;fill:none;stroke:#fff;stroke-width:1.8;stroke-linecap:round}' +
+      '#wlog .wc{transition:top .2s ease,transform .2s ease}#wlog.kbup .wc{top:25%;transform:translate(-50%,-50%) scale(.78)}#wlog.kbup .wxl{display:none}' +
       '#wlog .wclock{position:absolute;left:50%;top:9%;transform:translateX(-50%);text-align:center;opacity:.0}' +
       '</style>');
     const w = document.createElement('div');
     w.id = 'wlog';
     $('#boot').appendChild(w);
+    // The on-screen keyboard covers the lower half: lift the picture, name and password box above it.
+    const kbEl = document.getElementById('kb');
+    if (kbEl) new MutationObserver(() => w.classList.toggle('kbup', kbEl.classList.contains('on'))).observe(kbEl, { attributes: true, attributeFilter: ['class'] });
     winDraw();
   }
+  const ARROW = '<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+  let winMsg = '';
   const PWR = '<svg viewBox="0 0 24 24"><path d="M12 3v8M6.4 6.6a8 8 0 1 0 11.2 0"/></svg>';
   const NET = '<svg viewBox="0 0 24 24"><path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.6 16a5 5 0 0 1 6.8 0"/><circle cx="12" cy="19.2" r=".9"/></svg>';
   function avStyle(u) { return u && u.photo ? 'background:' + photoUrl(u.photo) : 'background:' + (u ? avBg(u.c) : 'linear-gradient(135deg,#4A6A8F,#1E2E45)'); }
@@ -414,12 +426,16 @@
     const it = list[wsel] || list[0];
     const name = it.k === 'u' ? it.u.n : it.k === 'g' ? 'Guest' : 'New user';
     const pinUser = it.k === 'u' && it.u.pin;
+    // An account with a Linux password (made by an installer): the password box sits under the
+    // name like Windows 11, instead of a console-style dialog over the screen.
+    const pwUser = it.k === 'u' && !pinUser && it.u.password;
     w.innerHTML = '<div class="wc"><div class="wa" style="' + avStyle(it.k === 'u' ? it.u : null) + '">' + (it.k === 'u' && !it.u.photo ? esc2(ini(it.u)) : it.k === 'n' ? '+' : '') + '</div>'
       + '<div class="wn">' + esc2(name) + '</div>'
       + (it.k === 'u' && it.u.admin ? '<div>Administrator</div>' : '')
       + (pinUser ? '<div class="wp"><input id="wpin" type="password" inputmode="numeric" maxlength="4" placeholder="PIN" autocomplete="off"></div>'
+        : pwUser ? '<div class="wp"><input id="wpw" type="password" placeholder="Password" autocomplete="off"><button class="wb wgo" id="wpwgo" title="Sign in">' + ARROW + '</button></div>'
         : '<button class="wb" id="wgo">' + (it.k === 'n' ? 'Create' : 'Sign in') + '</button>')
-      + '<div class="wm" id="wmsg"></div></div>'
+      + '<div class="wm" id="wmsg">' + esc2(winMsg) + '</div></div>'
       + '<div class="wxl">' + list.map((x, i) => '<div class="wxi' + (i === wsel ? ' on' : '') + '" data-i="' + i + '"><i style="' + avStyle(x.k === 'u' ? x.u : null) + '">'
         + (x.k === 'u' && !x.u.photo ? esc2(ini(x.u)) : x.k === 'n' ? '+' : x.k === 'g' ? 'G' : '') + '</i>' + esc2(x.k === 'u' ? x.u.n : x.k === 'g' ? 'Guest' : 'New user') + '</div>').join('') + '</div>'
       + '<div class="wr"><button id="wnet" title="Network">' + NET + '</button><button id="wpwr" title="Power">' + PWR + '</button></div>';
@@ -431,6 +447,19 @@
     };
     const b = document.getElementById('wgo');
     if (b) { b.onclick = go; setTimeout(() => b.focus(), 30); }
+    winMsg = '';
+    const pw = document.getElementById('wpw');
+    if (pw) {
+      const submit = () => { if (pw.value) login(it.u, pw.value); };
+      setTimeout(() => pw.focus(), 30);
+      pw.onkeydown = e => {
+        e.stopPropagation();
+        if (e.key === 'Escape') pw.value = '';
+        if (e.key === 'Enter') { e.preventDefault(); submit(); }
+      };
+      pw._submit = submit;
+      document.getElementById('wpwgo').onclick = submit;
+    }
     const pin = document.getElementById('wpin');
     if (pin) {
       setTimeout(() => pin.focus(), 30);
@@ -589,6 +618,11 @@
     } catch (error) {
       signingIn = false;
       leaveLaunch();
+      if (WINLOOK && password != null) {  // Windows look: the message under the password box
+        winMsg = /auth|password|credential|login failed/i.test(error.message || '') ? 'The password is incorrect. Try again.' : (error.message || 'Try signing in again.');
+        showUsers();
+        return;
+      }
       showUsers();
       dgOpen({ t: 'Could not sign in', x: esc2(error.message || 'Try signing in again.'), btns: [{ t: 'Back', f: dgClose }] });
     }
