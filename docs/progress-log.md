@@ -340,3 +340,32 @@ bundle, last release pack, pack tools).
 - Open: each virtual key press moves exactly two steps in Minecraft menus (one AI keyboard
   device, no duplicate binding; not checked with a real controller); no uninstall for -UPDATE and
   addcont folders.
+
+## 2026-12-10: Minecraft Jaguar shader permutation cache A/B
+
+- Tested CUSA00265 update 01.95 with five add-ons on the physical PS4. The
+  active Vulkan driver reported RADV LIVERPOOL, Mesa 26.2.5, and
+  `vertexInputDynamicState=true`. Baseline was the installed Jaguar revision 2.
+- Built the fork PR #642 backport against upstream `6e1902d9` with
+  `-march=btver2` and the existing FP32 FSR patch. The
+  [artifact-only build](https://github.com/Steth22/XBOX_Linux/actions/runs/48607686350)
+  used source commit `f864f1f`. Verification compared at least 3.75 million
+  cached shader permutation selections with the full lookup, with zero
+  mismatches. Terrain, water, buildings, and HUD rendered normally on the short
+  walking route in verification mode.
+- Timed the same offline shoreline checkpoint in the separate test save using
+  per-present MangoHud frame times. The table reports timed stationary samples
+  with verification disabled. FPS is 1000 divided by mean frame time. The
+  separate 4.78 FPS village view was excluded because its camera angle differed.
+
+| Pass | Revision 2 FPS | Candidate FPS | Revision 2 median / p95 (ms) | Candidate median / p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 5.91 | 5.88 | 166.69 / 183.32 | 166.71 / 183.37 |
+| 2 | 9.35 | 8.92 | 100.11 / 133.47 | 100.11 / 166.75 |
+| 3 | 9.12 | 9.27 | 100.17 / 150.04 | 100.06 / 150.04 |
+
+- Mean of the three trials was 8.13 FPS on revision 2 and 8.02 FPS on the
+  shader-only candidate. The shader-only build was not promoted. Launcher
+  revision 2 and the released emulator were unchanged during these trials.
+  Restored the owner's main slot and verified its file hashes. The next
+  candidate also reuses the graphics pipeline for verified unchanged draw state.
