@@ -102,8 +102,31 @@ def quiet_gpu_debug():
         pass
 
 
-def apply():
+CARDWIRED = Path('/etc/systemd/system/cardwired.service.d/90-urax-give-up.conf')
+CARDWIRED_TEXT = '[Unit]\nStartLimitIntervalSec=10min\nStartLimitBurst=3\n'
+
+
+def tame_cardwired():
+    # Bazzite's cardwired (GPU switching for hybrid laptops) needs BPF LSM, which the PS4 kernel
+    # lacks: it failed every 5 s all day (RestartSec=5s never trips the default 10 s start limit)
+    # and set up Vulkan each time, CPU the Jaguar needs for games. Give up after 3 tries.
+    try:
+        if CARDWIRED.read_text() == CARDWIRED_TEXT:
+            return
+    except OSError:
+        pass
+    write_if_changed(CARDWIRED, CARDWIRED_TEXT)
+    run('systemctl', 'daemon-reload', timeout=60)
+
+
+def live():
+    """Steps that also take effect at once when an update brings them (not only at boot)."""
     quiet_gpu_debug()
+    tame_cardwired()
+
+
+def apply():
+    live()
     # Signing out waited up to 90 s for any app that hangs while closing: cap it so the
     # sign-in screen comes back quickly (read by systemd at the next start).
     for manager in ('system', 'user'):
