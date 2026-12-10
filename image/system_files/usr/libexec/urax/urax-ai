@@ -183,6 +183,12 @@ class Control:
     def start(self):
         self.on = True
         self.grab()
+        self.show_frame()
+
+    def show_frame(self):
+        # Also brings the frame back if its process went away (a shell restart kills it).
+        if self.overlay is not None and self.overlay.poll() is not None:
+            self.overlay = None
         s = session()
         if s and self.overlay is None:
             name, _, env = s
@@ -284,6 +290,7 @@ class Control:
                 elif self.on and now - rescan > 3:  # a controller switched on meanwhile
                     rescan = now
                     self.grab()
+                    self.show_frame()
 
 
 CONTROL = None
