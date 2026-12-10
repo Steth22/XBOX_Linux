@@ -328,7 +328,15 @@ bundle, last release pack, pack tools).
   shadPS4's GpuComm thread is at 100% of one 1.6 GHz Jaguar core; stack samples (symbols build
   shadps4-jaguar-syms, same .text) put ~80% in Rasterizer::Draw, ~30% in pipeline key lookup
   (RefreshGraphicsKey / StageSpecialization), ~15% in the Mesa driver. Each draw is costly in
-  CPU, and the game issues many. Testing an LTO build next; a real fix needs upstream work on the
-  per-draw path.
-- Open: each virtual key press moves two steps in Minecraft menus; no uninstall for -UPDATE and
+  CPU, and the game issues many. An LTO build (same source, -flto + lld) gave no gain (7 FPS,
+  150 ms in a new world), so the shipped build stays as it is. The pin (6e1902d9, 2026-12-08) is
+  upstream's latest; a real fix needs work on shadPS4's per-draw path (key/specialization
+  rebuilt for every draw).
+- cardwired (Bazzite GPU switching) needs BPF LSM, absent on the PS4 kernel: it failed every 5 s
+  all day (~6800 restarts, Vulkan set up each time). urax_ps4_tuning.live() adds a start limit
+  (3 tries in 10 min); the same drop-in ships in the image.
+- Killing shadPS4 with a signal froze Console Mode's KWin for ~4 min, then the console session
+  ended and PC Mode came back. Not yet known whether the Quick Menu's "Close game" does the same.
+- Open: each virtual key press moves exactly two steps in Minecraft menus (one AI keyboard
+  device, no duplicate binding; not checked with a real controller); no uninstall for -UPDATE and
   addcont folders.
