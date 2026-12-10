@@ -6,7 +6,19 @@ RUN=${XDG_RUNTIME_DIR:-/tmp}
 # this session's display.
 dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XAUTHORITY \
   XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP QT_QPA_PLATFORM URAX_SESSION >/dev/null 2>&1
-# A graphical session for systemd: portals (file pickers, screenshots) need it.
+# A graphical session for systemd: portals (file pickers, screenshots) need it. Images from
+# before the unit was in /usr/lib get it in the runtime unit folder (PS4 updates write /usr/libexec only).
+if [ ! -e /usr/lib/systemd/user/urax-console-session.target ]; then
+  mkdir -p "$RUN/systemd/user"
+  cat > "$RUN/systemd/user/urax-console-session.target" <<'UNIT'
+[Unit]
+Description=UraxOS Console Mode session
+BindsTo=graphical-session.target
+Wants=graphical-session-pre.target
+After=graphical-session-pre.target
+UNIT
+  systemctl --user daemon-reload >/dev/null 2>&1
+fi
 systemctl --user start urax-console-session.target >/dev/null 2>&1
 # The UraxOS helpers Plasma would start with its session (PS button, notifications, clipboard).
 systemctl --user restart urax-notifyd.service urax-guide.service urax-clipd.service >/dev/null 2>&1
