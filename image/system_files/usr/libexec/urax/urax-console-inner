@@ -6,6 +6,8 @@ RUN=${XDG_RUNTIME_DIR:-/tmp}
 # this session's display.
 dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XAUTHORITY \
   XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP QT_QPA_PLATFORM URAX_SESSION >/dev/null 2>&1
+# A graphical session for systemd: portals (file pickers, screenshots) need it.
+systemctl --user start urax-console-session.target >/dev/null 2>&1
 # The UraxOS helpers Plasma would start with its session (PS button, notifications, clipboard).
 systemctl --user restart urax-notifyd.service urax-guide.service urax-clipd.service >/dev/null 2>&1
 # Password prompts for system changes (installing an app, Wi-Fi as administrator).
@@ -34,3 +36,4 @@ while [ ! -e "$RUN/urax-console-stop" ]; do
   sleep 1
 done
 rm -f "$RUN/urax-console-stop" "$RUN/urax-console-inner.pid"
+systemctl --user stop urax-console-session.target >/dev/null 2>&1

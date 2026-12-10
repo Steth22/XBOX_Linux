@@ -1,0 +1,8 @@
+# Console Mode's lean session (urax-console-inner) is not Plasma, so nothing made
+# graphical-session.target active: xdg-desktop-portal refused to start, and with it file
+# pickers in Flatpak apps (Brave downloads/uploads) and screenshots. This target binds it.
+[Unit]
+Description=UraxOS Console Mode session
+BindsTo=graphical-session.target
+Wants=graphical-session-pre.target
+After=graphical-session-pre.target
