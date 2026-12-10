@@ -14,8 +14,6 @@
 #include <QShortcut>
 #include <QRegion>
 #include <QWindow>
-#include <QSurfaceFormat>
-#include <QQuickWindow>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QFile>
@@ -87,12 +85,6 @@ int main(int argc, char *argv[]) {
   for (int i = 1; i < argc; ++i)
     if (qstrcmp(argv[i], "--greeter") == 0) qputenv("QTWEBENGINE_DISABLE_SANDBOX", "1");
   QApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
-  // Windows with an alpha channel, also the web view's internal Qt Quick window: without it the
-  // console surface stayed opaque black where the page is transparent (the Quick Menu over a game).
-  QSurfaceFormat format = QSurfaceFormat::defaultFormat();
-  format.setAlphaBufferSize(8);
-  QSurfaceFormat::setDefaultFormat(format);
-  QQuickWindow::setDefaultAlphaBuffer(true);
   qputenv("QTWEBENGINE_CHROMIUM_FLAGS", qgetenv("QTWEBENGINE_CHROMIUM_FLAGS") + " --autoplay-policy=no-user-gesture-required");
   QApplication app(argc, argv);
   app.setApplicationName("UraxOS");
