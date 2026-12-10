@@ -141,13 +141,17 @@
   const startupPrefs = U.svc('session', { op: 'prefs-get' }).then(r => (r.ok && r.result) || {}, () => ({}));
   const startupAccounts = U.svc('accounts', { op: 'list' }).catch(() => ({ ok: false }));
   const launchScreen = window.uraxCommon.splash;
-  if (!WIN) launchScreen.show('Launching…');
+  // Launching covers the page from the start and lifts only once the home is drawn behind it
+  // (at least a moment on screen, so it never flickers over a half-built home).
+  const launchShown = performance.now();
+  if (!WIN) launchScreen.show('Launching…', '', true);
   login = function (user) {
     cu = user;
     $('#boot').classList.add('gone');
     stage.classList.add('ready');
     go(1, true);
-    launchScreen.hide();
+    const wait = Math.max(0, 1200 - (performance.now() - launchShown));
+    setTimeout(() => launchScreen.paint().then(() => launchScreen.hide()), wait);
   };
   Promise.all([startupAccounts, startupPrefs]).then(([r, p]) => {
     const a = r.ok && r.result.find(x => x.user === me);

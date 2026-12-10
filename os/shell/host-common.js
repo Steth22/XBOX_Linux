@@ -332,11 +332,14 @@
 
   const splash = {
     get active() { return transition.classList.contains('on'); },
-    show(label, message = '') {
+    // instant: cover at once (no fade-in), e.g. at session start so the home never shows through.
+    show(label, message = '', instant = false) {
       caption.textContent = label;
       detail.textContent = message;
       transition.setAttribute('aria-hidden', 'false');
+      if (instant) { transition.style.transition = 'none'; void transition.offsetWidth; }
       transition.classList.add('on');
+      if (instant) { void transition.offsetWidth; transition.style.transition = ''; }
     },
     hide() {
       transition.setAttribute('aria-hidden', 'true');

@@ -7,8 +7,10 @@
   defaults                        default app per kind (web, mail, music, video, photos, PDF, text)
   default-set {kind, desktop}
   typing-get | typing-set {key: spell|autocorrect, on}
+  verify-password {password}      (lock screen) check this profile's own Linux password with unix_chkpwd
 """
 import json
+import os
 import re
 import socket
 import subprocess
@@ -71,6 +73,17 @@ def main():
         else:
             code, txt = sh('fprintd-verify', user, timeout=40)
             out = {'ok': code == 0 and 'verify-match' in txt}
+    elif op == 'verify-password':
+        # unix_chkpwd is setuid and only checks the caller's own account; it reads the password
+        # from a pipe (never argv) and answers 0 for a match. It also slows down repeated misses.
+        import pwd
+        pw = r.get('password')
+        if not isinstance(pw, str) or not pw or len(pw) > 512:
+            out = {'ok': True, 'result': {'ok': False}}
+        else:
+            me = pwd.getpwuid(os.getuid()).pw_name
+            res = subprocess.run(['/usr/sbin/unix_chkpwd', me, 'nonull'], input=pw.encode(), capture_output=True, timeout=30)
+            out = {'ok': True, 'result': {'ok': res.returncode == 0}}
     elif op == 'defaults':
         res = {}
         for kind, mime in KINDS.items():

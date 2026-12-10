@@ -57,8 +57,11 @@
     e.preventDefault(); e.stopImmediatePropagation();
   }, true);
   const listMove = uMove, listOk = uOk;
-  uMove = d => dgOn ? dgNav(d, 0) : listMove(d);
-  uOk = () => dgOn ? dgOk() : WINLOOK ? null : listOk();  // the Windows look has its own Sign in
+  // While the on-screen keyboard is open the pad belongs to it (formPad): the design's boot loop
+  // also moved the profile list under it, which redrew the screen and emptied the password box.
+  const kbUp = () => typeof kbOn !== 'undefined' && kbOn;
+  uMove = d => kbUp() ? null : dgOn ? dgNav(d, 0) : listMove(d);
+  uOk = () => kbUp() ? null : dgOn ? dgOk() : WINLOOK ? null : listOk();  // the Windows look has its own Sign in
   // Any connected controller drives the UI, wired or Bluetooth, in whatever slot the system
   // put it (the design read slot 0 only, so a pad in slot 1 did nothing).
   const _getPadAny = getPad;
@@ -216,7 +219,7 @@
         if (edge('r2') && kbEnter) kbEnter();  // R2 = done, like the PS keyboard
         // The rest of the PS keyboard's buttons (the console's pad loop is off while the sign-in screen is up).
         if (edge('sq')) kbBack(); if (edge('tri')) kbSpace(); if (edge('l1')) kbCur(-1); if (edge('r1')) kbCur(1);
-        if (edge('l2')) kbShiftT(); if (edge('opt')) kbMenuT(); if (edge('l3')) kbSymT();
+        if (edge('l2')) kbShiftT(); if (edge('opt')) kbMenuT(); if (edge('l3')) kbSymT(); if (edge('bk')) kbClose();
       } else if (st === 'new' || st === 'pin') {
         if (edge('l')) step(-1, 0); if (edge('r')) step(1, 0);
         if (edge('u')) step(0, -1); if (edge('d')) step(0, 1);
@@ -424,6 +427,7 @@
     wsel = Math.min(wsel, list.length - 1);
     us = wsel;  // Enter and the pad act on the same profile
     const it = list[wsel] || list[0];
+    const oldPw = document.getElementById('wpw'), keepPw = oldPw && oldPw.dataset.u === (it.u && it.u.user) ? oldPw.value : '';
     const name = it.k === 'u' ? it.u.n : it.k === 'g' ? 'Guest' : 'New user';
     const pinUser = it.k === 'u' && it.u.pin;
     // An account with a Linux password (made by an installer): the password box sits under the
@@ -433,7 +437,7 @@
       + '<div class="wn">' + esc2(name) + '</div>'
       + (it.k === 'u' && it.u.admin ? '<div>Administrator</div>' : '')
       + (pinUser ? '<div class="wp"><input id="wpin" type="password" inputmode="numeric" maxlength="4" placeholder="PIN" autocomplete="off"></div>'
-        : pwUser ? '<div class="wp"><input id="wpw" type="password" placeholder="Password" autocomplete="off"><button class="wb wgo" id="wpwgo" title="Sign in">' + ARROW + '</button></div>'
+        : pwUser ? '<div class="wp"><input id="wpw" data-u="' + esc2(it.u.user) + '" type="password" placeholder="Password" autocomplete="off"><button class="wb wgo" id="wpwgo" title="Sign in">' + ARROW + '</button></div>'
         : '<button class="wb" id="wgo">' + (it.k === 'n' ? 'Create' : 'Sign in') + '</button>')
       + '<div class="wm" id="wmsg">' + esc2(winMsg) + '</div></div>'
       + '<div class="wxl">' + list.map((x, i) => '<div class="wxi' + (i === wsel ? ' on' : '') + '" data-i="' + i + '"><i style="' + avStyle(x.k === 'u' ? x.u : null) + '">'
@@ -450,7 +454,9 @@
     winMsg = '';
     const pw = document.getElementById('wpw');
     if (pw) {
-      const submit = () => { if (pw.value) login(it.u, pw.value); };
+      pw.value = keepPw;
+      if (typeof kbOn !== 'undefined' && kbOn && kbIn === oldPw) kbIn = pw;  // the keyboard types into the new box
+      const submit = () => { if (!pw.value) return; if (typeof kbOn !== 'undefined' && kbOn) kbHide(); const v = pw.value; pw.value = ''; login(it.u, v); };
       setTimeout(() => pw.focus(), 30);
       pw.onkeydown = e => {
         e.stopPropagation();
@@ -595,6 +601,7 @@
   let signingIn = false;
   login = async function (u, password) {
     if (signingIn) return;
+    if (typeof kbOn !== 'undefined' && kbOn) kbHide();  // a failed sign-in must come back to the picker
     // Accounts made by an installer have a Linux password: ask for it first.
     if (u.password && password == null) {
       dgOpen({ t: u.n, x: 'Enter the password for this account', input: { ph: 'Password', pw: 1 }, btns: [

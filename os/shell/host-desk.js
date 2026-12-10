@@ -119,24 +119,26 @@
   document.head.insertAdjacentHTML('beforeend', '<style>#pcnight{display:none!important}' +
     '#pclock .plpin{margin-top:28px;display:flex;flex-direction:column;align-items:center;gap:12px}' +
     '#pclock .plpin input{width:220px;height:48px;font:700 26px Cairo,sans-serif;letter-spacing:10px;text-align:center;border-radius:8px;border:1px solid #2A3A55;background:rgba(11,18,32,.8);color:#E8F1FB}' +
-    '#pclock .plerr{color:#ff8a8a;min-height:20px;font-size:16px}' +
+    '#pclock .plpin input.plpw{width:320px;letter-spacing:4px;font-size:22px}#pclock .plerr{color:#ff8a8a;min-height:20px;font-size:16px}' +
     // Our lock screen picture (the default wallpaper until the lock picture is installed).
     '#pclock{background:linear-gradient(rgba(0,0,0,.25),rgba(0,0,0,.45)),url("file:///usr/share/uraxos/wallpapers/urax-lock.png") center/cover,url("file:///usr/share/uraxos/wallpapers/urax-default.png") center/cover #05080f!important}</style>');
 
   // Lock: covers the screen above every window and keeps the keyboard until the profile's
   // PIN is typed (no PIN set: any key or click unlocks, like Windows without a password).
-  let me = null, hasPin = false;
+  let me = null, hasPin = false, hasPw = false;
   U.svc('accounts', { op: 'list' }).then(r => {
     const user = (U.sys() || {}).user;
     const a = r.ok && r.result.find(x => x.user === user);
-    if (a) { me = a.user; hasPin = !!a.has_pin; }
+    if (a) { me = a.user; hasPin = !!a.has_pin; hasPw = !!a.password; }
   });
   const _lockDraw = pcLock;
   pcLock = function () {
-    U.svc('accounts', { op: 'list' }).then(r => { const a = r.ok && r.result.find(x => x.user === me); if (a) hasPin = !!a.has_pin; });
+    U.svc('accounts', { op: 'list' }).then(r => { const a = r.ok && r.result.find(x => x.user === me); if (a) { hasPin = !!a.has_pin; hasPw = !!a.password; } });
     _lockDraw();
     U.setLock(true);
     const el = $('#pclock');
+    // A profile with a Linux password and no PIN unlocks with that password (like Windows).
+    if (!hasPin && hasPw) { lockWithPassword(el); return; }
     if (!hasPin) { el.onclick = () => unlock(); return; }
     el.onclick = null;
     el.querySelector('.plh').textContent = 'Type your PIN to unlock';
@@ -156,10 +158,29 @@
       }, 0);
     };
   };
+  function lockWithPassword(el) {
+    el.onclick = null;
+    el.querySelector('.plh').textContent = 'Type your password to unlock';
+    el.insertAdjacentHTML('beforeend', '<div class="plpin"><input class="plpw" type="password" autocomplete="off" placeholder="Password"><div class="plerr"></div></div>');
+    const inp = el.querySelector('.plpin input'), err = el.querySelector('.plerr');
+    let busy = false;
+    const check = () => {
+      if (busy || !inp.value) return;
+      busy = true;
+      U.svc('me', { op: 'verify-password', password: inp.value }).then(r => {
+        busy = false;
+        if (r.ok && r.result && r.result.ok) unlock();
+        else { window.uraxCommon.wrong(err, 'The password is incorrect. Try again.'); inp.value = ''; }
+      });
+    };
+    inp._enter = check;
+    setTimeout(() => inp.focus(), 100);
+    inp.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); check(); } };
+  }
   function unlock() { U.setLock(false); pcUnlock(); }
   document.addEventListener('keydown', e => {
     const el = $('#pclock');
-    if (el.classList.contains('on') && !hasPin) { e.preventDefault(); unlock(); }
+    if (el.classList.contains('on') && !hasPin && !hasPw) { e.preventDefault(); unlock(); }
   }, true);
 
   // Keep the session visible while Plasma handles the sign-out request.

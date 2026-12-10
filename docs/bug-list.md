@@ -42,6 +42,14 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
 | 35 | 2026-12-10 PS4 | ~/.local/state/uraxos/apps.log has ~912,000 lines: shadPS4's stdout goes there and the file is never trimmed. | wc -l at 14:43 | FIXED pack 100 (trimmed to the last 2000 lines at Console Mode start once over 4 MB) |
 | 36 | 2026-12-10 PS4 | urax-guide peaked at ~352 MB memory. | Seen in an earlier profile | OPEN (check) |
 | 37 | 2026-12-10 PS4 | Sign-in (PC look): an account with a Linux password opened a console dialog, and with only a controller the on-screen keyboard could not type into it. The keyboard had no copy/paste and one symbols page. | owner | FIXED pack 105: password box under the name (Windows 11), X opens the keyboard, all PS keyboard buttons on the sign-in screen, OPTIONS/••• = Select, Select All, Copy, Cut, Paste; symbols page 2 |
+| 38 | 2026-12-10 PS4 | Sign-in password vanished while typing: with the keyboard open the boot pad loop also moved the profile list, which redrew the screen and emptied the box (Codex audit #1 too). A submit with the keyboard open could leave a failed sign-in on Launching (Codex #2); Circle did not close the keyboard (Codex #9). | owner, Codex | FIXED pack 106 |
+| 39 | 2026-12-10 PS4 | Session start: the home showed through while Launching faded in, then Launching vanished at once. | owner | FIXED pack 106: Launching covers at once and lifts after the home is drawn (min 1.2 s) |
+| 40 | 2026-12-10 PS4 | PC Mode Lock: a profile with a Linux password and no PIN unlocked with any key. | owner | FIXED pack 106: asks for the password (svc/me verify-password, unix_chkpwd as the user) |
+| 41 | 2026-12-10 PS4 | File Explorer search: the controller did not open the keyboard (click landed on the field's frame) and typed letters were lost (each letter redraws the field). Paste into a full field / into another field (Codex #10, #11). | owner, Codex | FIXED pack 106: kbLive follows the redrawn box; pad click on a small field frame opens its box |
+| 42 | 2026-12-10 Codex | Two PS4 games can both pass the duplicate guard if started before either reaches exec (svc/installer launch_ps4): needs a per-user lock. | Codex audit | OPEN |
+| 43 | 2026-12-10 Codex | Play on title B while title A runs raises A with a toast naming B (host.js run(): first shadps4 window wins). | Codex audit | OPEN |
+| 44 | 2026-12-10 Codex | Quick Menu close restores by app id, not the window that was active (two windows of one app); a menu action that opens a dialog after 80 ms can go behind the game. | Codex audit | OPEN |
+| 45 | 2026-12-10 Codex | captureScreen blocks the GUI thread while KWin answers (Guide hold can stall input). KWin one-shot scripts share a temp file name; console-apps load/unload not serialized. | Codex audit | OPEN |
 | 17 | 2026-12-10 PS4 | `pgrep shadps4` misses the process (its name is `shadPS4…`); tooling detail for checks. | Checks 12:23 | NOTE |
 
 ## Owner tasks queued
