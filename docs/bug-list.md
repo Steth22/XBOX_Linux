@@ -68,7 +68,8 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
 - Fix: the running game is the first Quick Menu row on Home and over the game: Return to game,
   Close game (window close first, the PS4 game ended after 4 s if it ignores it), Saved data.
 
-## 49. OPTIONS on a Home tile did nothing (FIXED pack 113)
+## 49. OPTIONS on a Home tile did nothing (corrected in pack 114)
+- Pack 113 checked whether the capture menu element existed. It always exists, so the Home gate now checks whether it is open. The controller regression check covers the hidden and open capture menu, a held button, and Settings.
 - Owner wants the PS4 side menu. Now: Close application (when running), Saved data, Information
   (title ID, version, size, add-ons), Delete (game + update + add-ons; saves stay), Close.
 - Several saves per PS4 game: new save = the game starts as the first time; switching only with

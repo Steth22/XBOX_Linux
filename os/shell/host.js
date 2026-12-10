@@ -2860,7 +2860,7 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
   }
   const homeIdle = () => !document.hidden && $('#boot').classList.contains('gone') && !qpo && !dgOn && !kbOn
     && !libOpen && !galOpen && !setOpen && !appOpen && !restOn && !nMode && !(typeof pcOn !== 'undefined' && pcOn)
-    && !document.getElementById('cm');
+    && !document.querySelector('#cm.on');
   let optWas = false;
   (function optPoll() {
     const p = getPad();
