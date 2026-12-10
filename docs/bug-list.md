@@ -18,8 +18,8 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
 | 10 | 2026-12-10 PS4 | Minecraft in-world 7–8 FPS (glide race 15–18): shadPS4 GpuComm thread CPU-bound on one Jaguar core. | progress-log 2026-12-10 profile | OPEN (large) |
 | 11 | 2026-12-10 PS4 | The game window title shows a dev build string `shadps4-jaguar-tmp v.0.21.0-136-g6e1902d9-dirty`: the shipped Jaguar binary was built from a temp branch with uncommitted changes. | Screenshot 12:33 | OPEN |
 | 12 | 2026-12-10 PS4 | The running shadPS4 was the deleted LTO test binary (inode kept alive) though the original was restored on disk; a launcher did not pick up the swap until restart. | `/proc/427260/exe (deleted)` | OPEN (check) |
-| 13 | 2026-12-10 PS4 | Console home: the PS4 game tile's subtitle says "App" instead of "Game". | Screenshot 12:31 | OPEN |
-| 14 | 2026-12-10 PS4 | Console home: the long title "MINECRAFT: PLAYSTATION®4 EDITION" runs under the notification card and is cut off at the right edge. | Screenshot 12:31 | OPEN |
+| 13 | 2026-12-10 PS4 | Console home: the PS4 game tile's subtitle says "App" instead of "Game". | Screenshot 12:31 | FIXED pack 82 ("PS4 game"; PS4 pins count as games) |
+| 14 | 2026-12-10 PS4 | Console home: the long title "MINECRAFT: PLAYSTATION®4 EDITION" runs under the notification card and is cut off at the right edge. | Screenshot 12:31 | FIXED pack 82 (one line, max 1270px, ellipsis) |
 | 15 | 2026-12-10 PS4 | The "AI Full Control" notification pops up on every AI connection, also over a game. | Screenshots 12:31, 12:34 | OPEN (decide) |
 | 16 | 2026-12-10 PS4 | Two Minecraft saves are both named "New World" (033044, 035210), easy to open the wrong one. | Load screen | OPEN (owner's data, note only) |
 | 18 | 2026-12-10 PS4 | A PC Mode window (Settings > Bluetooth devices, desktop window with title bar) is open over the game in Console Mode; opened from the stray PC taskbar (#1). Console Mode should not show PC-style app windows over a game. | Screenshot 12:40 | OPEN |

@@ -309,7 +309,7 @@
     if (fm) tiles.push({ n: 'Files', s: 'Your files', exec: 'urax-shell --window files', i: 'files', c: ['#4FB3F6', '#1d5a8a'], bg: 'radial-gradient(70% 60% at 50% 30%,#4FB3F655,transparent 70%),linear-gradient(160deg,#10243a,#0b0d14 75%)' });
     // Apps and games pinned to Home from the Library (only those still installed).
     HOMEPINS.filter(p => list.some(x => x.exec === p.exec) && !tiles.some(t => t && t.exec === p.exec)).forEach((p, k) => {
-      tiles.push({ n: p.n, s: p.game ? 'From Library' : 'App', exec: p.exec, icon: list.find(x => x.exec === p.exec)?.icon,
+      tiles.push({ n: p.n, s: isPs4Exec(p.exec) ? 'PS4 game' : p.game ? 'From Library' : 'App', exec: p.exec, icon: list.find(x => x.exec === p.exec)?.icon,
         i: p.sid ? 'st' + p.sid : (p.key || 'game'), c: PAL[(k + 3) % PAL.length],
         bg: 'radial-gradient(70% 60% at 50% 30%,' + PAL[(k + 3) % PAL.length][0] + '66,transparent 70%),linear-gradient(160deg,' + PAL[(k + 3) % PAL.length][1] + ',#0b0d14 80%)' });
     });
@@ -321,6 +321,8 @@
     go(k >= 0 ? k : Math.min(1, apps.length - 1), true);
   }
   let HOMEPINS = [], FAVS = [];
+  // PS4 games (svc/installer --launch-ps4): games, also when pinned before they were marked so.
+  function isPs4Exec(exec) { return /--launch-ps4 /.test(exec || ''); }
   U.svc('session', { op: 'prefs-get' }).then(r => {
     const p = (r.ok && r.result) || {};
     HOMEPINS = Array.isArray(p.homePins) ? p.homePins : [];
@@ -333,7 +335,7 @@
       if (it.pin) { toast('Already pinned to Home'); return; }
       if (!it.exec) { toast('This one cannot be pinned'); return; }
       it.pin = 1;
-      HOMEPINS.push({ n: it.n, exec: it.exec, sid: it.sid || null, key: it.key || null, game: it.k === 'game' });
+      HOMEPINS.push({ n: it.n, exec: it.exec, sid: it.sid || null, key: it.key || null, game: it.k === 'game' || isPs4Exec(it.exec) });
       pref('homePins', HOMEPINS);
       toast('Pinned “' + it.n + '” to Home');
       window.uraxCommon.catalogApps(list => applyApps(list, true));

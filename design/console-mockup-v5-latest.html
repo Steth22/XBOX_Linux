@@ -41,7 +41,7 @@ button{font-family:inherit}
 .tile{flex:none;width:220px;height:208px;margin-top:20px;border-radius:24px;display:grid;place-items:center;filter:brightness(.72) saturate(.9);transition:width .4s cubic-bezier(.2,.8,.2,1),height .4s cubic-bezier(.2,.8,.2,1),filter .4s,box-shadow .4s;cursor:pointer}
 .tile svg{width:44%;height:44%}.tile.on{width:375px;height:355px;filter:none;box-shadow:0 0 0 5px var(--blue),0 0 60px rgba(79,179,246,.45),0 24px 60px rgba(0,0,0,.55)}.tile.on svg{width:40%;height:40%}
 #info{position:absolute;left:589px;top:662px;text-align:left}
-#name{font-size:60px;font-weight:900;line-height:1.15;text-shadow:0 4px 24px rgba(0,0,0,.6)}
+#name{font-size:60px;font-weight:900;line-height:1.15;text-shadow:0 4px 24px rgba(0,0,0,.6);max-width:1270px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #sub{font-size:34px;font-weight:500;color:var(--muted);margin-top:4px}
 #clock,#status{position:absolute;top:36px;font-size:34px;font-weight:700;opacity:0;transition:opacity 1s .5s;z-index:3}
 #clock{left:56px}#status{right:56px;display:flex;align-items:center;gap:20px;cursor:pointer}
