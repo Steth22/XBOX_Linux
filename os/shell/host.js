@@ -2353,12 +2353,12 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
   css.textContent = 'html{background:#000}' +
     'html.qov,html.qov body,html.qov #fit,html.qov #stage{background:transparent!important}' +
     'html.qov #stage>*:not(#qp):not(#dg):not(#kb):not(#toast):not(#nwrap){opacity:0!important;pointer-events:none!important}' +
-    'html.qov #stage::before{content:"";position:absolute;inset:0;background:rgba(0,0,0,.45);pointer-events:none}';
+    'html.qov #stage{left:0!important;top:0!important;margin:0!important}';
   document.head.appendChild(css);
   const root = document.documentElement;
   let gameWin = null;
   const consoleBusy = () => !!(qpo || (typeof setOpen !== 'undefined' && setOpen) || (typeof libOpen !== 'undefined' && libOpen) ||
-    (typeof galOpen !== 'undefined' && galOpen) || (typeof dgOn !== 'undefined' && dgOn) || (typeof K !== 'undefined' && K.on));
+    (typeof galOpen !== 'undefined' && galOpen) || (typeof dgOn !== 'undefined' && dgOn) || (typeof kbOn !== 'undefined' && kbOn));
   window.qpOverlay = function () {
     window.uxOverlay = true;  // set at once: the console's window tidy-up must not minimize the game
     U.windows(list => {
@@ -2366,9 +2366,21 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
       const g = list.find(w => w.active) || list.find(w => w.full && !w.min) || list.find(w => !w.min);
       if (!g) { window.uxOverlay = false; qpOpen(); return; }  // nothing running: the plain Quick Menu over Home
       gameWin = g.app;
-      U.svc('session', { op: 'see-through', on: true });  // so the game shows behind the menu
+      U.svc('session', { op: 'side-panel', on: true, width: 700 });  // the game shows on the rest of the screen
       root.classList.add('qov');
       qpOpen();
+      // A dialog or the on-screen keyboard (centered, outside the side panel): full screen again.
+      clearInterval(qpOverlay.watch);
+      qpOverlay.watch = setInterval(() => {
+        if (!root.classList.contains('qov')) { clearInterval(qpOverlay.watch); return; }
+        if ((typeof dgOn !== 'undefined' && dgOn) || (typeof kbOn !== 'undefined' && kbOn)) {
+          clearInterval(qpOverlay.watch);
+          root.classList.remove('qov');
+          window.uxOverlay = false;
+          gameWin = null;
+          U.svc('session', { op: 'side-panel', on: false });
+        }
+      }, 150);
     });
   };
   const close = qpClose;
@@ -2378,7 +2390,7 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
     setTimeout(() => {
       root.classList.remove('qov');
       window.uxOverlay = false;
-      U.svc('session', { op: 'see-through', on: false });
+      U.svc('session', { op: 'side-panel', on: false });
       if (!consoleBusy() && gameWin) window.uxRaise(gameWin);  // back to the game
       gameWin = null;
     }, 80);

@@ -371,13 +371,25 @@ def raise_app(app: str) -> dict:
     return {'ok': ok}
 
 
-def console_see_through(on: bool) -> dict:
-    """The Quick Menu over a game: KWin draws nothing under a full-screen window at full opacity,
-    even where the window is transparent, so the console goes to 99% while the menu is up."""
-    ok = kwin_once('see-through', """workspace.windowList().forEach(function (w) {
-    if (String(w.resourceClass) === 'uraxos-shell') w.opacity = %s;
+def console_side_panel(on: bool, width: int = 700) -> dict:
+    """The Quick Menu over a game: the console window shrinks to the menu's width on the left, so
+    the game shows on the rest of the screen. (A see-through window is not possible here: the web
+    view's window stays opaque on this hardware, measured 2026-12-10.) Off: full screen again."""
+    width = max(200, min(int(width), 1920))
+    if on:
+        body = """w.fullScreen = false;
+    w.noBorder = true;
+    w.keepAbove = true;
+    var a = workspace.clientArea(KWin.FullScreenArea, w);
+    w.frameGeometry = { x: a.x, y: a.y, width: %d, height: a.height };""" % width
+    else:
+        body = """w.keepAbove = false;
+    w.fullScreen = true;"""
+    ok = kwin_once('side-panel', """workspace.windowList().forEach(function (w) {
+    if (String(w.resourceClass) !== 'uraxos-shell' || !w.normalWindow) return;
+    %s
 });
-""" % ('0.99' if on else '1'))
+""" % body)
     return {'ok': ok}
 
 
@@ -403,8 +415,8 @@ def main() -> None:
         else:
             cfg.write_text('[Formats]\nLANG=en_US.UTF-8\n\n[Translations]\nLANGUAGE=en_US\n')
         out = {'ok': True}
-    elif op == 'see-through':
-        out = console_see_through(bool(req.get('on')))
+    elif op == 'side-panel':
+        out = console_side_panel(bool(req.get('on')), req.get('width') or 700)
     elif op == 'raise':
         out = raise_app(str(req.get('app', '')))
     elif op == 'console-apps':
