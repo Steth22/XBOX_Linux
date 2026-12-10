@@ -85,6 +85,9 @@ def bt_info(mac: str) -> dict:
     bat = re.search(r'Battery Percentage: 0x[0-9a-f]+ \((\d+)\)', out, re.I)
     percent = int(bat[1]) if bat else None
     name = get('Alias') or get('Name') or mac
+    # A device that never sent a name: BlueZ makes its address the alias (23-5E-A0-0C-FA-2B).
+    if re.fullmatch(r'[0-9A-Fa-f]{2}([-:][0-9A-Fa-f]{2}){5}', name):
+        name = 'Unknown device'
     return {
         'mac': mac, 'n': name, 'ty': bt_type(get('Icon'), name, out),
         'on': 1 if get('Connected') == 'yes' else 0,
