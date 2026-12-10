@@ -962,6 +962,38 @@ def shadps4_console_defaults():
     marker.touch()
 
 
+# shadPS4 keyboard hotkeys that take the player out of the game: F11 drops fullscreen (the
+# window shrinks and the shell's taskbar shows behind it, which looks like PC Mode), F3 opens
+# the emulator settings, F2 the friends list, F4/F5 remove/add a virtual user. F9 (pause) and
+# F8 (reload inputs) too: on 2026-12-10 a run of pause/resume presses deadlocked shadPS4's main
+# thread (input dead, frame frozen) and only killing it helped. The Quick Menu covers pausing.
+SHADPS4_CONSOLE_OFF = ('hotkey_fullscreen', 'hotkey_emulator_settings', 'hotkey_toggle_friends',
+                       'hotkey_add_virtual_user', 'hotkey_remove_virtual_user',
+                       'hotkey_pause', 'hotkey_reload_inputs')
+CONSOLE_OFF_TAG = '#urax-console# '
+
+
+def shadps4_session_hotkeys():
+    """In Console Mode turn those hotkeys off (commented out with a tag); elsewhere put them back.
+    A hotkey line that is missing is simply unbound in shadPS4 (checked on the PS4)."""
+    path = Path.home() / '.local/share/shadPS4/input_config/global.ini'
+    console = os.environ.get('URAX_SESSION') == 'console'
+    try:
+        lines = path.read_text().splitlines(keepends=True)
+    except OSError:
+        return  # shadPS4 writes it on its first run
+    out = []
+    for line in lines:
+        plain = line.removeprefix(CONSOLE_OFF_TAG)
+        if plain.split('=', 1)[0].strip() in SHADPS4_CONSOLE_OFF:
+            line = CONSOLE_OFF_TAG + plain if console else plain
+        out.append(line)
+    if out != lines:
+        tmp = path.with_suffix('.urax-tmp')
+        tmp.write_text(''.join(out))
+        os.replace(tmp, path)
+
+
 def launch_ps4(tid: str):
     if os.geteuid() == 0 or not TITLE_ID.match(tid) or not (PS4_APPS / tid / 'eboot.bin').is_file():
         raise SystemExit(1)
@@ -991,6 +1023,7 @@ def launch_ps4(tid: str):
     for sub in ('savedata', 'trophy', 'inputs'):
         (home / sub).mkdir(parents=True, exist_ok=True)
     shadps4_console_defaults()
+    shadps4_session_hotkeys()
     os.chdir(PS4_APPS / tid)
     os.execvp(command[0], command)
 
