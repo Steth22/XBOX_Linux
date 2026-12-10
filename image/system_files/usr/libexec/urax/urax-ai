@@ -197,9 +197,12 @@ class Input:
         self.emit((EV_KEY, code, 1 if down else 0), fd=self.ptr if code in BUTTONS.values() else self.kbd)
         time.sleep(0.012)
 
-    def tap(self, codes):
+    def tap(self, codes, hold=0.06):
+        # Held about as long as a person's press: games read input once per frame (16.7 ms at
+        # 60 FPS), so a press shorter than a frame is often never seen.
         for c in codes:
             self.key(c, True)
+        time.sleep(hold)
         for c in reversed(codes):
             self.key(c, False)
 
@@ -419,6 +422,7 @@ def t_mouse(a):
 
 def t_keyboard(a):
     dev = device()
+    hold = max(0.0, min(10.0, float(a.get('hold_ms') or 60) / 1000))
     with Input.lock:
         if a.get('keys'):
             for combo in str(a['keys']).split():
@@ -427,7 +431,7 @@ def t_keyboard(a):
                     if part not in KEYS:
                         raise ToolError(f'Unknown key "{part}". Examples: ctrl+c, alt+tab, enter, f5, super')
                     codes.append(KEYS[part])
-                dev.tap(codes)
+                dev.tap(codes, hold)
                 time.sleep(0.03)
         text = a.get('text')
         if text:
@@ -555,8 +559,8 @@ TOOLS = {
               obj({'action': {'type': 'string', 'enum': ['click', 'double_click', 'move', 'drag', 'scroll', 'down', 'up']},
                    'x': N, 'y': N, 'to_x': N, 'to_y': N, 'dx': I, 'dy': I,
                    'button': {'type': 'string', 'enum': ['left', 'right', 'middle']}}, ['action'])),
-    'keyboard': (t_keyboard, 'Press keys and/or type text. keys: space-separated combos like "ctrl+c", "alt+tab", "enter", "super", "f11". text: typed as is (non-English text is pasted).',
-                 obj({'keys': S, 'text': S})),
+    'keyboard': (t_keyboard, 'Press keys and/or type text. keys: space-separated combos like "ctrl+c", "alt+tab", "enter", "super", "f11". hold_ms: how long each combo is held (default 60; e.g. 2000 to walk forward in a game). text: typed as is (non-English text is pasted).',
+                 obj({'keys': S, 'text': S, 'hold_ms': I})),
     'apps': (t_apps, 'Installed apps: list them, launch one by name or id, or close one.',
              obj({'action': {'type': 'string', 'enum': ['list', 'launch', 'close']}, 'app': S}, ['action'])),
     'logs': (t_logs, 'System log (journal) of this boot: filter by unit, text (grep), priority (err, warning) or since ("10 min ago").',

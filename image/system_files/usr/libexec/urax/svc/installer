@@ -1047,8 +1047,10 @@ def run_job(job: Path, path: str):
                 log(job, how='flathub', pct=10)
                 flatpak(job, ['flathub', app], info['name'])
         log(job, done=True, ok=True, pct=100)
+        where = ('Start the game to use it.' if info.get('kind') in ('update', 'dlc')
+                 else 'Find it in Start and in your library.')
         subprocess.run(['notify-send', '-a', 'Installer', '-i', 'system-software-install', info['name'] + ' is installed',
-                        'Find it in Start and in your library.'], capture_output=True)
+                        where], capture_output=True)
     except NotInstallable as e:
         log(job, done=True, ok=False, error=str(e), notapp=True)
     except Exception as e:  # noqa: BLE001  any failure must reach the page
