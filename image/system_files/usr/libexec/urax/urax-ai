@@ -157,15 +157,12 @@ class Control:
         self.overlay = None
         threading.Thread(target=self.watch, daemon=True).start()
 
-    @staticmethod
-    def stop_flag():
-        s = session()
-        return Path(f'/run/user/{s[1]}/urax-ai-stopped') if s else Path('/run/urax-ai-stopped')
-
     def begin(self, tool):
         if tool in READ_ONLY:
             return False
-        if self.stop_flag().exists():
+        # Any profile's stop counts: session() can come back empty (loginctl slow or busy), and
+        # a stop must never be skipped because of that.
+        if any(Path('/run/user').glob('*/urax-ai-stopped')):
             raise ToolError('The owner stopped AI control (Options or Esc on the device). Do not retry: ask the '
                             'owner, who can allow it again in Settings > Developer > AI Full Control.')
         with self.lock:
@@ -242,14 +239,16 @@ class Control:
             self.grabbed[fd] = node
 
     def owner_stop(self):
-        try:
-            flag = self.stop_flag()
-            flag.write_text(time.strftime('%Y-%m-%d %H:%M:%S\n'))
-            s = session()
-            if s:
-                os.chown(flag, s[1], -1)
-        except OSError:
-            pass
+        # In every signed-in profile's runtime folder, owned by it, so Settings can lift it.
+        for run in Path('/run/user').glob('*'):
+            if not run.name.isdigit() or int(run.name) < 1000:
+                continue
+            try:
+                flag = run / 'urax-ai-stopped'
+                flag.write_text(time.strftime('%Y-%m-%d %H:%M:%S\n'))
+                os.chown(flag, int(run.name), -1)
+            except OSError:
+                pass
         audit('owner', 'stopped AI control (Options/Esc)')
         with self.lock:
             self.finish()
