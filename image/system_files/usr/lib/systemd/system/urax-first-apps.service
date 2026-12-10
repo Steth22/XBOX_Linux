@@ -3,7 +3,7 @@ Description=UraxOS: install the system apps from Flathub (as soon as there is in
 ConditionPathExists=!/var/lib/urax/apps-installed-v2
 After=network-online.target
 Wants=network-online.target
-# Keep retrying until it works (no internet on the first boot is normal).
+# Keep retrying until it works (no internet on the first boot is normal; quick packs restart it).
 StartLimitIntervalSec=0
 
 [Service]
