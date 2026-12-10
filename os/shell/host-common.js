@@ -42,6 +42,7 @@
   let notificationVersion = { generation: null, revision: -1 };
   const notificationEpochs = new Set();
   let subscribeStarted = false;
+  let clearingNotifications = false;
   function applyNotifications(result) {
     if (!result || !Array.isArray(result.items)) return;
     const { generation, revision } = result;
@@ -81,11 +82,14 @@
   }
 
   async function clearNotifications() {
+    if (clearingNotifications) return;
+    clearingNotifications = true;
     try {
       const reply = await nsvc('clear');
       if (reply.ok) { applyNotifications(reply.result); toast('Notifications cleared'); }
       else toast(reply.error || 'Could not clear notifications');
     } catch (_) { toast('Could not clear notifications'); }
+    finally { clearingNotifications = false; }
   }
 
   function approvalButtons(item) {

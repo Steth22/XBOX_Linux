@@ -560,10 +560,12 @@
     const notify = window.uraxCommon;
     const panel = $('#qs');
     let tab = 0, selected = 0;
-    const isNotifications = () => qpo && pf && QR[pr]?.t === 'Notifications';
+    const isNotifications = () => qpo && pf && QR[pr]?.id === 'notifications';
+    const canControlNotifications = () => isNotifications() && !dgOn && !kbOn && !restOn && !nMode;
     document.head.insertAdjacentHTML('beforeend', '<style>' +
       '.ux-notification-tabs{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:0 0 16px}.ux-notification-tabs button{border:1px solid #50647a;background:#19283a;color:#e8f1fb;border-radius:8px;padding:12px;font:inherit;font-size:23px}.ux-notification-tabs button[aria-selected=true]{background:#72def0;color:#091a21}' +
       '.ux-notification-list{max-height:640px;overflow:auto;overscroll-behavior:contain;padding:4px 8px 8px 4px;scrollbar-width:thin}.ux-notification-list .qr{height:auto;min-height:64px;margin-bottom:6px}.ux-notification-list .nt2{min-width:0;overflow-wrap:anywhere}.ux-notification-list .nt2 em{white-space:normal}.ux-notification-list .nrow{align-items:center}.ux-approval-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px}.ux-notification-list .fc .uxbtn{color:#0a1b27;border:1px solid #245968}.ux-approval-actions .uxbtn:focus-visible{outline:2px solid #fff;outline-offset:2px}' +
+      '.ux-notification-footer{display:flex;justify-content:flex-end;padding-top:12px}.ux-notification-footer button{font-size:22px}.ux-notification-footer button:disabled{opacity:.55;cursor:default}' +
       '</style>');
 
     function rows() {
@@ -575,6 +577,9 @@
       list.forEach((row, index) => row.classList.toggle('fc', index === selected));
       if (scroll) list[selected]?.scrollIntoView({ block: 'nearest' });
     }
+    function clearNotificationList() {
+      if (nHist.length) notify.clearNotifications();
+    }
     function drawNotifications() {
       const previous = panel.querySelector('.ux-notification-list');
       const scroll = previous?.scrollTop || 0;
@@ -582,18 +587,23 @@
       const tabs = document.createElement('div');
       tabs.className = 'ux-notification-tabs';
       tabs.setAttribute('role', 'tablist');
+      tabs.setAttribute('aria-label', 'Notification center');
       ['Notifications', 'Settings'].forEach((title, index) => {
         const button = document.createElement('button');
         button.type = 'button';
         button.textContent = title;
+        button.id = 'ux-notification-tab-' + index;
         button.setAttribute('role', 'tab');
         button.setAttribute('aria-selected', String(tab === index));
+        button.setAttribute('aria-controls', 'ux-notification-panel');
         button.onclick = () => switchNotificationTab(index);
         tabs.append(button);
       });
       const list = document.createElement('div');
       list.className = 'ux-notification-list';
+      list.id = 'ux-notification-panel';
       list.setAttribute('role', 'tabpanel');
+      list.setAttribute('aria-labelledby', 'ux-notification-tab-' + tab);
       if (tab === 1) {
         for (const [title, key] of [['Show notifications', 'notif'], ['Do not disturb', 'dnd']]) {
           const row = document.createElement('button');
@@ -631,6 +641,18 @@
         }
       }
       panel.replaceChildren(tabs, list);
+      if (tab === 0) {
+        const footer = document.createElement('div');
+        footer.className = 'ux-notification-footer';
+        const clear = document.createElement('button');
+        clear.type = 'button';
+        clear.className = 'uxbtn';
+        clear.innerHTML = '<span aria-hidden="true">△</span> Clear';
+        clear.disabled = !nHist.length;
+        clear.onclick = clearNotificationList;
+        footer.append(clear);
+        panel.append(footer);
+      }
       if (previousId) {
         const index = rows().findIndex(row => row.dataset.notificationId === previousId);
         if (index >= 0) selected = index;
@@ -653,7 +675,7 @@
     };
     const originalNav = qNav;
     qNav = function (dx, dy) {
-      if (!isNotifications() || dgOn || kbOn) return originalNav(dx, dy);
+      if (!canControlNotifications()) return originalNav(dx, dy);
       const active = document.activeElement;
       if (dy) {
         active?.blur();
@@ -675,7 +697,7 @@
     addEventListener('urax-notifications-changed', () => { if (isNotifications()) drawNotifications(); });
     addEventListener('urax-open-notifications', () => {
       if (!qpo) qpOpen();
-      const index = QR.findIndex(row => row.t === 'Notifications');
+      const index = QR.findIndex(row => row.id === 'notifications');
       if (index < 0) return;
       pr = index;
       pf = 1;
@@ -683,19 +705,22 @@
       qpDraw();
     });
     addEventListener('keydown', event => {
-      if (!isNotifications() || dgOn || kbOn || event.repeat) return;
-      if (!['[', ']', 'Delete'].includes(event.key)) return;
+      if (!canControlNotifications()) return;
+      const { key } = event;
+      if (!['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', '[', ']', 'Delete'].includes(key)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (event.key === 'Delete') notify.clearNotifications();
-      else switchNotificationTab(event.key === '[' ? 0 : 1);
+      if (key === 'ArrowUp' || key === 'ArrowDown') qNav(0, key === 'ArrowUp' ? -1 : 1);
+      else if (key === 'PageUp' || key === 'PageDown') qNav(0, key === 'PageUp' ? -6 : 6);
+      else if (!event.repeat && key === 'Delete') clearNotificationList();
+      else if (!event.repeat) switchNotificationTab(key === '[' ? 0 : 1);
     }, true);
     let pressed = [];
     function notificationPad() {
       const buttons = getPad()?.buttons;
       const next = [3, 4, 5].map(index => !!buttons?.[index]?.pressed);
-      if (isNotifications() && !dgOn && !kbOn) {
-        if (next[0] && !pressed[0]) notify.clearNotifications();
+      if (canControlNotifications()) {
+        if (next[0] && !pressed[0]) clearNotificationList();
         if (next[1] && !pressed[1]) switchNotificationTab(0);
         if (next[2] && !pressed[2]) switchNotificationTab(1);
       }
