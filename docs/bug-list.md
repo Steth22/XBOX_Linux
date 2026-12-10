@@ -30,6 +30,8 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
 | 23 | 2026-12-10 PS4 | `bluetoothd`: "Unexpected NULL btd_adv_monitor_manager object upon power down" each time Bluetooth is turned off. | journal 12:38:55, 12:39:34 | OPEN (BlueZ, likely harmless) |
 | 24 | 2026-12-10 mockup | Files: a folder made with New gets the date 08/12/2026 19:28 instead of now (seeded files get random past dates; new ones did too). | Mockup screenshot 13:01 | FIXED pack 86 (new files: now, size 0) |
 | 25 | 2026-12-10 PS4 | `input-remapper-service` shows as two processes. | ps 13:12: second is a child of the first (same service) | NOTE (by design) |
+| 26 | 2026-12-10 PS4 | Leaving Console Mode for PC Mode gave a black screen: the console's dead display (wayland-0) stayed in the user manager's environment, urax-shell --desktop aborted twice ("no Qt platform plugin"), and no desk watcher was left to retry. | journal 13:27:19-13:29, coredumps | FIXED pack 87 (unset stale env + restart urax-desk-watch per PC Mode start) |
+| 27 | 2026-12-10 PS4 | DS4 plugged in by USB in Console Mode: "sixaxis: Authentication attempt without agent", so the cable pairing is refused. | journal 13:23:50 | OPEN |
 | 17 | 2026-12-10 PS4 | `pgrep shadps4` misses the process (its name is `shadPS4…`); tooling detail for checks. | Checks 12:23 | NOTE |
 
 ## Owner tasks queued

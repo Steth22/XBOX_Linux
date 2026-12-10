@@ -209,6 +209,14 @@ while :; do
   else
     # PC Mode: the console shell starts only when asked for (it then offers to switch).
     printf '[Desktop Entry]\nType=Application\nName=UraxOS Console Mode\nHidden=true\n' > "$autostart/uraxos-shell.desktop"
+    # Coming back from Console Mode: its display (wayland-0) is gone but still in the user
+    # manager's environment, so the desktop autostarted next to the new KWin aborted ("no Qt
+    # platform plugin") and PC Mode stayed black (2026-12-10). Forget it; Plasma sets the new one.
+    systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY URAX_SESSION >/dev/null 2>&1
+    # Console Mode stops the desktop watcher (it would open the PC desktop over games): start it
+    # again, so a desktop that dies or never starts is brought back.
+    pkill -u "$(id -u)" -f '^/usr/bin/python3 /usr/libexec/urax/urax-desk-watch' 2>/dev/null
+    [ -x /usr/libexec/urax/urax-desk-watch ] && setsid /usr/libexec/urax/urax-desk-watch >/dev/null 2>&1 < /dev/null &
     URAX_SESSION=pc /usr/bin/startplasma-wayland
   fi
   next=$(cat "$RUN/urax-next-mode" 2>/dev/null)
