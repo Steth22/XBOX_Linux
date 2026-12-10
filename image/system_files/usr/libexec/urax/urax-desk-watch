@@ -37,8 +37,13 @@ def processes():
 
 
 def session_alive(procs):
-    return any(os.path.basename(argv[0]) in ('kwin_wayland', 'startplasma-wayland', 'plasmashell')
-               for _, argv in procs.values() if argv and argv[0])
+    """The PC (Plasma) session this watcher belongs to is still running.
+    Console Mode runs its own kwin_wayland (with urax-console-inner): that is not PC Mode, and a
+    PC desktop started there shows the PC taskbar over console games (seen 2026-12-10)."""
+    argvs = [argv for _, argv in procs.values() if argv and argv[0]]
+    if any('/usr/libexec/urax/urax-console-inner' in argv for argv in argvs):
+        return False
+    return any(os.path.basename(argv[0]) in ('kwin_wayland', 'startplasma-wayland', 'plasmashell') for argv in argvs)
 
 
 def session_env():
@@ -50,15 +55,15 @@ def session_env():
         return None
     for line in out.splitlines():
         key, _, value = line.partition('=')
-        if key in ('WAYLAND_DISPLAY', 'DISPLAY', 'XAUTHORITY', 'QT_QPA_PLATFORM', 'XDG_SESSION_TYPE', 'XDG_CURRENT_DESKTOP'):
+        if key in ('WAYLAND_DISPLAY', 'DISPLAY', 'XAUTHORITY', 'QT_QPA_PLATFORM', 'XDG_SESSION_TYPE', 'XDG_CURRENT_DESKTOP', 'URAX_SESSION'):
             env[key] = value
     return env if env.get('WAYLAND_DISPLAY') else None
 
 
 def start_desktop(shell=SHELL):
     env = session_env()
-    if env is None:
-        return False  # no display yet: starting now would only crash
+    if env is None or env.get('URAX_SESSION') == 'console':
+        return False  # no display yet (starting now would only crash), or not PC Mode
     subprocess.Popen([shell, '--desktop'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, start_new_session=True, env=env)
     return True

@@ -13,6 +13,10 @@ for agent in /usr/libexec/polkit-kde-authentication-agent-1 /usr/lib/*/libexec/p
   [ -x "$agent" ] && { setsid "$agent" >/dev/null 2>&1 < /dev/null & break; }
 done
 echo $$ > "$RUN/urax-console-inner.pid"
+# PC Mode leftovers: its desktop watcher outlives the Plasma session (setsid) and would start
+# the PC desktop here, whose taskbar then shows over console games.
+pkill -u "$(id -u)" -f '^/usr/bin/python3 /usr/libexec/urax/urax-desk-watch' 2>/dev/null
+pkill -u "$(id -u)" -f '^/usr/(bin/urax-shell|libexec/urax/urax-shell\.prev) --desktop' 2>/dev/null
 # The console shell. If it crashes, start it again; it ends for good only when the session
 # switches to PC Mode or signs out (the stop file), or after repeated quick crashes.
 rm -f "$RUN/urax-console-stop"

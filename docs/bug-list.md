@@ -1,0 +1,28 @@
+# Bug list
+
+Every problem seen, however small, goes here the moment it is noticed (owner's rule,
+2026-12-10). Work the current one to the end, then continue down the list.
+Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
+
+| # | Seen | Problem | Evidence | Status |
+|---|------|---------|----------|--------|
+| 1 | 2026-12-10 PS4 | In Console Mode the PC Mode taskbar shows over a running game (looks like "PC Mode"). A second shell (`urax-shell.prev`, PC bar surface) runs inside the console session. | Screenshot 12:35 (taskbar over fullscreen Minecraft); journal `urax-shell.prev[421585]: bar takes the taskbar only` 12:26:12 | WORKING |
+| 2 | 2026-12-10 PS4 | F11 in a PS4 game in Console Mode drops it out of fullscreen; a second F11 does not bring it back. Not shadPS4's hotkey (F11 stays active with `hotkey_fullscreen` commented out, while F3 stops working). | Screenshots 12:33–12:34 | WORKING |
+| 3 | 2026-12-10 PS4 | shadPS4 hotkeys F2/F3/F4/F5 open emulator menus (settings, friends/invitations, virtual users) during play in Console Mode. | Screenshot 12:23 (settings + Invitations) | FIXED pack 78 (commented out in Console Mode, restored elsewhere) |
+| 4 | 2026-12-10 PS4 | A run of F9 pause/resume presses deadlocked shadPS4: main thread stuck in `pthread_mutex_lock`, input dead, frame frozen with "Emulation Paused"; only SIGKILL ended it (SIGTERM ignored). | gdb backtrace 12:30; 9 pause + 9 resume lines in shad_log | FIXED pack 78 (F9/F8 off in Console Mode); upstream bug still there |
+| 5 | 2026-12-10 PS4 | Screen showed "Emulation Paused" while the log's last line was "Game Resumed" (state and overlay disagree). | Screenshot 12:29 vs shad_log | OPEN |
+| 6 | 2026-12-10 PS4 | AI keyboard (`keyboard` tool) presses register twice: Minecraft menus move 2 steps, F9 toggles pause twice. | Earlier menu tests; pause log | OPEN |
+| 7 | 2026-12-10 PS4 | Console Mode's KWin froze ~4 min after shadPS4 was SIGTERMed (07:42), then the session ended. Not reproduced at 12:30 (SIGKILL). | progress-log 2026-12-10 | OPEN |
+| 8 | 2026-12-10 PS4 | In Console Mode `graphical-session.target` is inactive, so `xdg-desktop-portal` fails to start; Spectacle (screenshots) cannot register with the portal. | journal 12:23:55 | OPEN |
+| 9 | 2026-12-10 PS4 | `input-remapper-service` errors when a USB mouse/keyboard is plugged in: "autoload before a user told the service about their session (set_config_dir)". | journal 12:25:04 | OPEN |
+| 10 | 2026-12-10 PS4 | Minecraft in-world 7–8 FPS (glide race 15–18): shadPS4 GpuComm thread CPU-bound on one Jaguar core. | progress-log 2026-12-10 profile | OPEN (large) |
+| 11 | 2026-12-10 PS4 | The game window title shows a dev build string `shadps4-jaguar-tmp v.0.21.0-136-g6e1902d9-dirty`: the shipped Jaguar binary was built from a temp branch with uncommitted changes. | Screenshot 12:33 | OPEN |
+| 12 | 2026-12-10 PS4 | The running shadPS4 was the deleted LTO test binary (inode kept alive) though the original was restored on disk; a launcher did not pick up the swap until restart. | `/proc/427260/exe (deleted)` | OPEN (check) |
+| 13 | 2026-12-10 PS4 | Console home: the PS4 game tile's subtitle says "App" instead of "Game". | Screenshot 12:31 | OPEN |
+| 14 | 2026-12-10 PS4 | Console home: the long title "MINECRAFT: PLAYSTATION®4 EDITION" runs under the notification card and is cut off at the right edge. | Screenshot 12:31 | OPEN |
+| 15 | 2026-12-10 PS4 | The "AI Full Control" notification pops up on every AI connection, also over a game. | Screenshots 12:31, 12:34 | OPEN (decide) |
+| 16 | 2026-12-10 PS4 | Two Minecraft saves are both named "New World" (033044, 035210), easy to open the wrong one. | Load screen | OPEN (owner's data, note only) |
+| 17 | 2026-12-10 PS4 | `pgrep shadps4` misses the process (its name is `shadPS4…`); tooling detail for checks. | Checks 12:23 | NOTE |
+
+## Owner tasks queued
+- Rebuild the Files window in the HTML mockup (Windows 11 File Explorer layout, UraxOS dark theme, hover/selected #4FB3F6, Fluent icons).
