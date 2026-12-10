@@ -391,6 +391,17 @@ def raise_app(app: str) -> dict:
     return {'ok': ok}
 
 
+def close_app(app: str) -> dict:
+    """Quick Menu / Options > Close: ask an app's windows to close (like the window's X button)."""
+    if not re.fullmatch(r'[A-Za-z0-9._-]{1,80}', app or '') or app.startswith('uraxos'):
+        return {'ok': False, 'error': 'bad app'}
+    ok = kwin_once('close', """workspace.windowList().forEach(function (w) {
+    if (String(w.resourceClass) === %s && w.normalWindow) w.closeWindow();
+});
+""" % json.dumps(app))
+    return {'ok': ok}
+
+
 def main() -> None:
     req = json.load(sys.stdin)
     op = req.get('op')
@@ -415,6 +426,8 @@ def main() -> None:
         out = {'ok': True}
     elif op == 'raise':
         out = raise_app(str(req.get('app', '')))
+    elif op == 'close-app':
+        out = close_app(str(req.get('app', '')))
     elif op == 'console-apps':
         out = console_apps(bool(req.get('on')))
     elif op == 'prefs-get':

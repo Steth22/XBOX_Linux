@@ -2701,3 +2701,173 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
     }, 80);
   };
 })();
+
+// 24) The running game in the Quick Menu (return / close it from Home too), the OPTIONS button on
+// a Home tile like the PS4 (Close application, Saved data, Information, Delete), and several
+// saves per PS4 game (owner decisions 2026-12-10).
+(function () {
+  const U = window.urax;
+  if (!U || U.host !== 'uraxos' || U.mode() !== 'console' || typeof QRALL === 'undefined') return;
+  // svc/installer answers inside the service wrapper ({ok, result: {ok, ...}}): unwrap it.
+  const inst = (op, x) => U.svc('installer', Object.assign({ op }, x || {})).then(r => (r && r.ok && r.result && typeof r.result === 'object' && 'ok' in r.result) ? r.result : r);
+  const ses = (op, x) => U.svc('session', Object.assign({ op }, x || {}));
+  const tidOf = s => (String(s || '').match(/\b([A-Z]{4}\d{5})\b/) || [])[1];
+  const libFor = tid => (typeof LIB !== 'undefined' ? LIB : []).find(x => x.exec && x.exec.includes('--launch-ps4 ' + tid));
+  const gb = b => b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? Math.round(b / 1e6) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB';
+  const when = t => t ? new Date(t * 1000).toLocaleDateString() : '';
+
+  // What is running: the first app window that is not UraxOS itself (a full-screen one first).
+  let RUN = null;
+  function refresh(cb) {
+    U.windows(list => {
+      list = (Array.isArray(list) ? list : []).filter(w => w.app && !/^uraxos/i.test(w.app));
+      const g = list.find(w => w.full || /shadps4/i.test(w.app + ' ' + w.title)) || list[0];
+      if (!g) RUN = null;
+      else {
+        const tid = tidOf(g.title);
+        const it = tid ? libFor(tid) : null;
+        RUN = { app: g.app, tid, name: (it && it.n) || (tid ? 'PS4 game' : (g.title || g.app)) };
+      }
+      if (cb) cb();
+    });
+  }
+  function closeRunning(run, done) {
+    // Ask the window to close first (a clean exit); a PS4 game that ignores it is ended after 4 s.
+    ses('close-app', { app: run.app });
+    toast('Closing ' + run.name + '…');
+    if (!run.tid) { setTimeout(() => { refresh(done); }, 1500); return; }
+    setTimeout(() => inst('ps4-running').then(r => {
+      const still = r.ok && (r.result || []).includes(run.tid);
+      (still ? inst('ps4-close', { tid: run.tid }) : Promise.resolve()).then(() => { toast(run.name + ' closed'); refresh(done); });
+    }), 4000);
+  }
+  function askClose(run, done) {
+    dgOpen({ t: 'Close ' + run.name + '?', x: 'Progress you have not saved in the game is lost.', btns: [
+      { t: 'Close', f() { dgClose(); closeRunning(run, done); } },
+      { t: 'Cancel', dn: 1, f() { dgClose(); } }] });
+  }
+
+  // Quick Menu: the running game at the top, on Home too (the PS4 shows it there).
+  // Short in the Quick Menu row: "Minecraft: PlayStation®4 Edition" -> "Minecraft".
+  const shortName = n => {
+    const s = String(n || '').replace(/\s*[:\-–]?\s*PlayStation\s*®?\s*4\s*Edition\b/i, '').replace(/\s*(PS4|PlayStation\s*®?\s*4)\s*$/i, '').trim() || String(n || '');
+    return s.length > 22 ? s.slice(0, 21) + '…' : s;
+  };
+  const runRow = {
+    t: () => (RUN ? shortName(RUN.name) : 'Game'),
+    p: '<path d="M6.5 8h11a4.5 4.5 0 0 1 0 9h-11a4.5 4.5 0 0 1 0-9zM8.5 10.5v4M6.5 12.5h4"/><circle cx="15.5" cy="11.5" r=".6"/><circle cx="17.5" cy="13.5" r=".6"/>',
+    hide: () => !RUN,
+    get s() { return [
+      { n: 'Return to game', f() {
+        const over = document.documentElement.classList.contains('qov'), app = RUN && RUN.app;
+        qpClose();
+        if (!over && app) window.uxRaise(app);
+      } },
+      { n: 'Close game', f() { const run = RUN; qpClose(); if (run) askClose(run); } },
+      ...(RUN && RUN.tid ? [{ n: 'Saved data', f() { const run = RUN; qpClose(); if (run && run.tid) savesUI(run.tid, run.name); } }] : [])]; },
+  };
+  QRALL.splice(0, 0, runRow);
+  const _qpOpen = qpOpen;
+  qpOpen = function () {
+    const self = this, args = arguments;
+    refresh(() => _qpOpen.apply(self, args));
+  };
+
+  // Several saves per PS4 game.
+  function savesUI(tid, name) {
+    inst('saves', { tid }).then(r => {
+      if (!r.ok) { toast(r.error || 'Could not read the saves'); return; }
+      const { saves, running } = r.result;
+      dgOpen({ t: 'Saved data • ' + name, list: true,
+        x: running ? 'The game is running. Close it to switch saves; the one in use is marked.'
+          : 'Each save is its own start. A new save starts the game like the first time; the others stay as they are.',
+        btns: [
+          ...saves.map(s => ({ t: s.name + (s.active ? ' • In use' : ''), r: gb(s.size), f() { dgClose(); saveItem(tid, name, s, running); } })),
+          { t: 'New save', f() {
+            dgClose();
+            if (running) { toast('Close the game first'); return; }
+            dgOpen({ t: 'New save', x: 'The game starts fresh with it, as the first time.', input: { ph: 'Save name' }, btns: [
+              { t: 'Make and use it', f() { const v = $('#dgin').value.trim(); dgClose(); inst('save-new', { tid, name: v, use: true }).then(x => { toast(x.ok ? 'New save in use. Start the game to begin' : (x.error || 'Could not make it')); savesUI(tid, name); }); } },
+              { t: 'Make it only', f() { const v = $('#dgin').value.trim(); dgClose(); inst('save-new', { tid, name: v }).then(x => { if (!x.ok) toast(x.error); savesUI(tid, name); }); } },
+              { t: 'Cancel', dn: 1, f() { dgClose(); savesUI(tid, name); } }] });
+          } },
+          { t: 'Close', dn: 1, f() { dgClose(); } }] });
+    });
+  }
+  function saveItem(tid, name, s, running) {
+    let sure = false;
+    const back = () => savesUI(tid, name);
+    dgOpen({ t: s.name, x: (s.active ? 'In use. ' : '') + 'Made ' + when(s.made) + ' • ' + gb(s.size), list: true, btns: () => [
+      ...(!s.active ? [{ t: 'Use this save', f() {
+        if (running) { toast('Close the game first'); return; }
+        dgClose(); inst('save-use', { tid, id: s.id }).then(x => { toast(x.ok ? s.name + ' is in use' : (x.error || 'Could not switch')); back(); });
+      } }] : []),
+      { t: 'Rename', f() {
+        dgClose();
+        dgOpen({ t: 'Rename save', input: { ph: s.name }, btns: [
+          { t: 'Rename', f() { const v = $('#dgin').value.trim(); dgClose(); inst('save-rename', { tid, id: s.id, name: v }).then(x => { if (!x.ok) toast(x.error || 'Could not rename'); back(); }); } },
+          { t: 'Cancel', dn: 1, f() { dgClose(); back(); } }] });
+      } },
+      ...(!s.active ? [{ t: sure ? 'Press again to delete' : 'Delete this save', dn: 1, f() {
+        if (!sure) { sure = true; dgDraw(); return; }
+        dgClose(); inst('save-delete', { tid, id: s.id }).then(x => { toast(x.ok ? 'Save deleted' : (x.error || 'Could not delete')); back(); });
+      } }] : []),
+      { t: 'Back', dn: 1, f() { dgClose(); back(); } }] });
+  }
+
+  // OPTIONS on a Home tile (PS4: the side menu of the highlighted application): a dialog with
+  // side: true slides in as a panel on the right instead of the centred box.
+  document.head.insertAdjacentHTML('beforeend', '<style>#dg.side{justify-items:end;align-items:stretch;padding:0;background:linear-gradient(90deg,rgba(3,6,12,.15),rgba(3,6,12,.7))}'
+    + '#dg.side .dgb{width:560px;height:100%;box-sizing:border-box;border:0;border-left:3px solid var(--blue);padding:90px 40px 40px;justify-content:flex-start;animation:uxSide .28s cubic-bezier(.2,.9,.25,1)}'
+    + '@keyframes uxSide{from{transform:translateX(60px);opacity:0}to{transform:none;opacity:1}}</style>');
+  const _dgOpen = dgOpen;
+  dgOpen = function (o) {
+    const r = _dgOpen.apply(this, arguments);
+    $('#dg').classList.toggle('side', !!(o && o.side));
+    return r;
+  };
+  function tileOptions() {
+    const a = apps[idx];
+    if (!a) return;
+    const tid = tidOf((a.exec || '').match(/--launch-ps4 [A-Z]{4}\d{5}/)?.[0]);
+    refresh(() => {
+      const running = RUN && (tid ? RUN.tid === tid : RUN.name === a.n) ? RUN : null;
+      let sure = false;
+      dgOpen({ t: a.n, side: true, list: true, btns: () => [
+        ...(running ? [{ t: 'Close application', f() { dgClose(); askClose(running); } }] : []),
+        ...(tid ? [{ t: 'Saved data', f() { dgClose(); savesUI(tid, a.n); } }] : []),
+        { t: 'Information', f() {
+          dgClose();
+          if (!tid) { dgOpen({ t: a.n, x: (a.s || '') + (running ? ' • Running' : ''), btns: [{ t: 'Close', f() { dgClose(); } }] }); return; }
+          inst('ps4-info', { tid }).then(r => {
+            const i = r.ok ? r.result : {};
+            dgOpen({ t: a.n, list: true, x: 'PS4 game', btns: [
+              { t: 'Title ID', r: tid, f() {} },
+              { t: 'Version', r: i.version || '—', f() {} },
+              { t: 'Size', r: i.size ? gb(i.size) : '—', f() {} },
+              { t: 'Add-ons', r: String((i.addons || []).length), f() {} },
+              { t: 'Close', dn: 1, f() { dgClose(); } }] });
+          });
+        } },
+        ...(tid ? [{ t: sure ? 'Press again to delete' : 'Delete', dn: 1, f() {
+          if (running) { toast('Close the game first'); return; }
+          if (!sure) { sure = true; dgDraw(); return; }
+          dgClose(); toast('Deleting ' + a.n + '…');
+          inst('ps4-delete', { tid }).then(r => toast(r.ok ? a.n + ' deleted. Its saved data stays' : (r.error || 'Could not delete')));
+        } }] : []),
+        { t: 'Close', dn: 1, f() { dgClose(); } }] });
+    });
+  }
+  const homeIdle = () => !document.hidden && $('#boot').classList.contains('gone') && !qpo && !dgOn && !kbOn
+    && !libOpen && !galOpen && !setOpen && !appOpen && !restOn && !nMode && !(typeof pcOn !== 'undefined' && pcOn)
+    && !document.getElementById('cm');
+  let optWas = false;
+  (function optPoll() {
+    const p = getPad();
+    const on = !!(p && p.buttons[9] && p.buttons[9].pressed);
+    if (on && !optWas && homeIdle()) tileOptions();
+    optWas = on;
+    requestAnimationFrame(optPoll);
+  })();
+  window.uxTileOptions = tileOptions;
+})();

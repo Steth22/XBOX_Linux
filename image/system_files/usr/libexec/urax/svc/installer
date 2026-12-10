@@ -38,6 +38,7 @@ import os
 import pty
 import re
 import shutil
+import signal
 import stat
 import struct
 import subprocess
@@ -1192,9 +1193,188 @@ def run_job(job: Path, path: str):
         log(job, done=True, ok=False, error=str(e)[:200] or 'Install failed')
 
 
+def running_ps4_pids() -> dict:
+    """Title ID -> pid of this profile's running shadPS4 games."""
+    found = {}
+    for proc in Path('/proc').iterdir():
+        if not proc.name.isdigit():
+            continue
+        try:
+            if proc.stat().st_uid != os.getuid():
+                continue
+            argv = (proc / 'cmdline').read_bytes().split(b'\0')
+        except OSError:
+            continue
+        if argv and argv[0].endswith(b'/shadps4'):
+            for arg in argv:
+                m = re.search(rb'/([A-Z]{4}\d{5})(?:/eboot\.bin)?/?$', arg)
+                if m:
+                    found[m.group(1).decode()] = int(proc.name)
+    return found
+
+
+def close_ps4(tid: str) -> dict:
+    """Quick Menu / Options > Close game: ask shadPS4 to quit, then make sure it does."""
+    pid = running_ps4_pids().get(tid)
+    if not pid:
+        return {'ok': True, 'closed': False}
+    try:
+        os.kill(pid, signal.SIGTERM)
+        for _ in range(30):  # shadPS4 often ignores SIGTERM: 3 s, then end it
+            time.sleep(0.1)
+            os.kill(pid, 0)
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    return {'ok': True, 'closed': True}
+
+
+# Several saves per PS4 game (owner decision 2026-12-10): the active one sits where shadPS4
+# reads it (home/1000/savedata/<ID>); the others wait in ~/.local/share/uraxos/ps4-saves/<ID>/<n>.
+# A new save is an empty folder: the game starts as on its first run. Switching only while the
+# game is closed, so a running game never writes into the wrong save.
+SAVES = HOME / '.local/share/uraxos/ps4-saves'
+SAVE_NAME = re.compile(r'^[^/\\\x00-\x1f]{1,40}$')
+
+
+def save_live(tid: str) -> Path:
+    return shadps4_data() / 'home/1000/savedata' / tid
+
+
+def save_meta(tid: str) -> dict:
+    try:
+        meta = json.loads((SAVES / tid / 'saves.json').read_text())
+        if isinstance(meta.get('saves'), list) and meta.get('active') in [s['id'] for s in meta['saves']]:
+            return meta
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return {'active': 'main', 'saves': [{'id': 'main', 'name': 'Main save', 'made': int(time.time())}]}
+
+
+def save_write(tid: str, meta: dict) -> None:
+    (SAVES / tid).mkdir(parents=True, exist_ok=True)
+    tmp = SAVES / tid / 'saves.json.tmp'
+    tmp.write_text(json.dumps(meta))
+    os.replace(tmp, SAVES / tid / 'saves.json')
+
+
+def dir_size(path: Path) -> int:
+    total = 0
+    for root, _, files in os.walk(path):
+        for f in files:
+            try:
+                total += os.lstat(os.path.join(root, f)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def saves_list(tid: str) -> dict:
+    meta = save_meta(tid)
+    out = []
+    for s in meta['saves']:
+        where = save_live(tid) if s['id'] == meta['active'] else SAVES / tid / s['id']
+        out.append({'id': s['id'], 'name': s['name'], 'made': s.get('made', 0), 'active': s['id'] == meta['active'],
+                    'size': dir_size(where) if where.exists() else 0})
+    return {'ok': True, 'result': {'saves': out, 'running': tid in running_ps4_pids()}}
+
+
+def saves_op(op: str, tid: str, r: dict) -> dict:
+    if not TITLE_ID.match(tid or ''):
+        raise ValueError('Unknown game')
+    if op == 'saves':
+        return saves_list(tid)
+    if tid in running_ps4_pids():
+        return {'ok': False, 'error': 'Close the game first. Saves change only while it is closed.'}
+    meta = save_meta(tid)
+    ids = [s['id'] for s in meta['saves']]
+    sid = str(r.get('id') or '')
+    name = str(r.get('name') or '').strip()
+    if op == 'save-new':
+        if not SAVE_NAME.match(name):
+            name = 'New save %d' % len(ids)
+        new = 's%d' % (max([int(i[1:]) for i in ids if re.fullmatch(r's\d+', i)] + [0]) + 1)
+        meta['saves'].append({'id': new, 'name': name, 'made': int(time.time())})
+        save_write(tid, meta)
+        if r.get('use'):
+            return saves_op('save-use', tid, {'id': new})
+        return saves_list(tid)
+    if sid not in ids:
+        raise ValueError('Unknown save')
+    if op == 'save-use':
+        if sid == meta['active']:
+            return saves_list(tid)
+        live, store = save_live(tid), SAVES / tid
+        store.mkdir(parents=True, exist_ok=True)
+        live.parent.mkdir(parents=True, exist_ok=True)
+        old = store / meta['active']
+        if old.exists():  # a leftover from an interrupted switch: keep it, never overwrite
+            old.rename(store / (meta['active'] + '.old-%d' % int(time.time())))
+        if live.exists():
+            live.rename(old)
+        if (store / sid).exists():
+            (store / sid).rename(live)
+        else:
+            live.mkdir()  # never used: the game starts fresh
+        meta['active'] = sid
+        save_write(tid, meta)
+        return saves_list(tid)
+    if op == 'save-rename':
+        if not SAVE_NAME.match(name):
+            raise ValueError('Use 1 to 40 characters')
+        next(s for s in meta['saves'] if s['id'] == sid)['name'] = name
+        save_write(tid, meta)
+        return saves_list(tid)
+    if op == 'save-delete':
+        if sid == meta['active']:
+            return {'ok': False, 'error': 'This save is in use. Switch to another save first.'}
+        if (SAVES / tid / sid).exists():
+            shutil.rmtree(SAVES / tid / sid)
+        meta['saves'] = [s for s in meta['saves'] if s['id'] != sid]
+        save_write(tid, meta)
+        return saves_list(tid)
+    raise ValueError('unknown op')
+
+
 def main():
     r = json.load(sys.stdin)
     op = r.get('op')
+    if op == 'ps4-running':
+        return {'ok': True, 'result': sorted(running_ps4_pids())}
+    if op == 'ps4-close':
+        tid = str(r.get('tid') or '')
+        if not TITLE_ID.match(tid):
+            raise ValueError('Unknown game')
+        return close_ps4(tid)
+    if op in ('ps4-info', 'ps4-delete'):
+        tid = str(r.get('tid') or '')
+        if not TITLE_ID.match(tid) or not (PS4_APPS / tid).is_dir():
+            raise ValueError('Unknown game')
+        update, addons = PS4_APPS / f'{tid}-UPDATE', shadps4_data() / 'addcont' / tid
+        if op == 'ps4-info':
+            sfo = {}
+            for where in (update, PS4_APPS / tid):  # the update's version wins
+                try:
+                    sfo = param_sfo(where / 'sce_sys' / 'param.sfo')
+                    break
+                except Exception:  # noqa: BLE001  a missing or odd param.sfo: try the game's own
+                    continue
+            return {'ok': True, 'result': {
+                'tid': tid, 'name': str(sfo.get('TITLE', tid)), 'version': str(sfo.get('APP_VER', '')).strip(),
+                'size': dir_size(PS4_APPS / tid) + (dir_size(update) if update.exists() else 0),
+                'addons': sorted(d.name for d in addons.iterdir() if d.is_dir()) if addons.is_dir() else [],
+                'running': tid in running_ps4_pids()}}
+        # Delete: the game, its update and add-ons, and its Start entry. Saves stay (like the PS4,
+        # where saved data is deleted on its own), so installing it again brings them back.
+        if tid in running_ps4_pids():
+            return {'ok': False, 'error': 'Close the game first.'}
+        for d in (PS4_APPS / tid, update, addons):
+            if d.exists():
+                shutil.rmtree(d)
+        (MENU / f'urax-app-ps4-{tid}.desktop').unlink(missing_ok=True)
+        return {'ok': True}
+    if op in ('saves', 'save-new', 'save-use', 'save-rename', 'save-delete'):
+        return saves_op(op, str(r.get('tid') or ''), r)
     if op == 'check':
         t = time.time()
         try:

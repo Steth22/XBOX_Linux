@@ -61,3 +61,15 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
   busy PS4 and wrote "none" for the whole boot, so svc/installer refused every PS4 game.
 - Fix: a timeout is "unknown", not "none" (40 s); the PS4 launcher asks the driver again
   whenever the answer is not "gpu".
+
+## 48. Quick Menu showed no running game and had no way to close it (FIXED pack 113)
+- Seen 2026-12-10 (owner): with Minecraft running, the Quick Menu from Home did not show it and
+  there was no Close; the only way out was going back into the game.
+- Fix: the running game is the first Quick Menu row on Home and over the game: Return to game,
+  Close game (window close first, the PS4 game ended after 4 s if it ignores it), Saved data.
+
+## 49. OPTIONS on a Home tile did nothing (FIXED pack 113)
+- Owner wants the PS4 side menu. Now: Close application (when running), Saved data, Information
+  (title ID, version, size, add-ons), Delete (game + update + add-ons; saves stay), Close.
+- Several saves per PS4 game: new save = the game starts as the first time; switching only with
+  the game closed. Verified on the PS4: new empty save, back to the main save byte for byte.
