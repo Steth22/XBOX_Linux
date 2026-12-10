@@ -333,29 +333,44 @@ def console_apps(on: bool) -> dict:
     return {'ok': True}
 
 
+def kwin_once(tag: str, source: str) -> bool:
+    """Run a short KWin script once. A fresh name each time: KWin refuses (-1) a name it still
+    has loaded, and the unload of the previous one is not always done yet."""
+    name = f'urax-{tag}-{os.getpid()}-{time.monotonic_ns()}'
+    path = Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp')) / f'urax-{tag}.js'
+    path.write_text(source)
+    reply = kwin_call('/Scripting', 'org.kde.kwin.Scripting.loadScript', f'string:{path}', f'string:{name}')
+    num = reply.split()[-1] if reply.split() else ''
+    if not (num.lstrip('-').isdigit() and int(num) >= 0):
+        return False
+    kwin_call(f'/Scripting/Script{num}', 'org.kde.kwin.Script.run')
+    time.sleep(0.3)
+    kwin_call('/Scripting', 'org.kde.kwin.Scripting.unloadScript', f'string:{name}')
+    return True
+
+
 def raise_app(app: str) -> dict:
     """Console Mode: bring an app's window back in front (Play on a running game, closing the
     Quick Menu over a game). KWin's activate request leaves a minimized window minimized."""
     if not re.fullmatch(r'[A-Za-z0-9._-]{1,80}', app or ''):
         return {'ok': False, 'error': 'bad app'}
-    # A fresh script name each time: KWin refuses (-1) to load a name it still has loaded, and the
-    # unload of the previous one is not always done yet, so a reused name ran only the first time.
-    name = f'urax-raise-{os.getpid()}-{time.monotonic_ns()}'
-    path = Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp')) / 'urax-raise.js'
-    path.write_text("""workspace.windowList().forEach(function (w) {
+    ok = kwin_once('raise', """workspace.windowList().forEach(function (w) {
     if (String(w.resourceClass) !== %s || !w.normalWindow) return;
     w.minimized = false;
     workspace.activeWindow = w;
 });
 """ % json.dumps(app))
-    reply = kwin_call('/Scripting', 'org.kde.kwin.Scripting.loadScript', f'string:{path}', f'string:{name}')
-    num = reply.split()[-1] if reply.split() else ''
-    if not (num.lstrip('-').isdigit() and int(num) >= 0):
-        return {'ok': False, 'error': 'KWin did not load the script'}
-    kwin_call(f'/Scripting/Script{num}', 'org.kde.kwin.Script.run')
-    time.sleep(0.3)
-    kwin_call('/Scripting', 'org.kde.kwin.Scripting.unloadScript', f'string:{name}')
-    return {'ok': True}
+    return {'ok': ok}
+
+
+def console_see_through(on: bool) -> dict:
+    """The Quick Menu over a game: KWin draws nothing under a full-screen window at full opacity,
+    even where the window is transparent, so the console goes to 99% while the menu is up."""
+    ok = kwin_once('see-through', """workspace.windowList().forEach(function (w) {
+    if (String(w.resourceClass) === 'uraxos-shell') w.opacity = %s;
+});
+""" % ('0.99' if on else '1'))
+    return {'ok': ok}
 
 
 def main() -> None:
@@ -380,6 +395,8 @@ def main() -> None:
         else:
             cfg.write_text('[Formats]\nLANG=en_US.UTF-8\n\n[Translations]\nLANGUAGE=en_US\n')
         out = {'ok': True}
+    elif op == 'see-through':
+        out = console_see_through(bool(req.get('on')))
     elif op == 'raise':
         out = raise_app(str(req.get('app', '')))
     elif op == 'console-apps':

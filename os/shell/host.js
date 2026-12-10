@@ -2366,6 +2366,7 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
       const g = list.find(w => w.active) || list.find(w => w.full && !w.min) || list.find(w => !w.min);
       if (!g) { window.uxOverlay = false; qpOpen(); return; }  // nothing running: the plain Quick Menu over Home
       gameWin = g.app;
+      U.svc('session', { op: 'see-through', on: true });  // so the game shows behind the menu
       root.classList.add('qov');
       qpOpen();
     });
@@ -2377,6 +2378,7 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
     setTimeout(() => {
       root.classList.remove('qov');
       window.uxOverlay = false;
+      U.svc('session', { op: 'see-through', on: false });
       if (!consoleBusy() && gameWin) window.uxRaise(gameWin);  // back to the game
       gameWin = null;
     }, 80);
