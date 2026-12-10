@@ -1034,7 +1034,7 @@ def running_ps4_games() -> set:
             continue
         if argv and argv[0].endswith(b'/shadps4'):
             for arg in argv:
-                m = re.search(rb'/([A-Z]{4}\d{5})/?$', arg)
+                m = re.search(rb'/([A-Z]{4}\d{5})(?:/eboot\.bin)?/?$', arg)
                 if m:
                     found.add(m.group(1).decode())
     return found
