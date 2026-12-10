@@ -758,8 +758,23 @@
   // watch: react to the user changing a row; put: change a value from the system without
   // triggering the watcher (otherwise reading the display mode would 'change' it).
   const W = {};
+  // Switches whose change takes time (a service, an administrator step) spin and stay locked
+  // until the work ends (owner decision 2026-12-10). Keyed by setting key, or by row title.
+  const BUSY = new Set();
+  const busyRun = (id, p) => {
+    BUSY.add(id); redraw();
+    const done = () => { BUSY.delete(id); redraw(); };
+    Promise.resolve(p).then(done, done);
+    setTimeout(done, 180000);  // never locked for good
+    return p;
+  };
+  window.uxTgBusy = r => BUSY.has(r.k || r.t) || BUSY.has(r.t);
+  window.uxTgRun = (r, p) => busyRun(r.k || r.t, p);
   const watch = (k, f) => { const w = W[k] = W[k] || { v: S[k], fs: [] }; w.fs.push(f); if (w.fs.length > 1) return;
-    setInterval(() => { if (S[k] !== w.v) { const old = w.v; w.v = S[k]; w.fs.forEach(g => g(w.v, old)); } }, 700); };
+    setInterval(() => { if (S[k] !== w.v) { const old = w.v; w.v = S[k];
+      const ps = w.fs.map(g => g(w.v, old)).filter(p => p && typeof p.then === 'function');
+      if (ps.length) busyRun(k, Promise.allSettled(ps)); } }, 700); };
+  window.uxBusyRun = busyRun;
   const put = o => Object.entries(o).forEach(([k, v]) => { S[k] = v; if (W[k]) W[k].v = v; });
   st('nightlight-get').then(r => { if (r.ok) put({ night: !!r.result.on }); });
   st('brightness-get').then(r => { if (r.ok && r.result.pct != null) put({ br: r.result.pct }); });
@@ -1893,9 +1908,9 @@
       if (remoteAccess.logs?.on) rows.push(inf('Log live address', 'http://' + remoteAccess.logs.address + ':' + remoteAccess.logs.port));
       rows.push(hd('AI Full Control'));
       rows.push(tg('AI Full Control', null, () => !!AI?.on, on => {
-        if (!on) { setAi(false); return; }
+        if (!on) return setAi(false);
         dgOpen({ t: 'Turn on AI Full Control?', x: 'AI tools on your local network (Claude Code, Codex) that have the token get full control of this device: commands as administrator, files, screen, mouse and keyboard. It stays on after restarts until you turn it off here.',
-          btns: [{ t: 'Turn on', f() { dgClose(); setAi(true); } }, { t: 'Cancel', dn: 1, f() { dgClose(); redraw(); } }] });
+          btns: [{ t: 'Turn on', f() { dgClose(); busyRun('AI Full Control', setAi(true)); } }, { t: 'Cancel', dn: 1, f() { dgClose(); redraw(); } }] });
       }));
       if (AI?.on) {
         if (AI.stopped) rows.push(ac('AI stopped by you • Allow AI control again', () => dev2('ai-allow').then(r => {
