@@ -1,4 +1,4 @@
-# UraxOS system apps (owner decision 2026-12-10): installed from Flathub as soon as there is
+# UraxOS system apps (owner decision 2026-12-10, pack 109): installed from Flathub as soon as there is
 # internet, shown under Urax names and icons (host-common.js BRAND). One Flatpak id per line.
 com.google.Chrome
 com.dec05eba.gpu_screen_recorder
