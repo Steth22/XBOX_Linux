@@ -315,3 +315,20 @@ bundle, last release pack, pack tools).
   screen on the PS4 (no sys_modules needed so far). Not yet checked: controller input in game,
   frame rate, sound, saving.
 - urax-ai: commands get the session's environment (from kwin_wayland), e.g. VK_DRIVER_FILES.
+
+## 2026-12-10: PS4 updates/DLC, Minecraft frame rate
+- Installs from Files accept PS4 update and add-on folders (param.sfo CATEGORY gp / ac):
+  updates go to <ID>-UPDATE beside the game, add-ons to shadPS4's addcont/<ID>/<label>.
+  Verified on the PS4: Minecraft update (Village & Pillage) and 5 add-ons installed with
+  progress; the game reports "your Minecraft has just been updated" and lists the packs.
+- urax-ai keyboard: keys are held 60 ms (hold_ms); 12 ms taps were missed by the game.
+- Launcher sets shadPS4 defaults once (marker .urax-defaults-1): controller input without window
+  focus, pipeline cache on.
+- Frame rate (shadPS4 FPS counter): menus 60 FPS; inside a world 7-8 FPS. CPU-bound, not GPU:
+  shadPS4's GpuComm thread is at 100% of one 1.6 GHz Jaguar core; stack samples (symbols build
+  shadps4-jaguar-syms, same .text) put ~80% in Rasterizer::Draw, ~30% in pipeline key lookup
+  (RefreshGraphicsKey / StageSpecialization), ~15% in the Mesa driver. Each draw is costly in
+  CPU, and the game issues many. Testing an LTO build next; a real fix needs upstream work on the
+  per-draw path.
+- Open: each virtual key press moves two steps in Minecraft menus; no uninstall for -UPDATE and
+  addcont folders.
