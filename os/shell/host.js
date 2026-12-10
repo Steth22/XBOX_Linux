@@ -28,11 +28,12 @@
     let handoffUntil = 0;
     const protectConsole = () => {
       clearTimeout(windowTimer);
-      if (document.hidden) return;
+      // The Quick Menu over a game (qpOverlay below): the game stays where it is.
+      if (document.hidden || window.uxOverlay) return;
       windowTimer = setTimeout(() => {
-        if (document.hidden || Date.now() < handoffUntil) return;
+        if (document.hidden || window.uxOverlay || Date.now() < handoffUntil) return;
         U.windows(windows => {
-          if (document.hidden || Date.now() < handoffUntil || !Array.isArray(windows)) return;
+          if (document.hidden || window.uxOverlay || Date.now() < handoffUntil || !Array.isArray(windows)) return;
           windows.filter(w => w.canMin && !w.min).forEach(w => U.winMinimize(w.id));
         });
       }, Math.max(90, handoffUntil - Date.now() + 20));
@@ -46,6 +47,13 @@
       };
     }
     U.onWindows(protectConsole);
+    // Back to an app that is already running (Play on it, or closing the Quick Menu over it).
+    // As a launch, so this view steps aside like it does for a new app; then KWin restores the
+    // window (its own activate request leaves a minimized window minimized).
+    window.uxRaise = app => {
+      if (!/^[A-Za-z0-9._-]{1,80}$/.test(app || '')) return;
+      U.launch("printf '%s' '" + JSON.stringify({ op: 'raise', app }) + "' | /usr/libexec/urax/svc/session");
+    };
     document.addEventListener('visibilitychange', protectConsole);
     protectConsole();
 
@@ -206,7 +214,7 @@
     if (!again && /--launch-ps4 /.test(exec)) {
       U.windows(list => {
         const g = (Array.isArray(list) ? list : []).find(w => /shadps4/i.test((w.app || '') + ' ' + (w.title || '')));
-        if (g) { toast('Back to ' + name); U.svc('session', { op: 'raise', app: g.app }); } else run(name, exec, true);
+        if (g) { toast('Back to ' + name); window.uxRaise(g.app); } else run(name, exec, true);
       });
       return;
     }
@@ -2352,10 +2360,11 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
   const consoleBusy = () => !!(qpo || (typeof setOpen !== 'undefined' && setOpen) || (typeof libOpen !== 'undefined' && libOpen) ||
     (typeof galOpen !== 'undefined' && galOpen) || (typeof dgOn !== 'undefined' && dgOn) || (typeof K !== 'undefined' && K.on));
   window.qpOverlay = function () {
+    window.uxOverlay = true;  // set at once: the console's window tidy-up must not minimize the game
     U.windows(list => {
       list = Array.isArray(list) ? list : [];
       const g = list.find(w => w.active) || list.find(w => w.full && !w.min) || list.find(w => !w.min);
-      if (!g) { qpOpen(); return; }  // nothing running: the plain Quick Menu over Home
+      if (!g) { window.uxOverlay = false; qpOpen(); return; }  // nothing running: the plain Quick Menu over Home
       gameWin = g.app;
       root.classList.add('qov');
       qpOpen();
@@ -2367,7 +2376,8 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
     if (!root.classList.contains('qov')) return;
     setTimeout(() => {
       root.classList.remove('qov');
-      if (!consoleBusy() && gameWin) U.svc('session', { op: 'raise', app: gameWin });  // back to the game
+      window.uxOverlay = false;
+      if (!consoleBusy() && gameWin) window.uxRaise(gameWin);  // back to the game
       gameWin = null;
     }, 80);
   };
