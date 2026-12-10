@@ -41,6 +41,7 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
 | 34 | 2026-12-10 PS4 | svc/session load_script reuses a KWin script name: KWin refuses (-1) a name still loaded, and the unload is not always done in time, so the console's keep-full-screen and window-guard scripts may silently not run on later calls. Raise/see-through use kwin_once (fresh names). | Found while tracing the raise | FIXED pack 100 (load_script/unload_script: a fresh name per load, the last one kept in $XDG_RUNTIME_DIR/<name>.loaded) |
 | 35 | 2026-12-10 PS4 | ~/.local/state/uraxos/apps.log has ~912,000 lines: shadPS4's stdout goes there and the file is never trimmed. | wc -l at 14:43 | FIXED pack 100 (trimmed to the last 2000 lines at Console Mode start once over 4 MB) |
 | 36 | 2026-12-10 PS4 | urax-guide peaked at ~352 MB memory. | Seen in an earlier profile | OPEN (check) |
+| 37 | 2026-12-10 PS4 | Sign-in (PC look): an account with a Linux password opened a console dialog, and with only a controller the on-screen keyboard could not type into it. The keyboard had no copy/paste and one symbols page. | owner | FIXED pack 105: password box under the name (Windows 11), X opens the keyboard, all PS keyboard buttons on the sign-in screen, OPTIONS/••• = Select, Select All, Copy, Cut, Paste; symbols page 2 |
 | 17 | 2026-12-10 PS4 | `pgrep shadps4` misses the process (its name is `shadPS4…`); tooling detail for checks. | Checks 12:23 | NOTE |
 
 ## Owner tasks queued
