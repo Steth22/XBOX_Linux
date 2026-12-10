@@ -49,3 +49,9 @@ while [ ! -e "$RUN/urax-console-stop" ]; do
 done
 rm -f "$RUN/urax-console-stop" "$RUN/urax-console-inner.pid"
 systemctl --user stop urax-console-session.target >/dev/null 2>&1
+# This session's display is gone: PC Mode's desktop, started next to the new KWin, must not try it
+# (it aborted with "no Qt platform plugin" and PC Mode stayed black).
+systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY URAX_SESSION >/dev/null 2>&1
+# Console Mode stopped the desktop watcher; PC Mode (if it comes next) needs it to bring its
+# desktop back when that crashes or starts too early.
+[ -x /usr/libexec/urax/urax-desk-watch ] && setsid /usr/libexec/urax/urax-desk-watch >/dev/null 2>&1 < /dev/null &
