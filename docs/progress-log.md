@@ -307,6 +307,11 @@ bundle, last release pack, pack tools).
   run asked about save migration in a window behind the console: the launcher pre-creates
   ~/.local/share/shadPS4/home/1000. With the session's Mesa (VK_DRIVER_FILES=/opt/ps4-mesa)
   the GPU side starts; Fedora's RADV (KAVERI, 26.3.1) aborts in ACO on v_sub_f16.
-  Next blocker (Minecraft CUSA00265): jump to 0xffffffff after loading, likely missing system
-  modules (sys_modules from the owner's own console firmware) or an incomplete dump (199 MB).
+  The jump to 0xffffffff was the PS4 Mesa's ACO too: shadPS4's FSR host shader (fsr.comp) uses
+  the FP16 path, and GFX7 has no 16-bit ALU. The Jaguar build now patches FSR to its FP32 path
+  (.github/fsr-fp32.py on the build branch, shadPS4 pinned to 6e1902d9); the installer keeps a
+  revision marker (.shadps4/rev = 2) so older copies are fetched again.
+  Result 2026-12-10: Minecraft CUSA00265 launched from the console home renders its Terms of Use
+  screen on the PS4 (no sys_modules needed so far). Not yet checked: controller input in game,
+  frame rate, sound, saving.
 - urax-ai: commands get the session's environment (from kwin_wayland), e.g. VK_DRIVER_FILES.
