@@ -2343,44 +2343,33 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
 })();
 
 // Quick Menu over a game (Console Mode): holding PS while a game or app is in front shows only
-// the Quick Menu, with the game still visible behind it (the console window is translucent,
-// main.cpp). Closing the menu brings the game back; an item that opens a console screen
-// (Settings, Library, a dialog...) ends the overlay and shows the console as usual.
+// the Quick Menu, over a snapshot of the game taken just before (main.cpp captureScreen; a
+// see-through console window is not possible on the PS4). Closing the menu brings the game back;
+// an item that opens a console screen (Settings, Library, a dialog...) ends the overlay and shows
+// the console as usual.
 (function () {
   const U = window.urax;
   if (!U || U.mode() !== 'console' || typeof qpOpen !== 'function') return;
   const css = document.createElement('style');
-  css.textContent = 'html{background:#000}' +
-    'html.qov,html.qov body,html.qov #fit,html.qov #stage{background:transparent!important}' +
+  css.textContent =
+    'html.qov #stage{background:#000 var(--qov-bg,none) center/cover no-repeat!important}' +
     'html.qov #stage>*:not(#qp):not(#dg):not(#kb):not(#toast):not(#nwrap){opacity:0!important;pointer-events:none!important}' +
-    'html.qov #stage{left:0!important;top:0!important;margin:0!important}';
+    'html.qov #stage::after{content:"";position:absolute;inset:0;background:rgba(0,0,0,.25);pointer-events:none;z-index:1}';
   document.head.appendChild(css);
   const root = document.documentElement;
   let gameWin = null;
   const consoleBusy = () => !!(qpo || (typeof setOpen !== 'undefined' && setOpen) || (typeof libOpen !== 'undefined' && libOpen) ||
     (typeof galOpen !== 'undefined' && galOpen) || (typeof dgOn !== 'undefined' && dgOn) || (typeof kbOn !== 'undefined' && kbOn));
-  window.qpOverlay = function () {
+  window.qpOverlay = function (snapshot) {
     window.uxOverlay = true;  // set at once: the console's window tidy-up must not minimize the game
     U.windows(list => {
       list = Array.isArray(list) ? list : [];
       const g = list.find(w => w.active) || list.find(w => w.full && !w.min) || list.find(w => !w.min);
       if (!g) { window.uxOverlay = false; qpOpen(); return; }  // nothing running: the plain Quick Menu over Home
       gameWin = g.app;
-      U.svc('session', { op: 'side-panel', on: true, width: 700 });  // the game shows on the rest of the screen
+      root.style.setProperty('--qov-bg', snapshot ? 'url("' + String(snapshot).replace(/["\\]/g, '') + '")' : 'none');
       root.classList.add('qov');
       qpOpen();
-      // A dialog or the on-screen keyboard (centered, outside the side panel): full screen again.
-      clearInterval(qpOverlay.watch);
-      qpOverlay.watch = setInterval(() => {
-        if (!root.classList.contains('qov')) { clearInterval(qpOverlay.watch); return; }
-        if ((typeof dgOn !== 'undefined' && dgOn) || (typeof kbOn !== 'undefined' && kbOn)) {
-          clearInterval(qpOverlay.watch);
-          root.classList.remove('qov');
-          window.uxOverlay = false;
-          gameWin = null;
-          U.svc('session', { op: 'side-panel', on: false });
-        }
-      }, 150);
     });
   };
   const close = qpClose;
@@ -2390,7 +2379,6 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
     setTimeout(() => {
       root.classList.remove('qov');
       window.uxOverlay = false;
-      U.svc('session', { op: 'side-panel', on: false });
       if (!consoleBusy() && gameWin) window.uxRaise(gameWin);  // back to the game
       gameWin = null;
     }, 80);

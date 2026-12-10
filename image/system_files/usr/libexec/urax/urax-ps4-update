@@ -32,7 +32,7 @@ BRAVE_PAUSED = Path('/var/lib/urax/brave-install-paused')
 UNDO_PUBLIC = Path('/var/lib/urax/ps4-undo.json')
 BRAVE_UNITS = ('urax-brave-install.service', 'urax-first-apps.service')
 PREFIXES = ('usr/libexec/urax/', 'usr/share/uraxos/ui/', 'usr/share/icons/Urax/')
-FILES = ('usr/bin/urax-shell', 'usr/share/uraxos/image.env',
+FILES = ('usr/bin/urax-shell', 'usr/share/applications/uraxos-shell.desktop', 'usr/share/uraxos/image.env',
          'etc/polkit-1/rules.d/49-uraxos-ps4-wifi.rules')
 
 

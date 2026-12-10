@@ -14,6 +14,16 @@
 #include <QShortcut>
 #include <QRegion>
 #include <QWindow>
+#include <QDBusArgument>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusUnixFileDescriptor>
+#include <QDateTime>
+#include <QImage>
+#include <QStandardPaths>
+#include <thread>
+#include <poll.h>
+#include <unistd.h>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QFile>
@@ -22,6 +32,7 @@
 #include <QPointer>
 #include <QTimer>
 #include <QUrl>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalServer>
@@ -50,6 +61,45 @@ protected:
     if (bridge) emit bridge->altF4();
   }
 };
+
+// A snapshot of the screen as it is now (the game in front), straight from KWin (~50 ms; spectacle
+// takes ~3 s on a PS4). KWin allows it for urax-shell through X-KDE-DBUS-Restricted-Interfaces in
+// uraxos-shell.desktop. Saved small as a JPEG; returns its file URL, or "" when not possible.
+static QString captureScreen() {
+  int fds[2];
+  if (pipe(fds) != 0) return QString();
+  QByteArray data;
+  std::thread reader([&data, rd = fds[0]] {
+    char buf[1 << 16];
+    pollfd pf{rd, POLLIN, 0};
+    // Never wait for KWin forever: a stuck capture must not freeze the console.
+    while (poll(&pf, 1, 3000) > 0) {
+      const ssize_t n = read(rd, buf, sizeof buf);
+      if (n <= 0) break;
+      data.append(buf, n);
+    }
+    close(rd);
+  });
+  QDBusMessage reply;
+  {  // the message holds its own copy of the pipe's write end: gone before waiting for the end of data
+    QDBusMessage call = QDBusMessage::createMethodCall("org.kde.KWin", "/org/kde/KWin/ScreenShot2",
+                                                       "org.kde.KWin.ScreenShot2", "CaptureActiveScreen");
+    call << QVariantMap{{"native-resolution", true}} << QVariant::fromValue(QDBusUnixFileDescriptor(fds[1]));
+    reply = QDBusConnection::sessionBus().call(call, QDBus::Block, 3000);
+  }
+  close(fds[1]);
+  reader.join();
+  if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) return QString();
+  const QVariantMap r = qdbus_cast<QVariantMap>(reply.arguments().first());
+  const int w = r.value("width").toInt(), h = r.value("height").toInt(), stride = r.value("stride").toInt();
+  const auto fmt = QImage::Format(r.value("format").toInt());
+  if (w <= 0 || h <= 0 || stride <= 0 || data.size() < qsizetype(stride) * h) return QString();
+  const QImage img(reinterpret_cast<const uchar *>(data.constData()), w, h, stride, fmt);
+  const QString dir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+  const QString path = (dir.isEmpty() ? QStringLiteral("/tmp") : dir) + "/urax-game-snapshot.jpg";
+  if (!img.scaled(1280, 720, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation).save(path, "JPG", 85)) return QString();
+  return QUrl::fromLocalFile(path).toString() + "?t=" + QString::number(QDateTime::currentMSecsSinceEpoch());
+}
 
 static QString readFile(const QString &path) {
   QFile f(path);
@@ -178,9 +228,7 @@ int main(int argc, char *argv[]) {
     auto *view = new ShellView;
     view->setPage(page);
     view->setWindowTitle(surface == "console" ? "UraxOS" : "UraxOS " + surface);
-    // The console surface too: holding PS over a game shows only the Quick Menu, with the game
-    // still visible behind it (the page paints its own black background otherwise).
-    if (surface == "bar" || surface == "console") {
+    if (surface == "bar") {
       view->setAttribute(Qt::WA_TranslucentBackground);
       view->setStyleSheet("background:transparent");
       page->setBackgroundColor(Qt::transparent);
@@ -422,12 +470,18 @@ int main(int argc, char *argv[]) {
         if (onScreen) continue;
         wake(v);
         if (line == "share") { v->page()->runJavaScript("window.galAddShot && galAddShot()"); continue; }
+        // Held over a game or app: a snapshot of it first (the console covers it next), shown
+        // behind the Quick Menu (qpOverlay), like a console's menu over the game.
+        const QString snapshot = line == "guide-hold" ? captureScreen() : QString();
         v->showFullScreen();
         v->raise();
         v->activateWindow();
         v->setFocus();
         // Held over a game or app: the Quick Menu over it (qpOverlay), not over Home.
-        if (line == "guide-hold") v->page()->runJavaScript("setTimeout(() => window.qpOverlay ? qpOverlay() : window.qpOpen && qpOpen(), 50)");
+        if (line == "guide-hold") {
+          const QString arg = QString::fromUtf8(QJsonDocument(QJsonArray{snapshot}).toJson(QJsonDocument::Compact));
+          v->page()->runJavaScript("setTimeout(() => window.qpOverlay ? qpOverlay(" + arg + "[0]) : window.qpOpen && qpOpen(), 50)");
+        }
         continue;
       }
       if (appwin) {  // a second "open Settings" brings the existing window forward
