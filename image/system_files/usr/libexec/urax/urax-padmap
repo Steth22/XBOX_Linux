@@ -268,10 +268,19 @@ def run():
         if out and keys:
             out.press(keys, down)
 
+    console_now = False
     while True:
         now = time.monotonic()
         if now - last_scan > 2:
             last_scan = now
+            # PC Mode's "controller as mouse" (game "desktop") is for the PC desktop only. In Console
+            # Mode it took the pad from every game and app in front (the page lifts the hold when it
+            # is hidden): the game got a mouse, and the PS button no longer opened the Quick Menu
+            # (2026-12-10). This watcher also outlives a switch from PC Mode to Console Mode.
+            try:
+                console_now = (RUN / 'urax-session-mode').read_text().strip() == 'console'
+            except OSError:
+                console_now = False
             for dev in Path('/sys/class/input').glob('event*'):
                 node = '/dev/input/' + dev.name
                 if any(p.node == node for p in pads.values()) or not is_pad(dev):
@@ -299,7 +308,8 @@ def run():
                     out.release_all()
                 for p in pads.values():
                     p.down.clear()
-        live = bool(mapping and out and not HOLD.exists())
+        live = bool(mapping and out and not HOLD.exists()
+                    and not (console_now and mapping.get('game') == 'desktop'))
         for p in pads.values():
             p.grab(live)
         snap = {'running': True, 'active': bool(mapping), 'grabbed': live, 'game': (mapping or {}).get('game', ''),

@@ -36,6 +36,7 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
 | 29 | 2026-12-10 PS4 | `installer --launch-ps4` starts a second shadPS4 when the game already runs (two copies of the same game, double CPU/memory). | Test 13:59: pids 521829 + 522739 | OPEN |
 | 30 | 2026-12-10 PS4 | After Console Mode → PC Mode the desk watcher was not running (the one started at console exit did not survive). The desktop came up anyway (autostart), but no restart if it later dies. | pgrep 13:53 | OPEN |
 | 31 | 2026-12-10 PS4 | shadPS4 renames its main thread ("shadPS4:Main"), so `pgrep -x shadps4` finds nothing; scripts must match the full path. | 13:58 | NOTE |
+| 32 | 2026-12-10 PS4 | Console Mode: the Quick Menu did not work inside apps/games. PC Mode's "controller as mouse" mapping (padmap, game "desktop") stayed live in Console Mode whenever the console page was hidden, so it grabbed the pad from the game (mouse instead of controller). | Owner report 14:0x; urax-padmap.json grabbed:true, game:desktop in Console Mode | FIXED pack 92 (desktop mapping only outside Console Mode) |
 | 17 | 2026-12-10 PS4 | `pgrep shadps4` misses the process (its name is `shadPS4…`); tooling detail for checks. | Checks 12:23 | NOTE |
 
 ## Owner tasks queued
