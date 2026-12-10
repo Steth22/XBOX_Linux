@@ -200,7 +200,16 @@
 
   // 2) Real launches. Built-ins (Gallery, Library, PC Mode) stay inside the UI.
   let steamClient = null;
-  const run = (name, exec) => {
+  const run = (name, exec, again) => {
+    // A PS4 game that is already running: bring its window back (shadPS4 runs one game; a second
+    // start used to open a second copy, and the installer now refuses one, which left a black screen).
+    if (!again && /--launch-ps4 /.test(exec)) {
+      U.windows(list => {
+        const g = (Array.isArray(list) ? list : []).find(w => /shadps4/i.test((w.app || '') + ' ' + (w.title || '')));
+        if (g) { toast('Back to ' + name); U.winActivate(g.id); } else run(name, exec, true);
+      });
+      return;
+    }
     const steamGame = exec.match(/^steam (steam:\/\/rungameid\/\d+)$/);
     toast('Starting ' + name + '…');
     // Each console launch arms a fresh one-minute full-screen window watcher (Console Mode only).
