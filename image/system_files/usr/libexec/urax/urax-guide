@@ -6,7 +6,9 @@ window is hidden (a game or PC Mode in front). This user service reads the pads 
 (evdev; the signed-in profile owns them through uaccess) and tells the shell:
   guide        PS / Guide tapped     -> back to Console Mode (Home)
   guide-hold   PS / Guide held       -> Console Mode with the Quick Menu open
-  share        Share (Sony pads)     -> screenshot
+  Share (Sony pads; Create on DualSense) works like PS5's "Shortcuts for Create Button": a tap,
+  a hold and a double press each do one of: shot, capture-menu, capture-save, as the profile chose
+  (Settings > Captures, prefs "shareType"). The tap waits briefly to tell it from a double press.
 The shell ignores these while Console Mode is already on screen (the page handles the pad then).
 """
 import os
@@ -15,12 +17,29 @@ import socket
 import struct
 import subprocess
 import tempfile
+import json
 import time
 from pathlib import Path
 
 EV_KEY = 0x01
 BTN_SELECT, BTN_MODE = 0x13a, 0x13c
 HOLD = 0.6
+DOUBLE = 0.3
+PREFS = Path.home() / '.config' / 'uraxos' / 'prefs.json'
+# shareType -> (tap, hold, double press)
+SHARE = {
+    'Standard': ('capture-menu', 'shot', 'capture-save'),
+    'Easy screenshots': ('shot', 'capture-menu', 'capture-save'),
+    'Easy video clips': ('capture-save', 'capture-menu', 'shot'),
+}
+
+
+def share_action(gesture: int) -> str:
+    try:
+        kind = json.loads(PREFS.read_text()).get('shareType', 'Standard')
+    except (OSError, ValueError, AttributeError):
+        kind = 'Standard'
+    return SHARE.get(kind, SHARE['Standard'])[gesture]
 EVENT = struct.Struct('llHHi')  # struct input_event on 64-bit Linux
 SOCK = Path(tempfile.gettempdir()) / 'uraxos-shell'
 
@@ -84,13 +103,16 @@ def session_mode() -> str:
 opened, sony = {}, {}
 down_at = {}  # fd -> time the PS button went down
 held_sent = set()
+sh_down = {}   # fd -> time Share went down
+sh_held = set()
+sh_tap = {}    # fd -> time of a tap that may still become a double press
 last_scan = 0.0
 while True:
     now = time.monotonic()
     if now - last_scan > 3:
         scan(opened)
         last_scan = now
-    timeout = 0.1 if down_at else 3
+    timeout = 0.05 if (down_at or sh_down or sh_tap) else 3
     try:
         ready, _, _ = select.select(list(opened), [], [], timeout)
     except (OSError, ValueError):
@@ -103,6 +125,8 @@ while True:
             opened.pop(fd, None)
             sony.pop(fd, None)
             down_at.pop(fd, None)
+            sh_down.pop(fd, None)
+            sh_tap.pop(fd, None)
             continue
         for i in range(0, len(data) - EVENT.size + 1, EVENT.size):
             _, _, typ, code, value = EVENT.unpack_from(data, i)
@@ -116,9 +140,28 @@ while True:
                 if t is not None and fd not in held_sent:
                     send('guide')
                 held_sent.discard(fd)
-            elif code == BTN_SELECT and value == 1 and sony.get(fd):
-                send('share')
+            elif code == BTN_SELECT and sony.get(fd) and value == 1:
+                if fd in sh_tap:  # second press soon after a tap
+                    sh_tap.pop(fd)
+                    sh_held.add(fd)  # its release is not a tap
+                    send(share_action(2))
+                else:
+                    sh_down[fd] = time.monotonic()
+                    sh_held.discard(fd)
+            elif code == BTN_SELECT and sony.get(fd) and value == 0:
+                t = sh_down.pop(fd, None)
+                if t is not None and fd not in sh_held:
+                    sh_tap[fd] = time.monotonic()
+                sh_held.discard(fd)
     for fd, t in list(down_at.items()):
         if fd not in held_sent and time.monotonic() - t >= HOLD:
             held_sent.add(fd)
             send('guide-hold')
+    for fd, t in list(sh_down.items()):
+        if fd not in sh_held and time.monotonic() - t >= HOLD:
+            sh_held.add(fd)
+            send(share_action(1))
+    for fd, t in list(sh_tap.items()):
+        if time.monotonic() - t >= DOUBLE:
+            sh_tap.pop(fd)
+            send(share_action(0))

@@ -3,11 +3,12 @@
 (GPU encoding: VAAPI on AMD/Intel, NVENC on NVIDIA). Game sound and microphone are saved as
 separate audio tracks (owner decision), so the voice can be removed later.
 
-Ops:
-  status
-  record-start / record-stop               -> ~/Videos/UraxOS/
-  replay-start {minutes} / replay-stop     rolling buffer kept in memory
-  replay-save                              writes the buffer to ~/Videos/UraxOS/Replays/
+Ops (PS5 Create menu model):
+  status                                   record/replay/stream on, recordSince, replaySec
+  record-start / record-stop               -> ~/Videos/UraxOS/ (stops itself after 60 minutes)
+  replay-start {seconds} / replay-stop     rolling buffer kept in memory ("recent gameplay")
+  replay-save {seconds?}                   writes the buffer (or its last N seconds) to Replays/
+  trim {path, keep}                        a new file with the last `keep` seconds of a video
   stream-start {service: twitch|youtube, key?} / stream-stop   (key saved per profile)
   videos                                   list for the Gallery (with a thumbnail each)
 """
@@ -50,9 +51,15 @@ def running(kind):
         return None
 
 
-def start(kind, args):
+RECORD_MAX = 3600   # PS5: a new recording holds up to 1 hour of gameplay
+MIN_FREE = 2 * 2**30
+
+
+def start(kind, args, limit=0):
     if running(kind):
         return {'ok': True, 'result': 'already running'}
+    if kind != 'stream' and shutil.disk_usage(OUT).free < MIN_FREE:
+        return {'ok': False, 'error': 'Not enough free space to record (2 GB needed)'}
     base = gsr()
     if not base:
         return {'ok': False, 'error': 'The screen recorder is still being installed. Try again in a few minutes'}
@@ -71,8 +78,13 @@ def start(kind, args):
     fps = '30' if ps4 else '60'
     log = RUN / f'capture-{kind}.log'
     # Whole-screen capture (KMS) first; on Wayland without its helper, the screen-share portal.
+    # Game sound always; the microphone only if the profile includes it (Settings > Captures).
+    audio = ['-a', 'default_output'] + (['-a', 'default_input'] if prefs().get('capMic', True) else [])
+    # A recording ends by itself at the limit: timeout passes the stop signal (INT) on, so the
+    # file is closed properly either way.
+    wrap = ['timeout', '-s', 'INT', str(limit)] if limit else []
     for target in ('screen', 'portal'):
-        cmd = base + ['-w', target, '-f', fps, '-a', 'default_output', '-a', 'default_input', '-q', quality] + args
+        cmd = wrap + base + ['-w', target, '-f', fps] + audio + ['-q', quality] + args
         p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=open(log, 'w'), start_new_session=True)
         time.sleep(1.5)
         if p.poll() is None:
@@ -124,6 +136,49 @@ def duration(video: Path):
         return None
 
 
+def replay_save(seconds):
+    """SIGUSR1 makes gpu-screen-recorder write its whole buffer; wait for that file, then cut it
+    to the last `seconds` when a shorter length was asked for (stream copy: quick, no re-encode)."""
+    folder = OUT / 'Replays'
+    before = {f.name for f in folder.glob('*.mp4')}
+    stop('replay', signal.SIGUSR1)
+    new, size = None, -1
+    for _ in range(60):  # up to 15 s
+        time.sleep(0.25)
+        files = [f for f in folder.glob('*.mp4') if f.name not in before]
+        if files:
+            f = max(files, key=lambda x: x.stat().st_mtime)
+            s = f.stat().st_size
+            if f == new and s == size and s > 0:
+                break
+            new, size = f, s
+    if not new:
+        return {'ok': False, 'error': 'The recent gameplay could not be saved'}
+    have = duration(new) or 0
+    if seconds and have and seconds < have - 1:
+        cut = trim(new, seconds, replace=True)
+        if not cut.get('ok'):
+            return cut
+    return {'ok': True, 'result': {'path': str(new), 'sec': min(have, seconds) if seconds else have}}
+
+
+def trim(video: Path, keep: int, replace=False):
+    if not shutil.which('ffmpeg'):
+        return {'ok': False, 'error': 'Trimming needs ffmpeg'}
+    keep = max(1, int(keep))
+    out = video.with_name(video.stem + (' .part' if replace else f' (last {keep} s)') + '.mp4')
+    r = subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-sseof', f'-{keep}', '-i', str(video), '-map', '0',
+                        '-c', 'copy', str(out)], capture_output=True, timeout=120)
+    if r.returncode != 0 or not out.exists() or out.stat().st_size == 0:
+        out.unlink(missing_ok=True)
+        return {'ok': False, 'error': 'Could not trim the video'}
+    if replace:
+        out.replace(video)
+        out = video
+        (THUMBS / (video.stem + '.jpg')).unlink(missing_ok=True)
+    return {'ok': True, 'result': {'path': str(out)}}
+
+
 def videos():
     out = []
     if OUT.exists():
@@ -139,17 +194,32 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime('%Y-%m-%d %H-%M-%S')
     if op == 'status':
-        out = {'ok': True, 'result': {k: bool(running(k)) for k in ('record', 'replay', 'stream')} | {'available': bool(gsr())}}
+        res = {k: bool(running(k)) for k in ('record', 'replay', 'stream')} | {'available': bool(gsr())}
+        try:
+            res['recordSince'] = int(pidfile('record').stat().st_mtime * 1000) if res['record'] else 0
+            res['replaySec'] = int((RUN / 'capture-replay.sec').read_text()) if res['replay'] else 0
+        except (OSError, ValueError):
+            res.setdefault('replaySec', 0)
+        res['recordMax'] = RECORD_MAX
+        out = {'ok': True, 'result': res}
     elif op == 'record-start':
-        out = start('record', ['-c', 'mp4', '-o', str(OUT / f'UraxOS {stamp}.mp4')])
+        out = start('record', ['-c', 'mp4', '-o', str(OUT / f'UraxOS {stamp}.mp4')], RECORD_MAX)
     elif op == 'record-stop':
         out = stop('record')
     elif op == 'replay-start':
-        minutes = max(1, min(15, int(r.get('minutes', 15))))
+        sec = int(r['seconds']) if 'seconds' in r else int(r.get('minutes', 15)) * 60
+        sec = max(15, min(900, sec))
         (OUT / 'Replays').mkdir(parents=True, exist_ok=True)
-        out = start('replay', ['-c', 'mp4', '-r', str(minutes * 60), '-o', str(OUT / 'Replays')])
+        out = start('replay', ['-c', 'mp4', '-r', str(sec), '-o', str(OUT / 'Replays')])
+        if out.get('ok'):
+            RUN.mkdir(parents=True, exist_ok=True)
+            (RUN / 'capture-replay.sec').write_text(str(sec))
     elif op == 'replay-save':
-        out = stop('replay', signal.SIGUSR1) if running('replay') else {'ok': False, 'error': 'Replay is off'}
+        out = replay_save(int(r.get('seconds') or 0)) if running('replay') else {'ok': False, 'error': 'Recent gameplay is off'}
+    elif op == 'trim':
+        v = Path(str(r.get('path', ''))).resolve()
+        ok_dir = v.is_relative_to(OUT.resolve())
+        out = trim(v, int(r.get('keep', 30))) if ok_dir and v.suffix == '.mp4' and v.exists() else {'ok': False, 'error': 'Not a UraxOS video'}
     elif op == 'replay-stop':
         out = stop('replay')
     elif op == 'stream-start':

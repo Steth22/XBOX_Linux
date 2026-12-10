@@ -4,11 +4,16 @@
 #include <QObject>
 #include <QString>
 #include <QJsonObject>
+#include <QImage>
 #include <functional>
 
 class QWidget;
 class WindowTracker;
 class DesktopPad;
+
+// The screen as it is now (the game in front), straight from KWin's ScreenShot2 (~50 ms; spectacle
+// takes ~3 s on a PS4). Null when not possible. Shared by the Quick Menu snapshot and screenshots.
+QImage grabScreen();
 
 class Bridge : public QObject {
   Q_OBJECT

@@ -67,7 +67,7 @@
     wifiConnect: (s, p, cb) => ask('wifi', s, p || '', cb),
     onLaunchFailed: cb => { launchFail = cb; },
     apps: cb => call('apps', [], J(cb)),
-    screenshot: cb => ask('shot', '', '', cb),
+    screenshot: (cb, fmt) => ask('shot', fmt || 'png', '', cb),
     pictures: cb => call('pictures', [], J(cb)),
     onAltF4: cb => { window.__uraxAltF4 = cb; },
     mode: () => (window.__URAX_SYS || {}).mode,

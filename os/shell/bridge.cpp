@@ -25,6 +25,12 @@
 #include <memory>
 #include <QTimer>
 #include <unistd.h>
+#include <poll.h>
+#include <thread>
+#include <QDBusArgument>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusUnixFileDescriptor>
 
 static QString shotsDir();
 static bool devMode() { return qEnvironmentVariableIsSet("URAX_DEV"); }
@@ -289,7 +295,11 @@ void Bridge::call(int id, const QString &op, const QString &a, const QString &b)
     return;
   }
   if (op == "shot") {
-    const QString path = shotsDir() + "/UraxOS " + QDateTime::currentDateTime().toString("yyyy-MM-dd HH-mm-ss") + ".png";
+    // a = "jpg" or "png" (Settings > Captures). KWin first (fast, full size); spectacle if KWin refuses.
+    const bool png = a != "jpg";
+    const QString path = shotsDir() + "/UraxOS " + QDateTime::currentDateTime().toString("yyyy-MM-dd HH-mm-ss") + (png ? ".png" : ".jpg");
+    const QImage img = grabScreen();
+    if (!img.isNull() && img.save(path, png ? "PNG" : "JPG", png ? -1 : 92)) { emit reply(id, path); return; }
     runAsync("spectacle", {"--background", "--nonotify", "--fullscreen", "--output", path}, 15000,
              [this, id, path](int, const QString &, const QString &, bool) { emit reply(id, QFile::exists(path) ? path : QString()); });
     return;
@@ -438,6 +448,38 @@ QString Bridge::apps() {
     }
   }
   return QString::fromUtf8(QJsonDocument(list).toJson(QJsonDocument::Compact));
+}
+
+QImage grabScreen() {
+  int fds[2];
+  if (pipe(fds) != 0) return QImage();
+  QByteArray data;
+  std::thread reader([&data, rd = fds[0]] {
+    char buf[1 << 16];
+    pollfd pf{rd, POLLIN, 0};
+    // Never wait for KWin forever: a stuck capture must not freeze the console.
+    while (poll(&pf, 1, 3000) > 0) {
+      const ssize_t n = read(rd, buf, sizeof buf);
+      if (n <= 0) break;
+      data.append(buf, n);
+    }
+    close(rd);
+  });
+  QDBusMessage reply;
+  {  // the message holds its own copy of the pipe's write end: gone before waiting for the end of data
+    QDBusMessage call = QDBusMessage::createMethodCall("org.kde.KWin", "/org/kde/KWin/ScreenShot2",
+                                                       "org.kde.KWin.ScreenShot2", "CaptureActiveScreen");
+    call << QVariantMap{{"native-resolution", true}} << QVariant::fromValue(QDBusUnixFileDescriptor(fds[1]));
+    reply = QDBusConnection::sessionBus().call(call, QDBus::Block, 3000);
+  }
+  close(fds[1]);
+  reader.join();
+  if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) return QImage();
+  const QVariantMap r = qdbus_cast<QVariantMap>(reply.arguments().first());
+  const int w = r.value("width").toInt(), h = r.value("height").toInt(), stride = r.value("stride").toInt();
+  const auto fmt = QImage::Format(r.value("format").toInt());
+  if (w <= 0 || h <= 0 || stride <= 0 || data.size() < qsizetype(stride) * h) return QImage();
+  return QImage(reinterpret_cast<const uchar *>(data.constData()), w, h, stride, fmt).copy();  // own the pixels
 }
 
 static QString shotsDir() {

@@ -66,35 +66,8 @@ protected:
 // takes ~3 s on a PS4). KWin allows it for urax-shell through X-KDE-DBUS-Restricted-Interfaces in
 // uraxos-shell.desktop. Saved small as a JPEG; returns its file URL, or "" when not possible.
 static QString captureScreen() {
-  int fds[2];
-  if (pipe(fds) != 0) return QString();
-  QByteArray data;
-  std::thread reader([&data, rd = fds[0]] {
-    char buf[1 << 16];
-    pollfd pf{rd, POLLIN, 0};
-    // Never wait for KWin forever: a stuck capture must not freeze the console.
-    while (poll(&pf, 1, 3000) > 0) {
-      const ssize_t n = read(rd, buf, sizeof buf);
-      if (n <= 0) break;
-      data.append(buf, n);
-    }
-    close(rd);
-  });
-  QDBusMessage reply;
-  {  // the message holds its own copy of the pipe's write end: gone before waiting for the end of data
-    QDBusMessage call = QDBusMessage::createMethodCall("org.kde.KWin", "/org/kde/KWin/ScreenShot2",
-                                                       "org.kde.KWin.ScreenShot2", "CaptureActiveScreen");
-    call << QVariantMap{{"native-resolution", true}} << QVariant::fromValue(QDBusUnixFileDescriptor(fds[1]));
-    reply = QDBusConnection::sessionBus().call(call, QDBus::Block, 3000);
-  }
-  close(fds[1]);
-  reader.join();
-  if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) return QString();
-  const QVariantMap r = qdbus_cast<QVariantMap>(reply.arguments().first());
-  const int w = r.value("width").toInt(), h = r.value("height").toInt(), stride = r.value("stride").toInt();
-  const auto fmt = QImage::Format(r.value("format").toInt());
-  if (w <= 0 || h <= 0 || stride <= 0 || data.size() < qsizetype(stride) * h) return QString();
-  const QImage img(reinterpret_cast<const uchar *>(data.constData()), w, h, stride, fmt);
+  const QImage img = grabScreen();
+  if (img.isNull()) return QString();
   const QString dir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
   const QString path = (dir.isEmpty() ? QStringLiteral("/tmp") : dir) + "/urax-game-snapshot.jpg";
   if (!img.scaled(1280, 720, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation).save(path, "JPG", 85)) return QString();
@@ -465,23 +438,31 @@ int main(int argc, char *argv[]) {
       auto *v = views.first();
       // Controller buttons from urax-guide (a game or PC Mode is in front). While Console Mode
       // is on screen the page reads the pad itself, so these are ignored then.
-      if (!appwin && (line == "guide" || line == "guide-hold" || line == "share")) {
+      // Share button (urax-guide resolves the profile's shortcut type): "shot", "capture-save"
+      // and "capture-menu" (the Create menu over the game, like guide-hold). "share" = old guide.
+      static const QStringList padLines{"guide", "guide-hold", "share", "shot", "capture-save", "capture-menu"};
+      if (!appwin && padLines.contains(line)) {
         const bool onScreen = v->isVisible() && v->windowHandle() && v->windowHandle()->isActive();
         if (onScreen) continue;
         wake(v);
-        if (line == "share") { v->page()->runJavaScript("window.galAddShot && galAddShot()"); continue; }
+        if (line == "share" || line == "shot" || line == "capture-save") {
+          v->page()->runJavaScript(QString("window.uxCapture ? uxCapture('%1') : window.galAddShot && galAddShot()")
+                                       .arg(line == "capture-save" ? "save" : "shot"));
+          continue;
+        }
         // Held over a game or app: a snapshot of it first (the console covers it next), shown
         // behind the Quick Menu (qpOverlay), like a console's menu over the game.
-        const QString snapshot = line == "guide-hold" ? captureScreen() : QString();
+        const QString snapshot = line == "guide" ? QString() : captureScreen();
         v->showFullScreen();
         v->raise();
         v->activateWindow();
         v->setFocus();
         // Held over a game or app: the Quick Menu over it (qpOverlay), not over Home.
-        if (line == "guide-hold") {
-          const QString arg = QString::fromUtf8(QJsonDocument(QJsonArray{snapshot}).toJson(QJsonDocument::Compact));
+        const QString arg = QString::fromUtf8(QJsonDocument(QJsonArray{snapshot}).toJson(QJsonDocument::Compact));
+        if (line == "guide-hold")
           v->page()->runJavaScript("setTimeout(() => window.qpOverlay ? qpOverlay(" + arg + "[0]) : window.qpOpen && qpOpen(), 50)");
-        }
+        else if (line == "capture-menu")
+          v->page()->runJavaScript("setTimeout(() => window.uxCapture && uxCapture('menu', " + arg + "[0]), 50)");
         continue;
       }
       if (appwin) {  // a second "open Settings" brings the existing window forward

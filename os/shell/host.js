@@ -757,11 +757,12 @@
   st('nightlight-get').then(r => { if (r.ok) put({ night: !!r.result.on }); });
   st('brightness-get').then(r => { if (r.ok && r.result.pct != null) put({ br: r.result.pct }); });
   const redraw = () => { if (WIN && pcSetW) pcSetRender(); else if (setOpen) sDraw(); };
-  Object.assign(S, { vrr: false, night: false, mic: '', micv: 80, tz: '', cal: 'Gregorian', pcity: 'Riyadh', pnotif: true });
+  Object.assign(S, { shareType: 'Standard', shotFmt: 'JPG', capMic: true, capConfirm: true, vrr: false, night: false, mic: '', micv: 80, tz: '', cal: 'Gregorian', pcity: 'Riyadh', pnotif: true });
 
   // Per-profile choices that are not system settings live in the profile's prefs.
   const KEEP = ['cal', 'pcity', 'pnotif', 'lb', 'notif', 'dnd', 't24', 'theme', 'font', 'contrast', 'motion', 'tbal', 'lang',
-    'uis', 'rumble', 'sens', 'sleep', 'off', 'proton', 'dlrest', 'autolog', 'preset', 'replay', 'padswap'];
+    'uis', 'rumble', 'sens', 'sleep', 'off', 'proton', 'dlrest', 'autolog', 'preset', 'replay', 'padswap',
+    'shareType', 'shotFmt', 'capMic', 'capConfirm'];
   U.svc('session', { op: 'prefs-get' }).then(r => {
     const p = (r.ok && r.result) || {};
     KEEP.forEach(k => { if (k in p) put({ [k]: p[k] }); });
@@ -1294,37 +1295,66 @@
     }), 600);
   };
 
-  // 18) Capture: recording, instant replay, going live; Share button; videos in the Gallery.
+  // 18) Capture, modeled on the PS5 Create button: Share shortcuts (tap / hold / double press,
+  // three types), the Create menu (recently created, save recent gameplay, screenshot, new
+  // recording, broadcast, capture options), Settings > Captures, the recording timer, trim.
   const cap = (op, x) => U.svc('capture', Object.assign({ op }, x || {}));
-  let CAP = { record: false, replay: false, stream: false, available: true };
-  const capStatus = () => cap('status').then(r => { if (r.ok) CAP = r.result; });
+  let CAP = { record: false, replay: false, stream: false, available: true, recordSince: 0, replaySec: 0, recordMax: 3600 };
+  const capStatus = () => cap('status').then(r => { if (r.ok) CAP = r.result; recTick(); if (cmOn) cmDraw(); return CAP; });
+  const REPLAY = ['Off', '30 sec', '1 min', '5 min', '15 min'];
+  const secOf = v => v === 'Off' || !v ? 0 : /sec/.test(v) ? parseInt(v, 10) : parseInt(v, 10) * 60;
+  const lenName = s => s < 60 ? s + ' sec' : (s / 60) + ' min';
+  if (!REPLAY.includes(S.replay)) S.replay = secOf(S.replay) >= 600 ? '15 min' : S.replay;
   function replayApply() {
-    const m = parseInt(S.replay, 10);
-    cap('replay-stop').then(() => { if (m > 0) cap('replay-start', { minutes: m }).then(capStatus); else capStatus(); });
+    const s = secOf(S.replay);
+    cap('replay-stop').then(() => s > 0
+      ? cap('replay-start', { seconds: s }).then(r => { if (!r.ok) toast(r.error || 'Recent gameplay could not start'); capStatus(); })
+      : capStatus());
   }
-  // Instant replay records the screen all the time. On the PS4 that steals processor and GPU
+  // Recent gameplay records the screen all the time. On the PS4 that steals processor and GPU
   // time from games (Minecraft stuttered): it starts off there, once; Settings turns it back on.
   if (!WIN) setTimeout(() => {
     if (uraxCommon.power.ps4 && !S.replayPs4) {
       S.replayPs4 = 1;
-      if (S.replay !== 'Off') { S.replay = 'Off'; toast('Instant replay is off to keep games smooth. Turn it on in Settings > Storage and games.'); }
+      if (S.replay !== 'Off') { S.replay = 'Off'; toast('Recent gameplay is off to keep games smooth. Turn it on in Settings > Captures.'); }
       if (typeof saveState === 'function') try { saveState(); } catch (_) {}
     }
     replayApply();
   }, 8000);  // app windows must not restart the replay buffer
   watch('replay', replayApply);
-  function recToggle() {
-    if (CAP.record) cap('record-stop').then(r => { toast(r.ok ? 'Recording saved to Gallery' : 'Could not stop recording'); capStatus(); setTimeout(loadVideos, 1500); });
-    else cap('record-start').then(r => { toast(r.ok ? 'Recording… (hold Share or use the Quick Menu to stop)' : (r.error || 'Could not start recording')); capStatus(); });
+
+  // After a capture: a short message (the PS5 save confirmation), unless turned off.
+  const saved = msg => { if (S.capConfirm !== false) toast(msg); };
+  function takeShot(quiet) {
+    U.screenshot(path => {
+      if (!path) { toast('Screenshot failed'); return; }
+      addPic({ path, mtime: Date.now() }, true);
+      if (!quiet) saved('Screenshot saved to Gallery');
+    }, S.shotFmt === 'PNG' ? 'png' : 'jpg');
   }
-  function replaySave() {
-    if (!CAP.replay) { toast('Replay is off (Settings > Storage and games)'); return; }
-    cap('replay-save').then(r => { toast(r.ok ? 'Saved the last ' + S.replay + ' to Gallery' : 'Could not save the replay'); setTimeout(loadVideos, 3000); });
+  galAddShot = () => takeShot(true);  // the design's flash() says "saved" itself
+  function recToggle() {
+    if (CAP.record) cap('record-stop').then(r => { saved(r.ok ? 'Recording saved to Gallery' : 'Could not stop recording'); setTimeout(capStatus, 800); setTimeout(loadVideos, 2000); });
+    else cap('record-start').then(r => { toast(r.ok ? 'Recording started. Up to 60 minutes' : (r.error || 'Could not start recording')); capStatus(); });
+  }
+  function replaySave(sec) {
+    if (!CAP.replay) {
+      dgOpen({ t: 'Recent gameplay is off', x: 'Turn it on to save what just happened. On this console it can lower game speed a little.', btns: [
+        { t: 'Turn on (1 min)', f() { dgClose(); S.replay = '1 min'; } },
+        { t: 'Captures settings', f() { dgClose(); openSet('Captures'); } },
+        { t: 'Cancel', dn: 1, f() { dgClose(); } }] });
+      return;
+    }
+    toast('Saving recent gameplay…');
+    cap('replay-save', { seconds: sec || 0 }).then(r => {
+      saved(r.ok ? 'Saved the last ' + lenName(r.result.sec || sec || CAP.replaySec) + ' to Gallery' : (r.error || 'Could not save recent gameplay'));
+      setTimeout(loadVideos, 800);
+    });
   }
   function goLive(service) {
     const start = key => cap('stream-start', { service, key }).then(r => {
       if (r.error === 'need-key') {
-        dgOpen({ t: 'Go live on ' + (service === 'twitch' ? 'Twitch' : 'YouTube'), x: 'Paste your stream key. It stays on this profile.', input: { ph: 'Stream key', pw: 1 }, btns: [
+        dgOpen({ t: 'Broadcast on ' + (service === 'twitch' ? 'Twitch' : 'YouTube'), x: 'Paste your stream key. It stays on this profile.', input: { ph: 'Stream key', pw: 1 }, btns: [
           { t: 'Go live', f() { const v = $('#dgin').value.trim(); if (v.length < 8) { dgC.err = 'That does not look like a stream key.'; dgDraw(); return; } dgClose(); start(v); } },
           { t: 'Cancel', dn: 1, f() { dgClose(); } }] });
         return;
@@ -1334,32 +1364,239 @@
     });
     start();
   }
+  const streamStop = () => cap('stream-stop').then(() => { toast('Broadcast ended'); capStatus(); });
+
+  // Recording timer in the status bar (PS5 shows the time while it records); it stops at 60:00.
+  const recEl = document.createElement('div');
+  recEl.id = 'uxrec';
+  stage.appendChild(recEl);
+  let recWarned = false;
+  function recTick() {
+    const on = CAP.record && CAP.recordSince;
+    recEl.classList.toggle('on', !!on);
+    if (!on) { recWarned = false; return; }
+    const s = Math.max(0, Math.floor((Date.now() - CAP.recordSince) / 1000));
+    recEl.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+    if (s >= CAP.recordMax - 300 && !recWarned) { recWarned = true; toast('Recording stops by itself in 5 minutes'); }
+    if (s >= CAP.recordMax + 5) capStatus().then(() => { if (!CAP.record) { saved('Recording saved to Gallery (60-minute limit)'); loadVideos(); } });
+  }
+  setInterval(() => { if (CAP.record) recTick(); }, 1000);
+
+  // The Create menu: a bar along the bottom, square tiles with slightly sharp corners.
+  document.head.insertAdjacentHTML('beforeend', '<style>' +
+    '#uxrec{position:absolute;top:44px;left:50%;transform:translateX(-50%);z-index:60;display:none;align-items:center;gap:10px;padding:6px 16px;border-radius:3px;background:rgba(10,14,20,.82);color:#fff;font-size:22px;font-variant-numeric:tabular-nums}' +
+    '#uxrec.on{display:flex}#uxrec::before{content:"";width:14px;height:14px;border-radius:50%;background:#ff4d4d}' +
+    '#cm{position:absolute;inset:0;z-index:50;display:none;flex-direction:column;justify-content:flex-end;padding:24px 72px 34px;color:#e8f1fb;background:linear-gradient(rgba(3,8,14,.5),rgba(3,8,14,.62) 45%,rgba(4,9,16,.96) 58%,rgba(4,9,16,.98))}' +
+    '#cm.on{display:flex}#cm .ch{font-size:20px;opacity:.75;margin:0 0 10px}' +
+    '#cm .cr{display:flex;gap:10px;min-height:100px;margin-bottom:20px;overflow:hidden}' +
+    '#cm .ct{flex:none;width:178px;height:100px;border-radius:3px;background:#1a2a3d center/cover no-repeat;border:2px solid #2a3d55;position:relative}' +
+    '#cm .ct b{position:absolute;right:6px;bottom:5px;font-weight:500;font-size:15px;background:rgba(0,0,0,.7);padding:1px 6px;border-radius:2px}' +
+    '#cm .ce{font-size:19px;opacity:.6;align-self:center}' +
+    '#cm .cw{display:flex;gap:16px;align-items:stretch}#cm .cg{flex:1}' +
+    '#cm .cb{flex:none;width:156px;height:156px;box-sizing:border-box;border-radius:4px;background:#15253a;border:2px solid #2a3d55;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:10px;text-align:center;font-size:18px;line-height:1.2}' +
+    '#cm .cb svg{width:44px;height:44px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}' +
+    '#cm .cb.rec svg{color:#ff5a5a}' +
+    '#cm .cs{display:flex;gap:12px;margin-top:16px;min-height:62px}' +
+    '#cm .co{flex:none;min-width:128px;height:58px;box-sizing:border-box;padding:0 20px;border-radius:3px;background:#15253a;border:2px solid #2a3d55;display:flex;align-items:center;justify-content:center;font-size:18px}' +
+    '#cm .f{border-color:#fff;background:#244263;box-shadow:0 0 0 3px rgba(114,222,240,.35)}' +
+    '#cm .cn{margin-top:14px;font-size:17px;opacity:.6}' +
+    '</style>');
+  const cm = document.createElement('div');
+  cm.id = 'cm';
+  stage.appendChild(cm);
+  const CMI = {
+    save: '<path d="M4 7h11v10H4zM15 10l5-3v10l-5-3"/><path d="M8 4h9"/>',
+    shot: '<path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+    rec: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/>',
+    live: '<path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.5 5.5a9 9 0 0 0 0 13M18.5 5.5a9 9 0 0 1 0 13"/><circle cx="12" cy="12" r="1.6"/>',
+    opt: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>'
+  };
+  let cmOn = false, cmRow = 1, cmI = 0, cmSubOf = -1, cmSubI = 0, cmGame = null;
+  const recent = () => GAL.filter(x => x.file).slice(0, 15);
+  function cmItems() {
+    return [
+      { k: 'save', t: 'Save recent gameplay', sub: () => {
+        const max = CAP.replay ? CAP.replaySec : 0;
+        const lens = [15, 30, 60, 300, 900].filter(s => s <= max);
+        return max ? lens.map(s => ({ t: 'Last ' + lenName(s), f() { cmClose(); replaySave(s); } })) : null;
+      }, f() { cmClose(); replaySave(0); } },
+      { k: 'shot', t: 'Take screenshot', f() { cmShot(); } },
+      { k: 'rec', t: CAP.record ? 'Stop recording' : 'Start new recording', cls: CAP.record ? 'rec' : '', f() { cmClose(); recToggle(); } },
+      { k: 'live', t: CAP.stream ? 'Stop broadcast' : 'Broadcast', sub: () => CAP.stream ? null : [
+        { t: 'Twitch', f() { cmClose(true); goLive('twitch'); } },
+        { t: 'YouTube', f() { cmClose(true); goLive('youtube'); } }], f() { cmClose(); streamStop(); } },
+      { gap: 1 },
+      { k: 'opt', t: 'Capture options', sub: () => [
+        { t: () => 'Screenshot: ' + (S.shotFmt === 'PNG' ? 'PNG' : 'JPG'), f() { S.shotFmt = S.shotFmt === 'PNG' ? 'JPG' : 'PNG'; cmDraw(); } },
+        { t: () => 'Microphone: ' + (S.capMic === false ? 'Off' : 'On'), f() { S.capMic = S.capMic === false; cmDraw(); } },
+        { t: () => 'Recent gameplay: ' + S.replay, f() { S.replay = REPLAY[(REPLAY.indexOf(S.replay) + 1) % REPLAY.length]; cmDraw(); } },
+        { t: 'All capture settings', f() { cmClose(true); openSet('Captures'); } }] }
+    ];
+  }
+  const tiles = () => cmItems().filter(x => !x.gap);
+  const lb2 = x => typeof x === 'function' ? x() : x;
+  function cmDraw() {
+    if (!cmOn) return;
+    const rc = recent(), ts = tiles(), sub = cmSubOf >= 0 && ts[cmSubOf] && ts[cmSubOf].sub ? ts[cmSubOf].sub() : null;
+    if (cmRow === 0 && !rc.length) cmRow = 1;
+    if (cmRow === 2 && !sub) cmRow = 1;
+    const fc = (row, i) => cmRow === row && cmI === i ? ' f' : '';
+    let h = '<div class="ch">Recently created</div><div class="cr">';
+    h += rc.length ? rc.slice(0, 8).map((x, i) => '<div class="ct' + (cmRow === 0 && cmI === i ? ' f' : '') + '" style="background-image:url(\'' +
+      (x.s != null && GSRC[x.s] ? String(GSRC[x.s]).replace(/['\\]/g, '') : '') + '\')">' + (x.t === 'vid' ? '<b>' + (x.du || 'Video') + '</b>' : '') + '</div>').join('')
+      : '<div class="ce">Your screenshots and video clips show up here.</div>';
+    h += '</div><div class="cw">';
+    let n = 0;
+    cmItems().forEach(x => {
+      if (x.gap) { h += '<div class="cg"></div>'; return; }
+      h += '<div class="cb' + (x.cls ? ' ' + x.cls : '') + fc(1, n) + '"><svg viewBox="0 0 24 24">' + CMI[x.k] + '</svg><span>' + safe(lb2(x.t)) + '</span></div>';
+      n++;
+    });
+    h += '</div><div class="cs">';
+    if (sub) h += sub.map((o, i) => '<div class="co' + (cmRow === 2 && cmSubI === i ? ' f' : '') + '">' + safe(lb2(o.t)) + '</div>').join('');
+    h += '</div><div class="cn">' + (CAP.replay ? 'Recent gameplay: last ' + lenName(CAP.replaySec) + ' kept' : 'Recent gameplay is off') +
+      ' • Share button: ' + safe(S.shareType || 'Standard') + '</div>';
+    cm.innerHTML = h;
+  }
+  function cmOpen() {
+    if (typeof qpo !== 'undefined' && qpo) qpClose();
+    cmOn = true; cmRow = 1; cmI = 0; cmSubOf = 0; cmSubI = 0;
+    cm.classList.add('on');
+    capStatus();
+    cmDraw();
+  }
+  // keepConsole: the chosen item shows a console screen (a dialog, Settings), so the game stays behind.
+  function cmClose(keepConsole) {
+    if (!cmOn) return;
+    cmOn = false;
+    cm.classList.remove('on');
+    const root = document.documentElement;
+    if (!root.classList.contains('qov') || !cmGame) return;
+    setTimeout(() => {
+      root.classList.remove('qov');
+      window.uxOverlay = false;
+      if (!keepConsole && !(typeof dgOn !== 'undefined' && dgOn)) window.uxRaise(cmGame);
+      cmGame = null;
+    }, 80);
+  }
+  // A screenshot from the menu over a game: back to the game first, then the shot of it.
+  function cmShot() {
+    const overGame = !!cmGame;
+    cmClose();
+    if (overGame) setTimeout(() => takeShot(), 700);
+    else { flash(); }
+  }
+  function cmMove(d) {
+    if (cmRow === 0) cmI = Math.max(0, Math.min(Math.min(recent().length, 8) - 1, cmI + d));
+    else if (cmRow === 1) { cmI = Math.max(0, Math.min(tiles().length - 1, cmI + d)); cmSubOf = cmI; cmSubI = 0; }
+    else { const s = tiles()[cmSubOf].sub(); cmSubI = Math.max(0, Math.min(s.length - 1, cmSubI + d)); }
+    cmDraw();
+  }
+  function cmVert(d) {
+    if (d < 0 && cmRow === 1 && recent().length) { cmRow = 0; cmI = 0; }
+    else if (d < 0 && cmRow === 2) { cmRow = 1; cmI = cmSubOf; }
+    else if (d > 0 && cmRow === 0) { cmRow = 1; cmI = 0; cmSubOf = 0; }
+    else if (d > 0 && cmRow === 1 && tiles()[cmI].sub && tiles()[cmI].sub()) { cmSubOf = cmI; cmRow = 2; cmSubI = 0; }
+    cmDraw();
+  }
+  function cmOk() {
+    if (cmRow === 0) {
+      const it = recent()[cmI];
+      cmClose(true);
+      if (it) { galOpenUI(); setTimeout(() => { const k = gList().findIndex(x => x.id === it.id); if (k >= 0) gOpenV(k); }, 450); }
+      return;
+    }
+    if (cmRow === 2) { const s = tiles()[cmSubOf].sub(); s[cmSubI].f(); return; }
+    const t = tiles()[cmI];
+    const s = t.sub && t.sub();
+    if (s) { cmSubOf = cmI; cmRow = 2; cmSubI = 0; cmDraw(); return; }
+    t.f();
+  }
+  // While the menu is open it takes the pad and keys (the design's handlers call these).
+  const _move = move, _ok = ok, _back = back, _qNav = qNav;
+  move = function (d) { if (cmOn && !dgOn) return cmMove(d); return _move.apply(this, arguments); };
+  ok = function () { if (cmOn && !dgOn) return cmOk(); return _ok.apply(this, arguments); };
+  back = function () { if (cmOn && !dgOn) { if (cmRow === 2) { cmRow = 1; cmI = cmSubOf; cmDraw(); } else cmClose(); return; } return _back.apply(this, arguments); };
+  qNav = function (dx, dy) { if (cmOn && !dgOn && dy) return cmVert(dy); return _qNav.apply(this, arguments); };
+
+  // One entry for the Share button (urax-guide over a game, the pad here in Console Mode).
+  const gameUp = cb => U.windows(list => {
+    list = Array.isArray(list) ? list : [];
+    cb(list.find(w => w.active) || list.find(w => w.full && !w.min) || list.find(w => !w.min) || null);
+  });
+  window.uxCapture = function (what, snapshot) {
+    if (what === 'shot') { if (document.hidden) takeShot(); else flash(); return; }
+    if (what === 'save') { replaySave(0); return; }
+    if (what !== 'menu') return;
+    if (cmOn) { cmClose(); return; }
+    if (snapshot === undefined) { cmOpen(); return; }
+    // Over a game: its snapshot behind the menu (as the Quick Menu does), the game back on close.
+    window.uxOverlay = true;
+    gameUp(g => {
+      if (!g) { window.uxOverlay = false; cmGame = null; cmOpen(); return; }
+      cmGame = g.app;
+      const root = document.documentElement;
+      root.style.setProperty('--qov-bg', snapshot ? 'url("' + String(snapshot).replace(/["\\]/g, '') + '")' : 'none');
+      root.classList.add('qov');
+      cmOpen();
+    });
+  };
+  const SHARE = { Standard: ['menu', 'shot', 'save'], 'Easy screenshots': ['shot', 'menu', 'save'], 'Easy video clips': ['save', 'menu', 'shot'] };
+  const shareDo = g => window.uxCapture((SHARE[S.shareType] || SHARE.Standard)[g]);
+  let shareAt = 0, shareHeld = false, shareTap = 0;
+  (function sharePoll() {
+    if (WIN) return;  // capture belongs to Console Mode, not to an app window
+    const p = (navigator.getGamepads ? [...navigator.getGamepads()] : []).find(Boolean);
+    const down = !!(p && p.buttons[8] && p.buttons[8].pressed);
+    const now = performance.now();
+    if (!document.hidden) {
+      if (down && !shareAt) {
+        if (shareTap && now - shareTap < 300) { shareTap = 0; shareHeld = true; shareDo(2); }
+        else { shareHeld = false; }
+        shareAt = now;
+      }
+      if (down && shareAt && !shareHeld && now - shareAt >= 600) { shareHeld = true; shareDo(1); }
+      if (!down && shareAt) { if (!shareHeld) shareTap = now; shareAt = 0; }
+      if (shareTap && !down && now - shareTap >= 300) { shareTap = 0; shareDo(0); }
+    } else { shareAt = 0; shareTap = 0; }
+    requestAnimationFrame(sharePoll);
+  })();
+
+  // The Quick Menu's game row keeps the capture items too.
   const appRow = QRALL.find(r => r.ap);
   if (appRow && Array.isArray(appRow.s)) {
     const shot = appRow.s.find(x => x.n === 'Screenshot');
     const keep = appRow.s.filter(x => x.n !== 'Save last 15 minutes');
     appRow.s.splice(0, appRow.s.length, ...keep.slice(0, keep.indexOf(shot) + 1),
-      { get n() { return 'Save last ' + (S.replay === 'Off' ? 'minutes (Replay off)' : S.replay); }, f() { qpClose(); replaySave(); } },
-      { get n() { return CAP.record ? 'Stop recording' : 'Start recording'; }, f() { qpClose(); recToggle(); } },
-      { get n() { return CAP.stream ? 'Stop live stream' : 'Go live on Twitch'; }, f() { qpClose(); CAP.stream ? cap('stream-stop').then(() => { toast('Live stream ended'); capStatus(); }) : goLive('twitch'); } },
-      { n: 'Go live on YouTube', f() { qpClose(); goLive('youtube'); } },
+      { get n() { return 'Save recent gameplay' + (S.replay === 'Off' ? ' (off)' : ''); }, f() { qpClose(); replaySave(0); } },
+      { get n() { return CAP.record ? 'Stop recording' : 'Start new recording'; }, f() { qpClose(); recToggle(); } },
+      { n: 'Create menu', f() { qpClose(); setTimeout(() => window.uxCapture('menu'), 120); } },
       ...keep.slice(keep.indexOf(shot) + 1));
   }
-  // Share button (PS Share/Create, Xbox Share): tap = screenshot, hold 1 s = start/stop recording.
-  let shareAt = 0;
-  (function sharePoll() {
-    if (WIN) return;  // capture belongs to Console Mode, not to an app window
-    const p = (navigator.getGamepads ? [...navigator.getGamepads()] : []).find(Boolean);
-    const down = !!(p && p.buttons[8] && p.buttons[8].pressed);
-    if (down && !shareAt) shareAt = performance.now();
-    if (!down && shareAt) {
-      const held = performance.now() - shareAt;
-      shareAt = 0;
-      if (!document.hidden) { if (held > 1000) recToggle(); else flash(); }  // flash() saves the shot
-    }
-    requestAnimationFrame(sharePoll);
-  })();
-  // Recordings and replays in the Gallery.
+
+  // Settings > Captures (PS5: Settings > Captures and Broadcasts).
+  cat('Storage and games').r = (r0 => () => r0().filter(x => x.t !== 'Replay buffer'))(cat('Storage and games').r);
+  const SHARE_TXT = { Standard: 'Press: Create menu • Hold: screenshot • Press twice: save recent gameplay',
+    'Easy screenshots': 'Press: screenshot • Hold: Create menu • Press twice: save recent gameplay',
+    'Easy video clips': 'Press: save recent gameplay • Hold: Create menu • Press twice: screenshot' };
+  SC.splice(SC.indexOf(cat('Storage and games')) + 1, 0, {
+    n: 'Captures', d: 'Share button, screenshots, recent gameplay and recordings',
+    i: '<path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+    r: () => [
+      hd('Share button'),
+      se('Shortcuts for the Share button', 'shareType', Object.keys(SHARE)),
+      inf('What it does', SHARE_TXT[S.shareType] || SHARE_TXT.Standard),
+      hd('Screenshots'),
+      se('Screenshot format', 'shotFmt', ['JPG', 'PNG']),
+      tg('Show save confirmation', 'capConfirm'),
+      hd('Video'),
+      se('Recent gameplay to keep', 'replay', REPLAY),
+      tg('Include microphone audio', 'capMic'),
+      inf('New recording', 'Up to 60 minutes'),
+      inf('Saved to', '~/Pictures/Screenshots and ~/Videos/UraxOS')]
+  });
+
+  // Recordings and recent gameplay in the Gallery.
   const seenVid = new Set();
   function loadVideos() {
     cap('videos').then(r => {
@@ -1372,8 +1609,25 @@
         GAL.push({ id: ++gseq, t: 'vid', g: v.replay ? 'Replays' : 'Recordings', m: Math.max(0, Math.round((Date.now() - v.mtime) / 60000)), s, du, mb: v.sec || 0, file: v.path });
       });
       GAL.sort((a, b) => a.m - b.m);
+      if (cmOn) cmDraw();
     });
   }
+  // Trim in the Gallery's item options: keep the end of a clip (stream copy, a new file).
+  const _gMenu = gMenuItems;
+  gMenuItems = function () {
+    const items = _gMenu.apply(this, arguments);
+    const it = gvList[gv];
+    if (!it || it.t !== 'vid' || !it.file || !(it.mb > 20)) return items;
+    const lens = [15, 30, 60, 300].filter(s => s < it.mb);
+    items.splice(Math.max(0, items.length - 2), 0, { t: 'Trim', f() {
+      gMenuClose();
+      dgOpen({ t: 'Trim', x: 'Keep the end of this clip as a new video. The original stays.', list: true, btns: [
+        ...lens.map(s => ({ t: 'Keep the last ' + lenName(s), f() { dgClose(); toast('Trimming…');
+          cap('trim', { path: it.file, keep: s }).then(r => { toast(r.ok ? 'Trimmed video saved to Gallery' : (r.error || 'Could not trim')); loadVideos(); }); } })),
+        { t: 'Cancel', dn: 1, f() { dgClose(); } }] });
+    } });
+    return items;
+  };
   setTimeout(loadVideos, 3000);
   capStatus();
 
@@ -2382,7 +2636,7 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
   const css = document.createElement('style');
   css.textContent =
     'html.qov #stage{background:#000 var(--qov-bg,none) center/cover no-repeat!important}' +
-    'html.qov #stage>*:not(#qp):not(#dg):not(#kb):not(#toast):not(#nwrap){opacity:0!important;pointer-events:none!important}' +
+    'html.qov #stage>*:not(#qp):not(#dg):not(#kb):not(#toast):not(#nwrap):not(#cm):not(#uxrec){opacity:0!important;pointer-events:none!important}' +
     'html.qov #stage::after{content:"";position:absolute;inset:0;background:rgba(0,0,0,.25);pointer-events:none;z-index:1}';
   document.head.appendChild(css);
   const root = document.documentElement;
