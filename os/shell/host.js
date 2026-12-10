@@ -1879,6 +1879,8 @@
     n: 'Developer', d: 'SSH, remote desktop, AI Full Control, Linux containers and logs',
     i: '<path d="M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/>',
     r: () => {
+      // AI status can change while Settings is closed (the owner stops an AI with Options / Esc).
+      if (!loadAi.at || Date.now() - loadAi.at > 3000) { loadAi.at = Date.now(); loadAi(); }
       if (!DEV) return [inf('Developer', 'Reading…')];
       const rows = [inf('This PC', DEV.host + (DEV.ips.length ? ' • ' + DEV.ips[0] : '')),
         tg('SSH (remote terminal)', 'sshOn'), tg('Remote desktop (RDP)', 'rdpOn'),

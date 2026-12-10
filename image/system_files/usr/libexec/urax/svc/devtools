@@ -128,6 +128,8 @@ def main():
         AI_STOP.unlink(missing_ok=True)
         out = {'ok': True, 'result': ai_status()}
     elif op == 'ai-set':
+        if r.get('on') is True:  # turning it on again also lifts an earlier stop
+            AI_STOP.unlink(missing_ok=True)
         out = ai_root('ai-enable' if r.get('on') is True else 'ai-disable')
     elif op == 'ai-new-token':
         out = ai_root('ai-new-token')
