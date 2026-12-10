@@ -962,6 +962,31 @@ def shadps4_console_defaults():
     marker.touch()
 
 
+def shadps4_speed_defaults():
+    """Frame rate on the PS4 (bug #10, 7-8 FPS in a Minecraft world), set once like the above.
+
+    Log off: shadPS4 wrote its log synchronously ("sync": true), and Minecraft's main thread logs
+      two voice calls every frame (sceVoiceSetMuteFlagAll / sceVoicePausePortAll: 195,000 lines
+      each in one session, a 30 MB file), so every frame waited on the disk.
+    RCAS off: a sharpening pass over every frame on the PS4's small GPU."""
+    path = shadps4_data() / 'config.json'
+    marker = shadps4_data() / '.urax-speed-1'
+    if marker.exists():
+        return
+    try:
+        conf = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return
+    log = conf.setdefault('Log', {})
+    log['enable'] = False
+    log['sync'] = False
+    conf.setdefault('GPU', {})['rcas_enabled'] = False
+    tmp = path.with_suffix('.urax-tmp')
+    tmp.write_text(json.dumps(conf, indent=4))
+    os.replace(tmp, path)
+    marker.touch()
+
+
 # shadPS4 keyboard hotkeys that take the player out of the game: F11 drops fullscreen (the
 # window shrinks and the shell's taskbar shows behind it, which looks like PC Mode), F3 opens
 # the emulator settings, F2 the friends list, F4/F5 remove/add a virtual user. F9 (pause) and
@@ -1023,6 +1048,7 @@ def launch_ps4(tid: str):
     for sub in ('savedata', 'trophy', 'inputs'):
         (home / sub).mkdir(parents=True, exist_ok=True)
     shadps4_console_defaults()
+    shadps4_speed_defaults()
     shadps4_session_hotkeys()
     os.chdir(PS4_APPS / tid)
     os.execvp(command[0], command)
