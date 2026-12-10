@@ -33,7 +33,8 @@ UNDO_PUBLIC = Path('/var/lib/urax/ps4-undo.json')
 BRAVE_UNITS = ('urax-brave-install.service', 'urax-first-apps.service')
 PREFIXES = ('usr/libexec/urax/', 'usr/share/uraxos/ui/', 'usr/share/icons/Urax/')
 FILES = ('usr/bin/urax-shell', 'usr/share/applications/uraxos-shell.desktop', 'usr/share/uraxos/image.env',
-         'etc/polkit-1/rules.d/49-uraxos-ps4-wifi.rules')
+         'etc/polkit-1/rules.d/49-uraxos-ps4-wifi.rules', 'usr/share/uraxos/apps.list',
+         'usr/lib/systemd/system/urax-first-apps.service')
 
 
 def managed(path):

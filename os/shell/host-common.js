@@ -33,7 +33,7 @@
       callback(list.map(app => {
         const icon = icons?.[app.id];
         const brand = BRAND[app.id];
-        if (brand) return { ...app, n: brand[0], icon: 'file:///usr/share/uraxos/apps/' + brand[1] + '.svg' };
+        if (brand) return { ...app, n: brand[0], icon: 'file:///usr/share/uraxos/ui/apps/' + brand[1] + '.svg' };
         return { ...app, icon: typeof icon === 'string' && icon.startsWith('file:///') ? icon : null };
       }));
     });
