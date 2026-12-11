@@ -145,3 +145,8 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
   100% of one Jaguar core; Game:Main ~16%. The game is GPU-command bound, so frames come slowly
   and input shows up late. Present mode is already Mailbox. Real fix: the native GPU work
   (progress-log "native GPU"); the emulator has no setting that removes this.
+- 2026-12-11 Minecraft (CUSA00265), 2-minute recording while the owner played: controller is
+  fine (USB, 250 reports/s, max gap 6.6 ms); flips ~61/s; during play `shadPS4:GpuComm` sits at
+  85-95% of one core (idle in menus: ~13%); KWin drops to 2-5% while playing, so compositing is
+  not the cause. Same bottleneck as Rayman: GPU command translation on one Jaguar core queues
+  frames, which is the delay the owner feels. Fix path: native GPU (PM4 to the real Liverpool).
