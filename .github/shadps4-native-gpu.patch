@@ -252,12 +252,40 @@ index f96ff944..b02b46a6 100644
              if (rasterizer) {
                  rasterizer->RegisterMemory(vaddr + (cursor - phys_addr), entry_end - cursor);
              }
+diff --git a/src/core/libraries/gnmdriver/gnmdriver.cpp b/src/core/libraries/gnmdriver/gnmdriver.cpp
+index ee0dfe80..08d8393d 100644
+--- a/src/core/libraries/gnmdriver/gnmdriver.cpp
++++ b/src/core/libraries/gnmdriver/gnmdriver.cpp
+@@ -21,6 +21,8 @@
+ #include "core/libraries/kernel/process.h"
+ #include "core/libraries/libs.h"
+ #include "core/libraries/videoout/video_out.h"
++#include <cstdlib>
++#include "core/native_gpu.h"
+ #include "core/platform.h"
+ #include "video_core/amdgpu/liverpool.h"
+ #include "video_core/amdgpu/pm4_cmds.h"
+@@ -2338,6 +2340,14 @@ static inline s32 PerformSubmit(u32 count, const u32* dcb_gpu_addrs[], u32* dcb_
+         const auto* ccb = ccb_gpu_addrs ? ccb_gpu_addrs[cbpair] : nullptr;
+         const auto ccb_size_in_bytes = ccb_sizes_in_bytes ? ccb_sizes_in_bytes[cbpair] : 0;
+ 
++        static const bool analyze = [] {
++            const char* e = std::getenv("URAX_NATIVE_GPU_ANALYZE");
++            return e && e[0] == '1';
++        }();
++        if (analyze) {
++            NativeGpu::AnalyzeSubmit(dcb_gpu_addrs[cbpair], dcb_sizes_in_bytes[cbpair], ccb,
++                                     ccb_size_in_bytes);
++        }
+         const auto dcb_size_dw = dcb_sizes_in_bytes[cbpair] >> 2;
+         const auto ccb_size_dw = ccb_size_in_bytes >> 2;
+ 
 diff --git a/src/core/native_gpu.cpp b/src/core/native_gpu.cpp
 new file mode 100644
-index 00000000..db8c16f0
+index 00000000..50b2b324
 --- /dev/null
 +++ b/src/core/native_gpu.cpp
-@@ -0,0 +1,504 @@
+@@ -0,0 +1,722 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// UraxOS: run PS4 GPU work on the PS4's own GPU (Liverpool) through amdgpu, on a real PS4.
 +// libdrm_amdgpu is loaded at run time: without it (any other PC) this file does nothing.
@@ -273,6 +301,7 @@ index 00000000..db8c16f0
 +#include <cstring>
 +#include <map>
 +#include <mutex>
++#include <string>
 +#include <vector>
 +#include <dlfcn.h>
 +#include <fcntl.h>
@@ -736,6 +765,222 @@ index 00000000..db8c16f0
 +    }
 +}
 +
++
++// ---- Step 2b: dry-run analysis of the guest's command buffers (never submits anything) ----
++namespace {
++struct Analysis {
++    std::mutex mutex;
++    u64 submits = 0, reports = 0, packets = 0, type0 = 0, bad = 0;
++    std::map<u32, u64> ops;                       // type-3 opcode -> count
++    u64 reg_count[4]{};                           // config, context, sh, uconfig
++    u32 reg_min[4]{~0u, ~0u, ~0u, ~0u}, reg_max[4]{};
++    u64 addr_mirrored = 0, addr_unmirrored = 0, addr_high = 0;
++    std::vector<std::pair<u64, u32>> unmirrored;  // (va, opcode) examples
++    u64 gds = 0, eop_irq = 0, wait_reg = 0, ib_depth_cut = 0;
++} an;
++
++bool IsMirroredLocked(u64 va, u64 size) {
++    auto it = mirrors.upper_bound(va);
++    if (it == mirrors.begin()) {
++        return false;
++    }
++    --it;
++    const Mirror& m = it->second;
++    for (size_t i = 0; i < m.addrs.size(); ++i) {
++        if (va >= m.addrs[i] && va + size <= m.addrs[i] + m.spans[i].second) {
++            return true;
++        }
++    }
++    return false;
++}
++
++void NoteAddr(u64 va, u64 size, u32 op) {
++    if (va == 0) {
++        return;
++    }
++    if (va + size > GpuVaLimit) {
++        ++an.addr_high;
++    } else {
++        bool in;
++        {
++            std::scoped_lock lk{mutex};
++            in = IsMirroredLocked(va, size);
++        }
++        if (in) {
++            ++an.addr_mirrored;
++            return;
++        }
++        ++an.addr_unmirrored;
++    }
++    if (an.unmirrored.size() < 8 &&
++        std::none_of(an.unmirrored.begin(), an.unmirrored.end(),
++                     [&](const auto& e) { return e.first == va; })) {
++        an.unmirrored.emplace_back(va, op);
++    }
++}
++
++void Walk(const u32* p, u64 dw, int depth) {
++    if (!p || dw == 0) {
++        return;
++    }
++    if (depth > 4) {
++        ++an.ib_depth_cut;
++        return;
++    }
++    u64 i = 0;
++    while (i < dw) {
++        const u32 h = p[i];
++        const u32 type = h >> 30;
++        ++an.packets;
++        if (type == 2) {
++            ++i;
++            continue;
++        }
++        const u64 len = ((h >> 16) & 0x3FFF) + 2;
++        if (i + len > dw) {
++            ++an.bad;
++            return;
++        }
++        const u32* d = p + i; // d[0] header, d[1..] body
++        if (type == 0) {
++            ++an.type0;
++        } else if (type == 3) {
++            const u32 op = (h >> 8) & 0xFF;
++            ++an.ops[op];
++            const auto lo_hi = [&](u32 lo, u32 hi16) { return u64(lo) | (u64(hi16 & 0xFFFF) << 32); };
++            switch (op) {
++            case 0x3F: // INDIRECT_BUFFER
++            case 0x33: { // INDIRECT_BUFFER_CONST
++                const u64 va = lo_hi(d[1] & ~3u, d[2]);
++                const u64 ib_dw = d[3] & 0xFFFFF;
++                NoteAddr(va, ib_dw * 4, op);
++                if (va && ib_dw && ib_dw < (1u << 20)) {
++                    Walk(reinterpret_cast<const u32*>(va), ib_dw, depth + 1);
++                }
++                break;
++            }
++            case 0x37: // WRITE_DATA
++                if (((d[1] >> 8) & 0xF) == 5 || ((d[1] >> 8) & 0xF) == 2) {
++                    NoteAddr(lo_hi(d[2], d[3]), (len - 4) * 4, op);
++                }
++                break;
++            case 0x47: // EVENT_WRITE_EOP
++                if ((d[3] >> 24) & 3) {
++                    ++an.eop_irq;
++                }
++                if ((d[3] >> 29) & 7) {
++                    NoteAddr(lo_hi(d[2], d[3]), 8, op);
++                }
++                break;
++            case 0x48: { // EVENT_WRITE_EOS
++                const u32 cmd = (d[3] >> 29) & 7;
++                if (cmd == 1) {
++                    ++an.gds;
++                }
++                NoteAddr(lo_hi(d[2], d[3]), 4, op);
++                break;
++            }
++            case 0x3C: // WAIT_REG_MEM
++                if ((d[1] >> 4) & 1) {
++                    NoteAddr(lo_hi(d[2] & ~3u, d[3]), 4, op);
++                } else {
++                    ++an.wait_reg;
++                }
++                break;
++            case 0x50: { // DMA_DATA
++                const u32 src_sel = (d[1] >> 29) & 3, dst_sel = (d[1] >> 20) & 3;
++                const u32 bytes = d[6] & 0x1FFFFF;
++                if (src_sel == 1 || dst_sel == 1) {
++                    ++an.gds;
++                }
++                if (src_sel == 0) {
++                    NoteAddr(lo_hi(d[2], d[3]), bytes, op);
++                }
++                if (dst_sel == 0) {
++                    NoteAddr(lo_hi(d[4], d[5]), bytes, op);
++                }
++                break;
++            }
++            case 0x26: // INDEX_BASE
++                NoteAddr(lo_hi(d[1] & ~1u, d[2]), 2, op);
++                break;
++            case 0x27: // DRAW_INDEX_2
++                NoteAddr(lo_hi(d[2] & ~1u, d[3]), d[1] * 2, op);
++                break;
++            case 0x1D: // ATOMIC_GDS
++                ++an.gds;
++                break;
++            case 0x68: case 0x69: case 0x76: case 0x79: { // SET_*_REG
++                const int k = op == 0x68 ? 0 : op == 0x69 ? 1 : op == 0x76 ? 2 : 3;
++                const u32 reg = d[1] & 0xFFFF, n = u32(len - 2);
++                ++an.reg_count[k];
++                an.reg_min[k] = std::min(an.reg_min[k], reg);
++                an.reg_max[k] = std::max(an.reg_max[k], reg + n - 1);
++                if (k == 2) { // shader program addresses: SPI_SHADER_PGM_LO_{PS,VS,GS,ES,HS,LS}, COMPUTE_PGM_LO
++                    for (u32 j = 0; j < n; ++j) {
++                        const u32 r = reg + j;
++                        if (r == 0x8 || r == 0x48 || r == 0x88 || r == 0xC8 || r == 0x108 ||
++                            r == 0x148 || r == 0x20C) {
++                            const u64 hi = j + 1 < n ? (d[3 + j] & 0xFF) : 0;
++                            NoteAddr((u64(d[2 + j]) << 8) | (hi << 40), 256, op);
++                        }
++                    }
++                }
++                break;
++            }
++            default:
++                break;
++            }
++        } else {
++            ++an.bad;
++            return;
++        }
++        i += len;
++    }
++}
++
++void ReportLocked() {
++    std::vector<std::pair<u64, u32>> top;
++    for (const auto& [op, n] : an.ops) {
++        top.emplace_back(n, op);
++    }
++    std::sort(top.rbegin(), top.rend());
++    std::string ops;
++    for (size_t i = 0; i < top.size() && i < 25; ++i) {
++        ops += fmt::format(" {:02x}:{}", top[i].second, top[i].first);
++    }
++    std::string ex;
++    for (const auto& [va, op] : an.unmirrored) {
++        ex += fmt::format(" {:#x}(op {:02x})", va, op);
++    }
++    LOG_INFO(Render,
++             "NativeGpu analyze: submits {} packets {} type0 {} bad {} | ops{} | regs cfg {}[{:#x}-{:#x}] "
++             "ctx {}[{:#x}-{:#x}] sh {}[{:#x}-{:#x}] ucfg {}[{:#x}-{:#x}] | addr mirrored {} "
++             "unmirrored {} above-limit {} | gds {} eop-irq {} wait-reg {} depth-cut {} | not mirrored:{}",
++             an.submits, an.packets, an.type0, an.bad, ops, an.reg_count[0], an.reg_min[0],
++             an.reg_max[0], an.reg_count[1], an.reg_min[1], an.reg_max[1], an.reg_count[2],
++             an.reg_min[2], an.reg_max[2], an.reg_count[3], an.reg_min[3], an.reg_max[3],
++             an.addr_mirrored, an.addr_unmirrored, an.addr_high, an.gds, an.eop_irq, an.wait_reg,
++             an.ib_depth_cut, ex);
++}
++} // namespace
++
++void AnalyzeSubmit(const u32* dcb, u32 dcb_bytes, const u32* ccb, u32 ccb_bytes) {
++    if (!Enabled()) {
++        return;
++    }
++    std::scoped_lock lk{an.mutex};
++    if (an.reports >= 5) {
++        return;
++    }
++    Walk(dcb, dcb_bytes / 4, 0);
++    Walk(ccb, ccb_bytes / 4, 0);
++    if (++an.submits % 600 == 0) {
++        ++an.reports;
++        ReportLocked();
++    }
++}
++
 +} // namespace NativeGpu
 +
 +#else
@@ -747,6 +992,7 @@ index 00000000..db8c16f0
 +bool SelfTestWriteData() {
 +    return false;
 +}
++void AnalyzeSubmit(const u32*, u32, const u32*, u32) {}
 +bool IsGpuChunk(u64) {
 +    return false;
 +}
@@ -764,10 +1010,10 @@ index 00000000..db8c16f0
 +#endif
 diff --git a/src/core/native_gpu.h b/src/core/native_gpu.h
 new file mode 100644
-index 00000000..620b2fc5
+index 00000000..a2f46480
 --- /dev/null
 +++ b/src/core/native_gpu.h
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,46 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// UraxOS: run PS4 GPU work on the PS4's own GPU (Liverpool) through amdgpu, on a real PS4.
 +#pragma once
@@ -784,6 +1030,10 @@ index 00000000..620b2fc5
 +bool Enabled();
 +
 +bool SelfTestWriteData();
++
++// Step 2b (URAX_NATIVE_GPU_ANALYZE=1): walk a submitted DCB/CCB without sending anything to the
++// GPU; logs opcode counts, register ranges and how many GPU addresses the GTT mirror covers.
++void AnalyzeSubmit(const u32* dcb, u32 dcb_bytes, const u32* ccb, u32 ccb_bytes);
 +
 +// Direct memory stays on the emulator's normal memfd backing; only the 2 MB chunks the GPU can
 +// reach (a guest mapping with GPU read/write) move to GTT (2026-12-11: Minecraft maps 4.6 GB of
