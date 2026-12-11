@@ -164,3 +164,8 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
   and svc/notify counted every video input stream as a camera. The recorder also stalls at the
   portal's Start step (log ends there, 0% CPU), so the replay never records. Label fixed in
   svc/notify (portal/KWin streams skipped); the portal stall is still open.
+60. **Controller dead while an AI checks the device** (owner, 2026-12-11). Not a pad fault:
+  urax-ai counts every `shell` call as control, grabs all pads (EVIOCGRAB) and releases them 20 s
+  after the last call, so back-to-back AI checks kept the owner's controller held. Also, while
+  diagnosing, urax-padmap was killed and had to be started again by hand. Idea: let read-only
+  shell checks (no writes) not count as control, or release the pads between calls.
