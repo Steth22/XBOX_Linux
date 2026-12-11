@@ -1,0 +1,295 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index d611ca61..102c589d 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -667,6 +667,8 @@ set(FIBER_LIB src/core/libraries/fiber/fiber_context.cpp
+               src/core/libraries/fiber/fiber.cpp
+               src/core/libraries/fiber/fiber.h
+               src/core/libraries/fiber/fiber_error.h
++              src/core/libraries/ult/ult.cpp
++              src/core/libraries/ult/ult.h
+ )
+ 
+ set(VDEC_LIB src/core/libraries/videodec/video_utils.cpp
+diff --git a/src/common/logging/classes.cpp b/src/common/logging/classes.cpp
+index 8ecfcf83..e546dab3 100644
+--- a/src/common/logging/classes.cpp
++++ b/src/common/logging/classes.cpp
+@@ -163,6 +163,8 @@ std::string_view NameOf(Class log_class) {
+         return "Lib.SharePlay";
+     case Class::Lib_Fiber:
+         return "Lib.Fiber";
++    case Class::Lib_Ult:
++        return "Lib.Ult";
+     case Class::Lib_Vdec2:
+         return "Lib.Vdec2";
+     case Class::Lib_Vdecsw:
+diff --git a/src/common/logging/classes.h b/src/common/logging/classes.h
+index 8c1fa8df..762b67b2 100644
+--- a/src/common/logging/classes.h
++++ b/src/common/logging/classes.h
+@@ -90,6 +90,7 @@ enum class Class {
+     Lib_Remoteplay,           ///< The LibSceRemotePlay implementation
+     Lib_SharePlay,            ///< The LibSceSharePlay implemenation
+     Lib_Fiber,                ///< The LibSceFiber implementation.
++    Lib_Ult,                  ///< The LibSceUlt implementation.
+     Lib_Vdec2,                ///< The LibSceVideodec2 implementation.
+     Lib_Vdecsw,               ///< The LibSceVdecsw implementation.
+     Lib_Videodec,             ///< The LibSceVideodec implementation.
+diff --git a/src/core/libraries/libs.cpp b/src/core/libraries/libs.cpp
+index 4096517c..ecbb6030 100644
+--- a/src/core/libraries/libs.cpp
++++ b/src/core/libraries/libs.cpp
+@@ -19,6 +19,7 @@
+ #include "core/libraries/content_export/content_export.h"
+ #include "core/libraries/disc_map/disc_map.h"
+ #include "core/libraries/fiber/fiber.h"
++#include "core/libraries/ult/ult.h"
+ #include "core/libraries/font/font.h"
+ #include "core/libraries/font/fontft.h"
+ #include "core/libraries/game_custom_data_dialog/game_custom_data_dialog.h"
+@@ -205,7 +206,7 @@ static constexpr HleSysModule HLE_LIBRARIES[] = {
+ 
+ static constexpr HleSysModule ALLOWED_LLE_MODULES[] = {
+     {"libSceNgs2.sprx", &Libraries::Ngs2::RegisterLib},
+-    {"libSceUlt.sprx", nullptr},
++    {"libSceUlt.sprx", &Libraries::Ult::RegisterLib},
+     {"libSceAvPlayer.sprx", &Libraries::AvPlayer::RegisterLib},
+     {"libSceAvPlayerStreaming.sprx", nullptr},
+     {"libSceRtc.sprx", &Libraries::Rtc::RegisterLib},
+diff --git a/src/core/libraries/ult/ult.cpp b/src/core/libraries/ult/ult.cpp
+new file mode 100644
+index 00000000..996c9bef
+--- /dev/null
++++ b/src/core/libraries/ult/ult.cpp
+@@ -0,0 +1,206 @@
++// SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++// libSceUlt without the firmware module. Every Ult call used to fall into the generic stub,
++// which returns 0 without doing anything: sceUltMutexLock then locks nothing, and games whose
++// worker threads share data through Ult mutexes race and corrupt memory (Rayman Legends,
++// CUSA00031: ~31,000 lock/unlock pairs per minute from two worker threads, then an access
++// violation when the main menu loads).
++//
++// Implemented: library init, waiting queue resource pools (bookkeeping only) and mutexes with
++// real mutual exclusion. Other Ult objects (semaphores, condition variables, reader-writer locks,
++// queues, user-level threads) still go to the generic stub; add them here when a game needs them.
++
++#include "core/libraries/ult/ult.h"
++
++#include <condition_variable>
++#include <memory>
++#include <mutex>
++#include <thread>
++#include <unordered_map>
++
++#include "common/logging/log.h"
++#include "core/libraries/libs.h"
++
++namespace Libraries::Ult {
++
++constexpr s32 ORBIS_OK = 0;
++// Error values follow the 0x8081xxxx Ult range; exact codes are a guess (no public source).
++constexpr s32 ORBIS_ULT_ERROR_NULL = 0x80810001;
++constexpr s32 ORBIS_ULT_ERROR_BUSY = 0x8081000A;
++constexpr s32 ORBIS_ULT_ERROR_PERMISSION = 0x80810009;
++
++namespace {
++
++// A lock any thread may release (the PS4 does not tie an unlock to the locking thread, while
++// std::mutex makes that undefined) and that the owner may take again without deadlocking.
++struct Mutex {
++    std::mutex m;
++    std::condition_variable cv;
++    std::thread::id owner{};
++    u32 count = 0;
++
++    void Lock() {
++        std::unique_lock lk{m};
++        const auto me = std::this_thread::get_id();
++        if (count && owner == me) {
++            ++count;
++            return;
++        }
++        cv.wait(lk, [this] { return count == 0; });
++        owner = me;
++        count = 1;
++    }
++    bool TryLock() {
++        std::scoped_lock lk{m};
++        const auto me = std::this_thread::get_id();
++        if (count && owner != me) {
++            return false;
++        }
++        owner = me;
++        ++count;
++        return true;
++    }
++    bool Unlock() {
++        {
++            std::scoped_lock lk{m};
++            if (count == 0) {
++                return false;
++            }
++            if (--count) {
++                return true;
++            }
++            owner = {};
++        }
++        cv.notify_one();
++        return true;
++    }
++};
++
++// Guest object address -> host state. The table lock is held only for the lookup, never while
++// a thread waits on a guest lock.
++template <typename T>
++class Table {
++public:
++    T& Get(const void* guest) {
++        std::scoped_lock lk{lock};
++        auto& slot = objects[guest];
++        if (!slot) {
++            slot = std::make_unique<T>();
++        }
++        return *slot;
++    }
++    void Remove(const void* guest) {
++        std::scoped_lock lk{lock};
++        objects.erase(guest);
++    }
++
++private:
++    std::mutex lock;
++    std::unordered_map<const void*, std::unique_ptr<T>> objects;
++};
++
++Table<Mutex>& Mutexes() {
++    static Table<Mutex> table;
++    return table;
++}
++
++} // namespace
++
++s32 PS4_SYSV_ABI sceUltInitialize() {
++    LOG_INFO(Lib_Ult, "called");
++    return ORBIS_OK;
++}
++
++s32 PS4_SYSV_ABI sceUltFinalize() {
++    LOG_INFO(Lib_Ult, "called");
++    return ORBIS_OK;
++}
++
++// The firmware sizes the pool's work area by the number of threads and sync objects that may
++// wait on it. Ours keeps no state there; a modest, non-zero size keeps callers' checks happy.
++u64 PS4_SYSV_ABI sceUltWaitingQueueResourcePoolGetWorkAreaSize(u32 num_threads,
++                                                               u32 num_sync_objects) {
++    const u64 size = (u64{num_threads} + num_sync_objects) * 64;
++    return (size + 15) & ~u64{15};
++}
++
++s32 PS4_SYSV_ABI _sceUltWaitingQueueResourcePoolOptParamInitialize(void* param) {
++    return param ? ORBIS_OK : ORBIS_ULT_ERROR_NULL;
++}
++
++s32 PS4_SYSV_ABI _sceUltWaitingQueueResourcePoolCreate(void* pool, const char* name,
++                                                       u32 num_threads, u32 num_sync_objects,
++                                                       void* work_area, const void* param) {
++    LOG_INFO(Lib_Ult, "pool {} name {} threads {} sync objects {}", fmt::ptr(pool),
++             name ? name : "", num_threads, num_sync_objects);
++    return pool ? ORBIS_OK : ORBIS_ULT_ERROR_NULL;
++}
++
++s32 PS4_SYSV_ABI sceUltWaitingQueueResourcePoolDestroy(void* pool) {
++    return pool ? ORBIS_OK : ORBIS_ULT_ERROR_NULL;
++}
++
++s32 PS4_SYSV_ABI _sceUltMutexOptParamInitialize(void* param) {
++    return param ? ORBIS_OK : ORBIS_ULT_ERROR_NULL;
++}
++
++s32 PS4_SYSV_ABI _sceUltMutexCreate(void* mutex, const char* name, void* pool,
++                                    const void* param) {
++    if (!mutex) {
++        return ORBIS_ULT_ERROR_NULL;
++    }
++    LOG_INFO(Lib_Ult, "mutex {} name {}", fmt::ptr(mutex), name ? name : "");
++    Mutexes().Remove(mutex);  // a re-created object starts unlocked
++    Mutexes().Get(mutex);
++    return ORBIS_OK;
++}
++
++s32 PS4_SYSV_ABI sceUltMutexDestroy(void* mutex) {
++    if (!mutex) {
++        return ORBIS_ULT_ERROR_NULL;
++    }
++    LOG_INFO(Lib_Ult, "mutex {}", fmt::ptr(mutex));
++    Mutexes().Remove(mutex);
++    return ORBIS_OK;
++}
++
++s32 PS4_SYSV_ABI sceUltMutexLock(void* mutex) {
++    if (!mutex) {
++        return ORBIS_ULT_ERROR_NULL;
++    }
++    Mutexes().Get(mutex).Lock();
++    return ORBIS_OK;
++}
++
++s32 PS4_SYSV_ABI sceUltMutexTryLock(void* mutex) {
++    if (!mutex) {
++        return ORBIS_ULT_ERROR_NULL;
++    }
++    return Mutexes().Get(mutex).TryLock() ? ORBIS_OK : ORBIS_ULT_ERROR_BUSY;
++}
++
++s32 PS4_SYSV_ABI sceUltMutexUnlock(void* mutex) {
++    if (!mutex) {
++        return ORBIS_ULT_ERROR_NULL;
++    }
++    return Mutexes().Get(mutex).Unlock() ? ORBIS_OK : ORBIS_ULT_ERROR_PERMISSION;
++}
++
++void RegisterLib(HleModuleDefinition& module) {
++    auto& lib = module.AddLibrary("libSceUlt", 1, "libSceUlt");
++    lib.Export<&sceUltInitialize>("hZIg1EWGsHM");
++    lib.Export<&sceUltFinalize>("d-kSG2fLrvI");
++    lib.Export<&sceUltWaitingQueueResourcePoolGetWorkAreaSize>("WIWV1Qd7PFU");
++    lib.Export<&_sceUltWaitingQueueResourcePoolOptParamInitialize>("LuLTRt0rfTw");
++    lib.Export<&_sceUltWaitingQueueResourcePoolCreate>("YiHujOG9vXY");
++    lib.Export<&sceUltWaitingQueueResourcePoolDestroy>("or55417wcDk");
++    lib.Export<&_sceUltMutexOptParamInitialize>("1+8t9aHLiz8");
++    lib.Export<&_sceUltMutexCreate>("mmt8Sa6tL6c");
++    lib.Export<&sceUltMutexDestroy>("jW+HnafeS3Y");
++    lib.Export<&sceUltMutexLock>("8hEGkR1pfr8");
++    lib.Export<&sceUltMutexTryLock>("jOsUG0BJI-Y");
++    lib.Export<&sceUltMutexUnlock>("h0XebKiMBtk");
++}
++
++} // namespace Libraries::Ult
+diff --git a/src/core/libraries/ult/ult.h b/src/core/libraries/ult/ult.h
+new file mode 100644
+index 00000000..30229e77
+--- /dev/null
++++ b/src/core/libraries/ult/ult.h
+@@ -0,0 +1,18 @@
++// SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++#pragma once
++
++#include "common/types.h"
++
++namespace Libraries {
++struct HleModuleDefinition;
++}
++
++namespace Libraries::Ult {
++
++// HLE of libSceUlt's synchronisation objects. The guest's objects are opaque to us: their host
++// state lives in side tables keyed by the guest object address.
++void RegisterLib(HleModuleDefinition& module);
++
++} // namespace Libraries::Ult
