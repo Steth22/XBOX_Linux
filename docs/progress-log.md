@@ -433,3 +433,8 @@ bundle, last release pack, pack tools).
   - Next options: report less direct memory to the game; back only GPU mappings
     (VmEntry::IsGpuMapping) or only ranges the command stream references; or drop passthrough
     and spread shadPS4's command processing over more cores (target 30 FPS).
+- Step 1b on the PS4 (2026-12-11, shadPS4 run 48785331595): direct memory stays on the memfd and
+  only chunks a GPU mapping touches move to GTT (copy, remap every view, punch the memfd pages).
+  Minecraft ran the full 180 s test: GTT used 975 MB (was 4.6 GB needed), MemAvailable steady at
+  ~2.5 GB, no watchdog kill, unit result success. Picture not checked yet (screenshot bug #53):
+  owner to confirm the game looked normal. Next: step 2, native submit of one frame.
