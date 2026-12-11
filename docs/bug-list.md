@@ -106,3 +106,14 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
     in 10 min, MemAvailable 3.0 -> 4.4 GB after the animation fixes.
   - Still to check: the page restart while a game is in front (no focus steal, the game keeps
     running), and the screen right after a guard restart.
+
+## 52. Rayman Legends (CUSA00031) crashes when its main menu loads (OPEN)
+- Reproduced 2026-12-11 without input: ~70 s after start, right after the intro video stops:
+  "(Game:Main) signals.cpp SignalHandler: Unreachable code!" (unhandled guest access violation).
+- Cause (likely): no firmware modules, and shadPS4 had no HLE for libSceUlt, so every Ult call
+  hit the generic stub. The game takes ~31,500 sceUltMutexLock/Unlock pairs per run from two
+  worker threads; the stub locks nothing, the threads race and corrupt memory. The game is rated
+  Playable upstream with the real firmware libSceUlt.sprx (which we do not use).
+- Fix in progress: `.github/shadps4-ult.patch` (HLE Ult mutexes + waiting queue pools, real
+  mutual exclusion keyed by guest object address), built by `shadps4-jaguar.yml`. The native GPU
+  patch is now applied only on the `urax/native-gpu` branch.
