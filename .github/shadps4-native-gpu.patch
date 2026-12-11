@@ -282,10 +282,10 @@ index ee0dfe80..08d8393d 100644
  
 diff --git a/src/core/native_gpu.cpp b/src/core/native_gpu.cpp
 new file mode 100644
-index 00000000..62ca28ae
+index 00000000..bf30f128
 --- /dev/null
 +++ b/src/core/native_gpu.cpp
-@@ -0,0 +1,880 @@
+@@ -0,0 +1,890 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// UraxOS: run PS4 GPU work on the PS4's own GPU (Liverpool) through amdgpu, on a real PS4.
 +// libdrm_amdgpu is loaded at run time: without it (any other PC) this file does nothing.
@@ -1097,9 +1097,19 @@ index 00000000..62ca28ae
 +            }
 +            break;
 +        }
-+        case 0x68: // SET_CONFIG_REG: the kernel owns config registers
++        case 0x68: { // SET_CONFIG_REG: the kernel owns config registers...
++            // ...but an offset past 0x8000 lands in the context range (0x2000 + 0x8102 =
++            // 0xA102, VGT_INDX_OFFSET: Minecraft writes it this way every submit). The CP adds
++            // the same way, so the same write as a SET_CONTEXT_REG is exact.
++            const u32 abs = 0x2000 + (d[1] & 0xFFFF);
++            if (abs >= 0xA000 && abs + (len - 2) <= 0xB000) {
++                out[i] = (h & ~(0xFFu << 8)) | (0x69u << 8);
++                out[i + 1] = (d[1] & ~0xFFFFu) | (abs - 0xA000);
++                break;
++            }
 +            why = fmt::format("config reg {:#x}", d[1] & 0xFFFF);
 +            return false;
++        }
 +        default:
 +            break;
 +        }
