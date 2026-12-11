@@ -169,3 +169,8 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
   after the last call, so back-to-back AI checks kept the owner's controller held. Also, while
   diagnosing, urax-padmap was killed and had to be started again by hand. Idea: let read-only
   shell checks (no writes) not count as control, or release the pads between calls.
+61. **Owner's controller stayed held after AI checks ended** (owner, 2026-12-11). The orange AI
+  frame stayed for minutes with no AI calls; restarting urax-ai and Options did not free the pad.
+  It came back only after the owner used the touchpad (mouse) to pick Restart, which did not
+  actually restart anything. To check: urax-ai idle release (IDLE_AFTER) after a pad replug
+  (stale grabbed fds?), and what the Restart item ran.
