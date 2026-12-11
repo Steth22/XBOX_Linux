@@ -282,7 +282,7 @@ index ee0dfe80..08d8393d 100644
  
 diff --git a/src/core/native_gpu.cpp b/src/core/native_gpu.cpp
 new file mode 100644
-index 00000000..6214faac
+index 00000000..62ca28ae
 --- /dev/null
 +++ b/src/core/native_gpu.cpp
 @@ -0,0 +1,880 @@
@@ -783,6 +783,15 @@ index 00000000..6214faac
 +    u32 cur_dma[7]{};
 +    u64 gds = 0, eop_irq = 0, wait_reg = 0, ib_depth_cut = 0;
 +} an;
++struct HostOp {
++    bool wait;      // true: wait on the CPU before the IB; false: write after its fence
++    u64 addr;
++    u32 value, mask, func;
++};
++struct SanStats {
++    u64 frames = 0, clean = 0, nopped_dma = 0, host_waits = 0, host_writes = 0;
++    std::map<std::string, u64> rejects;
++} san;
 +
 +bool IsMirroredLocked(u64 va, u64 size) {
 +    auto it = mirrors.upper_bound(va);
@@ -1000,15 +1009,6 @@ index 00000000..6214faac
 +
 +// ---- Step 2c: sanitize a flat DCB for native submission (dry run: built and counted only) ----
 +namespace {
-+struct HostOp {
-+    bool wait;      // true: wait on the CPU before the IB; false: write after its fence
-+    u64 addr;
-+    u32 value, mask, func;
-+};
-+struct SanStats {
-+    u64 frames = 0, clean = 0, nopped_dma = 0, host_waits = 0, host_writes = 0;
-+    std::map<std::string, u64> rejects;
-+} san;
 +
 +// Rewrites the DCB in `out`; false (and a reason) if it cannot run natively as is.
 +bool SanitizeDcb(const u32* p, u64 dw, std::vector<u32>& out, std::vector<HostOp>& ops,
