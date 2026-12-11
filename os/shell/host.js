@@ -31,12 +31,13 @@
       // The Quick Menu over a game (qpOverlay below): the game stays where it is.
       if (document.hidden || window.uxOverlay) return;
       windowTimer = setTimeout(() => {
-        if (document.hidden || window.uxOverlay || Date.now() < handoffUntil) return;
+        // The PS button sets uxOverlay just before the window shows; wait for it a little.
+        if (document.hidden || window.uxOverlay || Date.now() < handoffUntil || Date.now() - (window.uxOverlayAt || 0) < 1500) return;
         U.windows(windows => {
           if (document.hidden || window.uxOverlay || Date.now() < handoffUntil || !Array.isArray(windows)) return;
           windows.filter(w => w.canMin && !w.min).forEach(w => U.winMinimize(w.id));
         });
-      }, Math.max(90, handoffUntil - Date.now() + 20));
+      }, Math.max(300, handoffUntil - Date.now() + 20));
     };
     for (const action of ['launch', 'pcMode']) {
       const forward = U[action];
@@ -2706,12 +2707,13 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
     if (document.hidden && performance.now() - (window.uxResumedAt || -1e9) < 5000) U.consoleMode();
     return r;
   };
-  window.qpOverlay = function (snapshot) {
+  window.qpOverlay = function (snapshot, homeIfNone) {
     window.uxOverlay = true;  // set at once: the console's window tidy-up must not minimize the game
     U.windows(list => {
-      list = Array.isArray(list) ? list : [];
+      list = (Array.isArray(list) ? list : []).filter(w => !/^uraxos/i.test(w.app || ''));
       const g = list.find(w => w.active) || list.find(w => w.full && !w.min) || list.find(w => !w.min);
-      if (!g) { window.uxOverlay = false; qpOpen(); return; }  // nothing running: the plain Quick Menu over Home
+      // Nothing running: a short press shows Home, a held one the plain Quick Menu over Home.
+      if (!g) { window.uxOverlay = false; if (!homeIfNone) qpOpen(); return; }
       gameWin = g.app;
       root.style.setProperty('--qov-bg', snapshot ? 'url("' + String(snapshot).replace(/["\\]/g, '') + '")' : 'none');
       root.classList.add('qov');
@@ -3004,6 +3006,17 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
       f() { if (mode && mode.kind === 'out') { pick('out', mode.i); return; } mode = { kind: 'out', i: Math.max(0, A.outputs.findIndex(x => x.default)) }; qsDraw(); load(); } },
     { cls: 'uxa', html: () => '<span class="uxl">Audio Input</span><span class="uxv">' + esc(curName(A.inputs)) + ' ▾</span>' + ddHtml('in'),
       f() { if (mode && mode.kind === 'in') { pick('in', mode.i); return; } mode = { kind: 'in', i: Math.max(0, A.inputs.findIndex(x => x.default)) }; qsDraw(); load(); } }];
+  // Over a game the PS button no longer goes Home, so the Quick Menu has a Home row.
+  const rootEl = document.documentElement;
+  QRALL.splice(0, 0, { t: 'Home', act: 1, p: '<path d="M4 11l8-7 8 7M6 10v9h12v-9"/>',
+    hide: () => !rootEl.classList.contains('qov'),
+    f() {
+      rootEl.classList.remove('qov');
+      window.uxOverlay = false;
+      window.uxOverlayAt = 0;
+      qpClose();
+      U.windows(list => (Array.isArray(list) ? list : []).filter(w => w.canMin && !w.min && !/^uraxos/i.test(w.app || '')).forEach(w => U.winMinimize(w.id)));
+    } });
   const soundRow = QRALL.find(r => r.t === 'Sound');
   if (!soundRow) return;
   soundRow.s = items;

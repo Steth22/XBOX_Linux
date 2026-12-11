@@ -964,6 +964,25 @@ def shadps4_console_defaults():
     marker.touch()
 
 
+def shadps4_focus_defaults():
+    """The game takes the controller only while it is in front (owner request 2026-12-11): with
+    background input on, buttons pressed in Home or in the Quick Menu over the game also moved
+    the game. Set once (a marker), like the other defaults; this replaces the earlier choice."""
+    path = shadps4_data() / 'config.json'
+    marker = shadps4_data() / '.urax-focus-1'
+    if marker.exists():
+        return
+    try:
+        conf = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return
+    conf.setdefault('Input', {})['background_controller_input'] = False
+    tmp = path.with_suffix('.urax-tmp')
+    tmp.write_text(json.dumps(conf, indent=4))
+    os.replace(tmp, path)
+    marker.touch()
+
+
 def shadps4_speed_defaults():
     """Frame rate on the PS4 (bug #10, 7-8 FPS in a Minecraft world), set once like the above.
 
@@ -1103,6 +1122,7 @@ def launch_ps4(tid: str):
         (home / sub).mkdir(parents=True, exist_ok=True)
     shadps4_console_defaults()
     shadps4_speed_defaults()
+    shadps4_focus_defaults()
     shadps4_session_hotkeys()
     os.chdir(PS4_APPS / tid)
     os.execvp(command[0], command)

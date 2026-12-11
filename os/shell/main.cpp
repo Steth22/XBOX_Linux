@@ -487,14 +487,22 @@ int main(int argc, char *argv[]) {
         // The Quick Menu (guide-hold) needs none: the console window is see-through, so the game
         // keeps running live under it. The Create menu still shows the picture it will save.
         const QString snapshot = line == "capture-menu" ? captureScreen() : QString();
+        // Tell the page first that this is a menu over the game: its window tidy-up (which
+        // minimizes other windows when Home shows) must leave the game alone, or the see-through
+        // Quick Menu shows black.
+        if (line == "guide" || line == "guide-hold")
+          v->page()->runJavaScript("window.uxOverlay = true; window.uxOverlayAt = Date.now();");
         v->showFullScreen();
         v->raise();
         v->activateWindow();
         v->setFocus();
         // Held over a game or app: the Quick Menu over it (qpOverlay), not over Home.
         const QString arg = QString::fromUtf8(QJsonDocument(QJsonArray{snapshot}).toJson(QJsonDocument::Compact));
-        if (line == "guide-hold")
-          v->page()->runJavaScript("setTimeout(() => window.qpOverlay ? qpOverlay(" + arg + "[0]) : window.qpOpen && qpOpen(), 50)");
+        // PS button, short or held, over a game: the Quick Menu over it (owner request
+        // 2026-12-11). With nothing running, a short press shows Home.
+        if (line == "guide-hold" || line == "guide")
+          v->page()->runJavaScript("setTimeout(() => window.qpOverlay ? qpOverlay(" + arg + "[0], " +
+                                   QString(line == "guide" ? "true" : "false") + ") : window.qpOpen && qpOpen(), 50)");
         else if (line == "capture-menu")
           v->page()->runJavaScript("setTimeout(() => window.uxCapture && uxCapture('menu', " + arg + "[0]), 50)");
         continue;
