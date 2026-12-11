@@ -1954,8 +1954,32 @@
     rows.push(se('Scale', 'dscale', ['100%', '125%', '150%', '175%', '200%']));
     if (DISP.hdr) rows.push(sl('SDR brightness in HDR', 'sdrb'), tg('Wide color gamut', 'wcg'));
     rows.push(hd('Multiple screens'), se('Screens', 'mlayout', Object.keys(LAYOUT)));
+    // Adjust Screen: TVs that cut off the picture's edges. Corner marks show while it is chosen.
+    rows.splice(2, 0, se('Adjust Screen (screen edges)', 'ovs', OVS));
     return rows;
   };
+  const OVS = ['0%', '1%', '2%', '3%', '4%', '5%', '6%', '7%', '8%', '9%', '10%'];
+  S.ovs = S.ovs || '0%';
+  loadDisp().then(() => { if (DISP && DISP.overscan != null) put({ ovs: Math.min(10, DISP.overscan) + '%' }); });
+  watch('ovs', v => DISP && st('display-set', { output: DISP.name, overscan: parseInt(v, 10) }).then(r => {
+    if (!r.ok) toast('This display cannot be adjusted here. Use the TV picture size setting (Just Scan / Screen Fit)');
+  }));
+  {
+    const marks = document.createElement('div');
+    marks.id = 'uxadj';
+    marks.innerHTML = '<i></i><i></i><i></i><i></i><b>Move ‹ › until the white corners just fit on your screen</b>';
+    document.body.appendChild(marks);
+    const css = document.createElement('style');
+    css.textContent = '#uxadj{position:fixed;inset:0;z-index:2147483646;pointer-events:none;display:none}html.uxadj #uxadj{display:block}' +
+      '#uxadj i{position:absolute;width:9vh;height:9vh;border:0.8vh solid #fff;box-shadow:0 0 1.5vh rgba(0,0,0,.6)}' +
+      '#uxadj i:nth-child(1){left:0;top:0;border-right:0;border-bottom:0}#uxadj i:nth-child(2){right:0;top:0;border-left:0;border-bottom:0}' +
+      '#uxadj i:nth-child(3){left:0;bottom:0;border-right:0;border-top:0}#uxadj i:nth-child(4){right:0;bottom:0;border-left:0;border-top:0}' +
+      '#uxadj b{position:absolute;left:50%;top:3vh;transform:translateX(-50%);background:rgba(0,0,0,.75);color:#fff;font:500 2.6vh system-ui;padding:1vh 2vh;border-radius:1vh}';
+    document.head.appendChild(css);
+    const adjOn = () => document.documentElement.classList.toggle('uxadj',
+      !!(setOpen && !qpo && sf && typeof sRows === 'function' && (sRows()[sri] || {}).k === 'ovs'));
+    setInterval(adjOn, 250);
+  }
   watch('dscale', v => DISP && hw('scale', { output: DISP.name, scale: parseInt(v, 10) / 100 }));
   watch('sdrb', v => DISP && hw('hdr-tune', { output: DISP.name, sdr: 100 + v * 4 }));
   watch('wcg', v => DISP && hw('hdr-tune', { output: DISP.name, wcg: v }));
@@ -2664,7 +2688,9 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
   if (!U || U.mode() !== 'console' || typeof qpOpen !== 'function') return;
   const css = document.createElement('style');
   css.textContent =
-    'html.qov #stage{background:#000 var(--qov-bg,none) center/cover no-repeat!important}' +
+    // The console window is see-through (main.cpp): over a game the game itself shows, live.
+    'html{background:#000}html.qov,html.qov body{background:transparent!important}' +
+    'html.qov #stage{background:var(--qov-bg,none) center/cover no-repeat!important}' +
     'html.qov #stage>*:not(#qp):not(#dg):not(#kb):not(#toast):not(#nwrap):not(#cm):not(#uxrec){opacity:0!important;pointer-events:none!important}' +
     'html.qov #stage::after{content:"";position:absolute;inset:0;background:rgba(0,0,0,.25);pointer-events:none;z-index:1}';
   document.head.appendChild(css);
@@ -2913,4 +2939,129 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
     requestAnimationFrame(optPoll);
   })();
   window.uxTileOptions = tileOptions;
+})();
+
+// 25) Quick Menu › Sound like a console (owner request 2026-12-11): Volume is a slider (press
+// Cross, move left/right, Cross or Circle to finish), Mute is a switch like AI Full Control, and
+// Audio Output / Audio Input open a drop-down list of the devices. Also: the focus highlight
+// moves at once (no fade), so fast moves never leave nothing highlighted, and Settings moves
+// the highlight without redrawing the whole page.
+(function () {
+  const U = window.urax;
+  if (!U || U.mode() !== 'console' || typeof QRALL === 'undefined') return;
+  const svc = (op, x) => U.svc('settings', Object.assign({ op }, x || {}));
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  const css = document.createElement('style');
+  css.textContent =
+    // Highlight: instant background/colour; the Quick Menu slides in quicker, all rows together.
+    '.sr,.sli,.ltb,.gtb,#gmenu .mi,#lset .lsr,#kb .kk,#dg .bt{transition:none!important}' +
+    '.qr{transition:opacity .16s,transform .2s cubic-bezier(.2,.9,.25,1)!important;transition-delay:0s!important}' +
+    '.tile{transition-duration:.16s!important}' +
+    '#qs .qr.uxa{height:auto;min-height:104px;flex-wrap:wrap;padding:14px 20px}' +
+    '.uxa .uxl{flex:1}.uxa .uxv{font-size:34px;opacity:.85;max-width:430px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
+    '.uxbar{flex:1 0 100%;height:12px;border-radius:6px;background:rgba(232,241,251,.18);overflow:hidden}' +
+    '.uxbar i{display:block;height:100%;background:var(--ink,#fff)}' +
+    '.qr.uxadjust{outline:4px solid #fff;outline-offset:-4px}.qr.uxadjust .uxbar{height:18px}' +
+    '.uxsw{width:84px;height:46px;border-radius:23px;background:rgba(232,241,251,.22);position:relative;flex:none}' +
+    '.uxsw::after{content:"";position:absolute;left:5px;top:5px;width:36px;height:36px;border-radius:50%;background:#E8F1FB}' +
+    '.uxsw.on{background:var(--blue)}.uxsw.on::after{left:43px}' +
+    '#qs .qr.fc .uxsw{background:rgba(11,18,32,.25)}#qs .qr.fc .uxsw.on{background:#0B1220}#qs .qr.fc .uxsw.on::after{background:var(--blue)}' +
+    '#qs .qr.fc .uxbar{background:rgba(11,18,32,.25)}#qs .qr.fc .uxbar i{background:#0B1220}' +
+    '.uxdd{flex:1 0 100%;margin-top:8px;border-radius:16px;background:rgba(11,18,32,.35);padding:6px}' +
+    '.uxdd div{font-size:32px;padding:10px 14px;border-radius:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '.uxdd div.cur::before{content:"✓ "}.uxdd div.on{background:#E8F1FB;color:#0B1220}';
+  document.head.appendChild(css);
+
+  // ---- Sound state from the system --------------------------------------------------------
+  let A = { outputs: [], inputs: [], muted: false };
+  const load = () => svc('audio-get').then(r => { if (r.ok) { A = r.result; if (qpo && isSound()) qsDraw(); } }).catch(() => {});
+  let mode = null;  // null | 'vol' | { kind: 'out' | 'in', i }
+  const isSound = () => typeof QR !== 'undefined' && QR[pr] === soundRow;
+  const curName = list => (list.find(x => x.default) || {}).n || 'None';
+  const ddHtml = kind => {
+    if (!mode || mode.kind !== kind) return '';
+    const list = kind === 'out' ? A.outputs : A.inputs;
+    return '<div class="uxdd">' + (list.length ? list.map((x, k) => '<div class="' + (k === mode.i ? 'on ' : '') + (x.default ? 'cur' : '') + '">' + esc(x.n) + '</div>').join('') : '<div>No devices found</div>') + '</div>';
+  };
+  const pick = (kind, k) => {
+    const list = kind === 'out' ? A.outputs : A.inputs, x = list[k];
+    mode = null;
+    if (!x) { qsDraw(); return; }
+    list.forEach(d => { d.default = d === x; });
+    qsDraw();
+    svc('audio-default', kind === 'out' ? { id: x.id, kind: 'output' } : { id: x.id }).then(r => {
+      toast(r.ok ? (kind === 'out' ? 'Audio output: ' : 'Audio input: ') + x.n : (r.error || 'Could not change the device'));
+      load();
+    });
+  };
+  const items = [
+    { cls: 'uxa', html: () => '<span class="uxl">Volume</span><span class="uxv">' + (A.muted ? 'Muted' : vol + '%') + '</span><span class="uxbar"><i style="width:' + vol + '%"></i></span>',
+      f() { mode = mode === 'vol' ? null : 'vol'; qsDraw(); } },
+    { cls: 'uxa', html: () => '<span class="uxl">Mute</span><span class="uxsw' + (A.muted ? ' on' : '') + '"></span>',
+      f() { const on = !A.muted; A.muted = on; qsDraw(); svc('audio-mute', { on }).then(r => { if (!r.ok) { A.muted = !on; qsDraw(); toast(r.error || 'Could not change mute'); } }); } },
+    { cls: 'uxa', html: () => '<span class="uxl">Audio Output</span><span class="uxv">' + esc(curName(A.outputs)) + ' ▾</span>' + ddHtml('out'),
+      f() { if (mode && mode.kind === 'out') { pick('out', mode.i); return; } mode = { kind: 'out', i: Math.max(0, A.outputs.findIndex(x => x.default)) }; qsDraw(); load(); } },
+    { cls: 'uxa', html: () => '<span class="uxl">Audio Input</span><span class="uxv">' + esc(curName(A.inputs)) + ' ▾</span>' + ddHtml('in'),
+      f() { if (mode && mode.kind === 'in') { pick('in', mode.i); return; } mode = { kind: 'in', i: Math.max(0, A.inputs.findIndex(x => x.default)) }; qsDraw(); load(); } }];
+  const soundRow = QRALL.find(r => r.t === 'Sound');
+  if (!soundRow) return;
+  soundRow.s = items;
+
+  // The open slider / list takes the controller until Cross or Circle.
+  const _draw = qsDraw;
+  qsDraw = function (an) {
+    _draw(an);
+    if (!isSound()) return;
+    const rows = document.querySelectorAll('#qs .qr');
+    if (mode === 'vol' && rows[ps]) rows[ps].classList.add('uxadjust');
+    if (mode && mode.kind && rows[ps]) rows[ps].classList.add('uxadjust');
+  };
+  const _nav = qNav, _ok = qOk, _back = qBack, _close = qpClose, _open = qpOpen;
+  qNav = function (dx, dy) {
+    if (qpo && pf && isSound() && mode) {
+      if (mode === 'vol') {
+        const d = dx || -dy;
+        if (d) { if (A.muted) { A.muted = false; svc('audio-mute', { on: false }); } vol = Math.max(0, Math.min(100, vol + (d > 0 ? 5 : -5))); qsDraw(); }
+        return;
+      }
+      const n = (mode.kind === 'out' ? A.outputs : A.inputs).length;
+      if (dy && n) { mode.i = (mode.i + dy + n) % n; qsDraw(); }
+      return;
+    }
+    return _nav(dx, dy);
+  };
+  qOk = function () {
+    if (qpo && pf && isSound() && mode === 'vol') { mode = null; qsDraw(); return; }
+    return _ok();
+  };
+  qBack = function () {
+    if (qpo && pf && isSound() && mode) { mode = null; qsDraw(); return; }
+    return _back();
+  };
+  qpClose = function () { mode = null; return _close.apply(this, arguments); };
+  qpOpen = function () { mode = null; load(); return _open.apply(this, arguments); };
+  load();
+
+  // ---- Settings: move the highlight without rebuilding the page ----------------------------
+  if (typeof sNav === 'function') {
+    const _sNav = sNav;
+    sNav = function (dx, dy) {
+      if (!dx && dy && sf && !(typeof sdo !== 'undefined' && sdo)) {
+        const rows = sRows();
+        const idx = rows.map((r, k) => r.ty === 'hd' ? -1 : k).filter(k => k >= 0);
+        const els = [...document.querySelectorAll('#sc .sr')];
+        if (els.length === idx.length && rows.some(sFocusable)) {
+          let n = sri;
+          do { n = (n + dy + rows.length) % rows.length; } while (!sFocusable(rows[n]));
+          sri = n;
+          els.forEach((e, j) => e.classList.toggle('fc', idx[j] === n));
+          const el = els[idx.indexOf(n)];
+          if (el) el.scrollIntoView({ block: 'nearest' });
+          return;
+        }
+      }
+      return _sNav(dx, dy);
+    };
+  }
 })();

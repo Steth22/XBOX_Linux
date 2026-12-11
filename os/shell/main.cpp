@@ -205,7 +205,9 @@ int main(int argc, char *argv[]) {
     auto *view = new ShellView;
     view->setPage(page);
     view->setWindowTitle(surface == "console" ? "UraxOS" : "UraxOS " + surface);
-    if (surface == "bar") {
+    if (surface == "bar" || surface == "console") {
+      // Console: see-through, so the Quick Menu floats over a running game (the page paints
+      // its own black background everywhere else).
       view->setAttribute(Qt::WA_TranslucentBackground);
       view->setStyleSheet("background:transparent");
       page->setBackgroundColor(Qt::transparent);
@@ -482,7 +484,9 @@ int main(int argc, char *argv[]) {
         }
         // Held over a game or app: a snapshot of it first (the console covers it next), shown
         // behind the Quick Menu (qpOverlay), like a console's menu over the game.
-        const QString snapshot = line == "guide" ? QString() : captureScreen();
+        // The Quick Menu (guide-hold) needs none: the console window is see-through, so the game
+        // keeps running live under it. The Create menu still shows the picture it will save.
+        const QString snapshot = line == "capture-menu" ? captureScreen() : QString();
         v->showFullScreen();
         v->raise();
         v->activateWindow();

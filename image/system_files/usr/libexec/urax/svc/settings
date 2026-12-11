@@ -1,8 +1,8 @@
 #!/usr/bin/python3
 """svc/settings: the real system behind the Settings app.
 
-Display  display-get | display-set {output, mode, hdr, vrr} | nightlight {on} | brightness {pct}
-Sound    audio-get | audio-default {id} | audio-volume {id, pct} | mic-test
+Display  display-get | display-set {output, mode, hdr, vrr, overscan} | nightlight {on} | brightness {pct}
+Sound    audio-get | audio-default {id} | audio-volume {id, pct} | audio-mute {on} | mic-test
 Power    power-get | power-set {profile: power-saver|balanced|performance} | power-idle {rest, off} | stay-awake {seconds} | rest-now | rest-wake
 Storage  storage
 Updates  update-status | update {action: check|apply|rollback|channel|auto, value}
@@ -49,6 +49,7 @@ def display_get():
                             key=lambda s: [int(x) for x in re.split('[x@]', s)], reverse=True),
             'hdr': bool(o.get('hdr')), 'hdrCapable': 'hdr' in (o.get('capabilities') or '') or 'hdr' in o,
             'vrr': o.get('vrrPolicy', 0) != 0,
+            'overscan': int(o.get('overscan') or 0),
         })
     return ok(outs)
 
@@ -64,6 +65,9 @@ def display_set(req):
         args.append(f"output.{name}.hdr.{'enable' if req['hdr'] else 'disable'}")
     if 'vrr' in req:
         args.append(f"output.{name}.vrrpolicy.{'automatic' if req['vrr'] else 'never'}")
+    if 'overscan' in req:
+        # Adjust Screen: shrink the picture by this many percent (TVs that cut off the edges).
+        args.append(f"output.{name}.overscan.{max(0, min(20, int(req['overscan'])))}")
     code, out = sh('kscreen-doctor', *args)
     return ok() if code == 0 else {'ok': False, 'error': out[-200:]}
 
@@ -132,7 +136,13 @@ def audio_get():
             if m and sec is not None:
                 sec.append({'id': int(m.group(2)), 'n': m.group(3).strip(), 'default': bool(m.group(1)),
                             'vol': round(float(m.group(4)) * 100) if m.group(4) else None})
-    return ok({'outputs': sinks, 'inputs': sources, 'apps': [s for s in streams if s['vol'] is not None]})
+    muted = 'MUTED' in sh('wpctl', 'get-volume', '@DEFAULT_AUDIO_SINK@')[1]
+    return ok({'outputs': sinks, 'inputs': sources, 'apps': [s for s in streams if s['vol'] is not None], 'muted': muted})
+
+
+def audio_mute(on):
+    code = sh('wpctl', 'set-mute', '@DEFAULT_AUDIO_SINK@', '1' if on else '0')[0]
+    return ok({'muted': bool(on)}) if code == 0 else {'ok': False, 'error': 'Could not change mute'}
 
 
 def audio_default(i, kind=None):
@@ -492,6 +502,7 @@ def main():
         'audio-get': lambda: audio_get(),
         'audio-default': lambda: audio_default(r['id'], r.get('kind')),
         'audio-volume': lambda: audio_volume(r['id'], r.get('pct', 50)),
+        'audio-mute': lambda: audio_mute(bool(r.get('on'))),
         'mic-test': lambda: mic_test(),
         'power-get': lambda: power_get(),
         'power-set': lambda: power_set(r.get('profile')),
