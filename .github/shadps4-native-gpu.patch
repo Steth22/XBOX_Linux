@@ -363,10 +363,10 @@ index ee0dfe80..08d8393d 100644
  
 diff --git a/src/core/native_gpu.cpp b/src/core/native_gpu.cpp
 new file mode 100644
-index 00000000..9e70ed88
+index 00000000..70eabd8e
 --- /dev/null
 +++ b/src/core/native_gpu.cpp
-@@ -0,0 +1,1021 @@
+@@ -0,0 +1,1023 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// UraxOS: run PS4 GPU work on the PS4's own GPU (Liverpool) through amdgpu, on a real PS4.
 +// libdrm_amdgpu is loaded at run time: without it (any other PC) this file does nothing.
@@ -881,13 +881,15 @@ index 00000000..9e70ed88
 +        return false;
 +    }
 +    --it;
++    // A range may cross several pieces (one per 2 MB physical chunk): walk them in order.
 +    const Mirror& m = it->second;
-+    for (size_t i = 0; i < m.addrs.size(); ++i) {
-+        if (va >= m.addrs[i] && va + size <= m.addrs[i] + m.spans[i].second) {
-+            return true;
++    u64 cur = va;
++    for (size_t i = 0; i < m.addrs.size() && cur < va + size; ++i) {
++        if (cur >= m.addrs[i] && cur < m.addrs[i] + m.spans[i].second) {
++            cur = m.addrs[i] + m.spans[i].second;
 +        }
 +    }
-+    return false;
++    return cur >= va + size;
 +}
 +
 +void NoteAddr(u64 va, u64 size, u32 op) {
