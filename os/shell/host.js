@@ -2770,6 +2770,14 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
   // controller without window focus and keeps its sound going, so on the PS4's model the game
   // waits while the console is in front. Held only when the console itself is the active window,
   // let go before the game comes back (uxRaise) and whenever the game is active again.
+  // Software-drawn page animations keep new raster tiles in memory without end (measured on the
+  // PS4: the full-screen background zoom and the power ring grew the page ~1 MB/s, 1.5 GB after
+  // 25 min). On small-memory devices the background stays still; behind an app nothing moves.
+  const calm = document.createElement('style');
+  calm.textContent = '.uxcalm .bg,.uxcalm #pw{animation:none!important}.uxcalm .bg{transform:scale(1.05)}'
+    + '.uxquiet *,.uxquiet *::before,.uxquiet *::after{animation-play-state:paused!important}';
+  document.head.appendChild(calm);
+  if (((window.__URAX_SYS || {}).memGB || 16) <= 8) document.documentElement.classList.add('uxcalm');
   let held = false;
   const setHeld = on => { if (on === held) return; held = on; inst('ps4-pause', { on }); };
   function syncHeld() {
@@ -2777,6 +2785,8 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
       list = Array.isArray(list) ? list : [];
       const act = list.find(w => w.active);
       const game = list.some(w => w.app && !/^uraxos/i.test(w.app) && tidOf(w.title));
+      // Nothing of the console is seen while another app is in front: stop its animations.
+      document.documentElement.classList.toggle('uxquiet', !!act && !/^uraxos/i.test(act.app || ''));
       if (!game) { held = false; return; }
       if (act) setHeld(/^uraxos/i.test(act.app || ''));
     });
