@@ -178,3 +178,6 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
   Home runs `urax-shell`, whose second instance asks the running one to show Home; that path
   showed the console page without waking it from its hidden freeze, so the page read no pad and
   PS was ignored (onScreen). Fix: wake the page (and hide the Quick Menu) on that path.
+63. **Adjust Screen blacks the screen ~4 s on every change** (owner, 2026-12-11). kscreen-doctor
+  overscan makes a full mode set (the TV re-syncs). To fix next update: preview the edges live
+  in the UI without touching the output, and apply to the output once, not on every step.
