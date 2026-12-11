@@ -139,3 +139,9 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
 - Recovered by a mode change: 1280x720 (mode 9), then back to 1920x1080 (mode 1), "enable ok".
 - Fix options: on the PS4, rest_wake bounces the mode when the bridge fails, or Rest mode stops
   using DPMS off (keeps the black rest screen only).
+
+## 55. Controller feels late in Rayman Legends (OPEN, emulator limit)
+- 2026-12-11: during play the shadPS4 `GpuComm` thread (PS4 GPU command translation) runs at
+  100% of one Jaguar core; Game:Main ~16%. The game is GPU-command bound, so frames come slowly
+  and input shows up late. Present mode is already Mailbox. Real fix: the native GPU work
+  (progress-log "native GPU"); the emulator has no setting that removes this.
