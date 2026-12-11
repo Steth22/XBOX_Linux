@@ -402,3 +402,23 @@ bundle, last release pack, pack tools).
 - The Jaguar build and patch sources are in `.github`. Pack 115 advances
   the installer to revision 3. The `shadps4-jaguar` release retains the
   revision 2 binary as `shadps4-prev.xz` for rollback.
+
+## 2026-12-11: PS4 GPU passthrough probe (bug #10, owner decision: adapt the emulator to the console)
+- Why native is faster: on Orbis the game's PM4 command buffers run on the GPU as they are; under
+  shadPS4 every draw is parsed, hashed and re-recorded as Vulkan on one 1.6 GHz core, then Mesa
+  builds PM4 again. Owner's test confirms it: a flat world looking down = 60 FPS, looking ahead
+  (many chunks, many draws) = 10-20 FPS. Frame time follows the draw count.
+- Idea: on a real PS4 the host GPU IS the guest GPU (Liverpool, GFX7), so the guest's PM4 and
+  GCN shader binaries can go to the GPU through amdgpu without translation.
+- tools/gpu-passthrough/pm4probe.c and vaprobe.c, run on the PS4 (amdgpu DRM 3.64), results:
+  1. raw PM4 WRITE_DATA IB via amdgpu_cs_submit on the GFX ring: OK
+  2. buffer mapped at a GPU address we choose (0x200000000): OK
+  3. process memory (userptr) mapped at GPU address == its CPU address: OK
+  4. shared memfd memory via libdrm userptr: FAIL (libdrm sets ANONONLY)
+  6. GTT buffer exported as dma-buf, mmapped at a fixed CPU address: mmap OK, GPU VA above
+     32 GB refused
+  - usable GPU VA: 0x100000 .. ~0x800000000 (32 GB; amdgpu.vm_size default). shadPS4's guest
+    direct memory for Minecraft sits at 0x200200000-0x31e800000, inside that range.
+  - submit + wait round trip: ~57 us (per frame cost, not per draw).
+- Next: dump one Minecraft frame's DCB at sceGnmSubmitCommandBuffers and replay it natively;
+  open questions: Sony-only PM4 packets, tile-mode table, flip/present via dma-buf, sync.
