@@ -506,3 +506,12 @@ bundle, last release pack, pack tools).
   of it was all zero), so these pixels come from the native submit.
   Next (3): native submit every frame with real label handling (host waits/writes done on the
   CPU around the fence), then present the VideoOut buffer directly and skip the Vulkan work.
+- 2026-12-11 step 3: MINECRAFT RUNS ON THE PS4 GPU AT 60 FPS. URAX_NATIVE_GPU_RUN=1: every clean
+  DCB is submitted natively by a worker (CPU waits on emulator labels, submit, fence, label writes,
+  then on a flip the colour targets are invalidated so the presenter re-reads guest memory and
+  GfxFlip is signalled on the Liverpool thread). Measured: 60.0 flips/s steady, GPU ~8.1 ms per
+  frame, the rest is vsync wait (the Vulkan path managed ~12 submits/s). Launched from the
+  console's own tile (pack 133: opt-in switch ~/.local/state/urax-native-gpu/enabled), the game is
+  on screen with shadPS4's counter at "60 FPS (16.7 ms)": docs/img/native-gpu-60fps.jpg.
+  Open: occasional VM read faults at page 0 from TC (a texture fetch with a null base; no hang),
+  in-world gameplay not yet checked by the owner, sound/inputs untouched by this work.

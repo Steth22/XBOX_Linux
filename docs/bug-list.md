@@ -190,3 +190,8 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
   (pack 129); games need the TV's picture-size setting.
 - Controller replug in a running game: fix shipped (emulator rev 4, pack 131, release
   shadps4-jaguar; old build kept as shadps4-prev.xz). Takes effect at the next game launch. Verify.
+- #64 Native GPU: a few "VM fault at page 0, read from TC0/TC2" per run (texture fetch with a null
+  or unmirrored base). No hang, game keeps running. Find which T# is null and map a dummy page at
+  GPU VA 0 or skip it.
+- #65 Test runs started with systemd-run stay behind the console (protectConsole keeps desktop
+  windows under the shell); start test games from the console tile to see them.
