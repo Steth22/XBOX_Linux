@@ -12,10 +12,18 @@ index 0cba1ded..d611ca61 100644
           src/core/kernel/blockpool.cpp
           src/core/kernel/blockpool.h
 diff --git a/src/core/kernel/address_space.cpp b/src/core/kernel/address_space.cpp
-index bfff8aa1..bf9a4f93 100644
+index bfff8aa1..a2a9411b 100644
 --- a/src/core/kernel/address_space.cpp
 +++ b/src/core/kernel/address_space.cpp
-@@ -13,6 +13,7 @@
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+ #include <map>
++#include <mutex>
+ #include <span>
+ #include <vector>
+ #include <fmt/format.h>
+@@ -13,6 +14,7 @@
  #include "core/emulator_settings.h"
  #include "core/kernel/address_space.h"
  #include "core/kernel/vm_map.h"
@@ -23,58 +31,179 @@ index bfff8aa1..bf9a4f93 100644
  #include "core/libraries/kernel/memory.h"
  
  #ifdef _WIN32
-@@ -758,6 +759,15 @@ struct AddressSpace::Impl {
+@@ -758,6 +760,9 @@ struct AddressSpace::Impl {
  #ifndef __FreeBSD__
          madvise(virtual_base, virtual_size, MADV_HUGEPAGE);
  #endif
-+        // UraxOS native GPU (a real PS4): direct memory comes from amdgpu GTT chunks, created
-+        // when the game first maps them (NativeGpu::ChunkFd); only the view is reserved here.
-+        if (NativeGpu::Enabled()) {
-+            backing_fd = -1;
-+            backing_base = static_cast<u8*>(mmap(nullptr, BackingSize, PROT_NONE,
-+                                                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
-+            ASSERT_MSG(backing_base != MAP_FAILED, "mmap failed: {}", strerror(errno));
-+            return;
-+        }
++        // UraxOS native GPU (a real PS4): direct memory keeps this normal memfd backing; the
++        // chunks a GPU mapping touches move to amdgpu GTT later (Map with gpu = true).
++        native = NativeGpu::Enabled();
          // NOTE: If you add MFD_HUGETLB or whatever, remember that FBSD will break (libc bug)
          // so please, do not, add MFD_* whatever unless you ifdef it away (must be 0 for FBSD)
          // using sized pages as well causes incessant vm_reclaim calls in kernel, do not use on FBSD
-@@ -794,6 +804,21 @@ struct AddressSpace::Impl {
+@@ -787,13 +792,16 @@ struct AddressSpace::Impl {
+     }
+ 
+     void* Map(VAddr virtual_addr, PAddr phys_addr, u64 size, PosixPageProtection prot, int flag,
+-              int fd = -1) {
++              int fd = -1, bool gpu = false) {
+ #ifdef __APPLE__
+         if ((prot & PROT_EXEC) != 0) {
+             ASSERT_MSG(fd == -1, "Requested execute permissions for file mapping");
              phys_addr = -1;
          }
  #endif
-+        if (fd == -1 && phys_addr != -1 && backing_fd < 0) {
-+            // Native GPU: map each GTT chunk piece, then the same range into the GPU.
-+            for (u64 off = 0; off < size;) {
-+                const u64 p = phys_addr + off;
-+                const u64 len = std::min<u64>(size - off, NativeGpu::ChunkSize - p % NativeGpu::ChunkSize);
-+                const int cfd = NativeGpu::ChunkFd(p, backing_base);
-+                void* r = mmap(reinterpret_cast<void*>(virtual_addr + off), len, prot,
-+                               MAP_FIXED | flag, cfd, static_cast<off_t>(p % NativeGpu::ChunkSize));
-+                ASSERT_MSG(r != MAP_FAILED, "mmap of GPU memory failed: {}", strerror(errno));
-+                close(cfd);
-+                off += len;
-+            }
-+            NativeGpu::MirrorMap(virtual_addr, phys_addr, size);
-+            return reinterpret_cast<void*>(virtual_addr);
++        if (native && fd == -1 && phys_addr != -1) {
++            return MapNative(virtual_addr, phys_addr, size, prot, flag, gpu);
 +        }
          const int handle = fd != -1 ? fd : (phys_addr != -1 ? backing_fd : -1);
          const off_t host_offset = phys_addr != -1 ? phys_addr : 0;
          void* ret = mmap(reinterpret_cast<void*>(virtual_addr), size, prot, MAP_FIXED | flag,
-@@ -804,6 +829,7 @@ struct AddressSpace::Impl {
+@@ -802,8 +810,91 @@ struct AddressSpace::Impl {
+         return ret;
+     }
  
++    // ---- UraxOS native GPU ---------------------------------------------------------------
++    // Every guest view of direct memory, so a chunk moved to GTT can be remapped in all of them.
++    struct View {
++        PAddr phys;
++        u64 size;
++        PosixPageProtection prot;
++        int flag;
++    };
++    bool native = false;
++    std::mutex views_mutex;
++    std::map<VAddr, View> views;
++
++    // Maps [virtual_addr, +size) of direct memory piece by piece: GTT chunks from their dma-buf,
++    // the rest from the memfd as stock does.
++    void MapPieces(VAddr virtual_addr, PAddr phys_addr, u64 size, PosixPageProtection prot,
++                   int flag) {
++        for (u64 off = 0; off < size;) {
++            const u64 p = phys_addr + off;
++            const u64 len =
++                std::min<u64>(size - off, NativeGpu::ChunkSize - p % NativeGpu::ChunkSize);
++            const int cfd = NativeGpu::ChunkFd(p);
++            void* r = cfd >= 0 ? mmap(reinterpret_cast<void*>(virtual_addr + off), len, prot,
++                                      MAP_FIXED | flag, cfd,
++                                      static_cast<off_t>(p % NativeGpu::ChunkSize))
++                               : mmap(reinterpret_cast<void*>(virtual_addr + off), len, prot,
++                                      MAP_FIXED | flag, backing_fd, static_cast<off_t>(p));
++            ASSERT_MSG(r != MAP_FAILED, "mmap of direct memory failed: {}", strerror(errno));
++            if (cfd >= 0) {
++                close(cfd);
++            }
++            off += len;
++        }
++    }
++
++    // Drops the views that overlap [virtual_addr, +size) (a new mapping or an unmap replaces them).
++    void ForgetViews(VAddr virtual_addr, u64 size) {
++        auto it = views.lower_bound(virtual_addr);
++        if (it != views.begin() &&
++            std::prev(it)->first + std::prev(it)->second.size > virtual_addr) {
++            --it;
++        }
++        while (it != views.end() && it->first < virtual_addr + size) {
++            it = views.erase(it);
++        }
++    }
++
++    void* MapNative(VAddr virtual_addr, PAddr phys_addr, u64 size, PosixPageProtection prot,
++                    int flag, bool gpu) {
++        std::scoped_lock lk{views_mutex};
++        if (gpu) {
++            // Move every chunk this mapping touches to GTT, then remap the older views of those
++            // chunks (they still point at the memfd pages, which the move frees).
++            for (u64 c = phys_addr / NativeGpu::ChunkSize * NativeGpu::ChunkSize;
++                 c < phys_addr + size; c += NativeGpu::ChunkSize) {
++                if (NativeGpu::IsGpuChunk(c) ||
++                    !NativeGpu::PromoteChunk(c, backing_base, backing_fd)) {
++                    continue;
++                }
++                for (const auto& [va, v] : views) {
++                    const u64 lo = std::max<u64>(v.phys, c);
++                    const u64 hi = std::min<u64>(v.phys + v.size, c + NativeGpu::ChunkSize);
++                    if (lo < hi) {
++                        MapPieces(va + (lo - v.phys), lo, hi - lo, v.prot, v.flag);
++                    }
++                }
++            }
++        }
++        ForgetViews(virtual_addr, size);
++        MapPieces(virtual_addr, phys_addr, size, prot, flag);
++        views[virtual_addr] = View{phys_addr, size, prot, flag};
++        if (gpu) {
++            NativeGpu::MirrorMap(virtual_addr, phys_addr, size);
++        } else {
++            NativeGpu::NoteMapped(size);
++        }
++        return reinterpret_cast<void*>(virtual_addr);
++    }
++
      VAddr Unmap(VAddr virtual_addr, u64* size) {
          ASSERT_MSG(size != nullptr && *size > 0, "Invalid unmap size");
-+        NativeGpu::MirrorUnmap(virtual_addr, *size);
++        if (native) {
++            NativeGpu::MirrorUnmap(virtual_addr, *size);
++            std::scoped_lock lk{views_mutex};
++            ForgetViews(virtual_addr, *size);
++        }
  
          int map_flags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED;
  #if !defined(__FreeBSD__)
+@@ -855,7 +946,7 @@ AddressSpace::AddressSpace() : impl{std::make_unique<Impl>()} {
+ 
+ AddressSpace::~AddressSpace() = default;
+ 
+-void* AddressSpace::Map(VAddr virtual_addr, u64 size, PAddr phys_addr, bool is_exec) {
++void* AddressSpace::Map(VAddr virtual_addr, u64 size, PAddr phys_addr, bool is_exec, bool gpu) {
+     const VAddr end_addr = virtual_addr + size - 1;
+     if (phys_addr != -1 && std::bit_width(end_addr) <= Traits::ADDRESS_SPACE_BITS) {
+         const u64 base_page = virtual_addr >> Traits::PAGE_BITS;
+@@ -875,7 +966,7 @@ void* AddressSpace::Map(VAddr virtual_addr, u64 size, PAddr phys_addr, bool is_e
+     return impl->Map(virtual_addr, phys_addr, size, prot);
+ #else
+     const int flag = phys_addr != -1 ? MAP_SHARED : (MAP_ANONYMOUS | MAP_PRIVATE);
+-    return impl->Map(virtual_addr, phys_addr, size, prot, flag);
++    return impl->Map(virtual_addr, phys_addr, size, prot, flag, -1, gpu);
+ #endif
+ }
+ 
+diff --git a/src/core/kernel/address_space.h b/src/core/kernel/address_space.h
+index e0c9b530..bddbe6ff 100644
+--- a/src/core/kernel/address_space.h
++++ b/src/core/kernel/address_space.h
+@@ -87,7 +87,9 @@ public:
+      *                  If zero is provided the mapping is considered as private.
+      * @return A pointer to the mapped memory.
+      */
+-    void* Map(VAddr virtual_addr, u64 size, PAddr phys_addr = -1, bool exec = false);
++    // gpu: the guest mapped it with GPU access (UraxOS native GPU moves those chunks to GTT).
++    void* Map(VAddr virtual_addr, u64 size, PAddr phys_addr = -1, bool exec = false,
++              bool gpu = false);
+ 
+     /// Memory maps a specified file descriptor.
+     void* MapFile(VAddr virtual_addr, u64 size, u64 offset, MemoryMapFlags flags, u32 prot,
+diff --git a/src/core/kernel/dmem_map.cpp b/src/core/kernel/dmem_map.cpp
+index f96ff944..b02b46a6 100644
+--- a/src/core/kernel/dmem_map.cpp
++++ b/src/core/kernel/dmem_map.cpp
+@@ -265,7 +265,8 @@ KernelError DmemManager::MapDirectMemory(VmMap& map, VAddr* out_addr, u64 length
+                 dentry->mtype = mtype_override;
+             }
+ 
+-            impl.Map(vaddr + (cursor - phys_addr), entry_end - cursor, cursor);
++            impl.Map(vaddr + (cursor - phys_addr), entry_end - cursor, cursor, false,
++                     True(prot & MemoryProt::GpuReadWrite));
+             if (rasterizer) {
+                 rasterizer->RegisterMemory(vaddr + (cursor - phys_addr), entry_end - cursor);
+             }
 diff --git a/src/core/native_gpu.cpp b/src/core/native_gpu.cpp
 new file mode 100644
-index 00000000..a624e164
+index 00000000..bf73acf8
 --- /dev/null
 +++ b/src/core/native_gpu.cpp
-@@ -0,0 +1,218 @@
+@@ -0,0 +1,299 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// UraxOS: run PS4 GPU work on the PS4's own GPU (Liverpool) through amdgpu, on a real PS4.
 +// libdrm_amdgpu is loaded at run time: without it (any other PC) this file does nothing.
@@ -83,6 +212,8 @@ index 00000000..a624e164
 +
 +#ifdef __linux__
 +#include <algorithm>
++#include <atomic>
++#include <ctime>
 +#include <cerrno>
 +#include <cstdlib>
 +#include <cstring>
@@ -91,6 +222,7 @@ index 00000000..a624e164
 +#include <vector>
 +#include <dlfcn.h>
 +#include <fcntl.h>
++#include <linux/falloc.h>
 +#include <sys/mman.h>
 +#include <unistd.h>
 +#include "common/assert.h"
@@ -178,44 +310,110 @@ index 00000000..a624e164
 +    return enabled;
 +}
 +
-+int ChunkFd(u64 phys, u8* backing_base) {
++namespace {
++
++u64 Budget() {
++    static const u64 budget = [] {
++        const char* b = std::getenv("URAX_NATIVE_GPU_BUDGET_MB");
++        return (b ? std::strtoull(b, nullptr, 10) : 1536ULL) << 20;
++    }();
++    return budget;
++}
++
++std::atomic<u64> cpu_only_seen{0};
++std::atomic<u64> promotions{0};
++std::atomic<s64> last_log{0};
++
++void LogCounts() {
++    const s64 now = static_cast<s64>(std::time(nullptr));
++    s64 prev = last_log.load();
++    if (now - prev < 60 || !last_log.compare_exchange_strong(prev, now)) {
++        return;
++    }
++    LOG_INFO(Render, "NativeGpu: GPU (GTT) {} MB, CPU-only mapped {} MB, chunks moved {}",
++             (chunks.size() * ChunkSize) >> 20, cpu_only_seen.load() >> 20, promotions.load());
++}
++
++} // namespace
++
++bool IsGpuChunk(u64 phys) {
++    if (!ready) {
++        return false;
++    }
++    std::scoped_lock lk{mutex};
++    return chunks.contains(phys / ChunkSize);
++}
++
++bool PromoteChunk(u64 phys, u8* backing_base, int memfd) {
 +    if (!Enabled()) {
-+        return -1;
++        return false;
 +    }
 +    std::scoped_lock lk{mutex};
 +    const u64 index = phys / ChunkSize;
-+    auto [it, fresh] = chunks.try_emplace(index);
-+    Chunk& chunk = it->second;
-+    if (fresh) {
-+        // Budget: past it the game is stopped instead of the whole console running out of
-+        // memory (URAX_NATIVE_GPU_BUDGET_MB, default 2048).
-+        static const u64 budget = [] {
-+            const char* b = std::getenv("URAX_NATIVE_GPU_BUDGET_MB");
-+            return (b ? std::strtoull(b, nullptr, 10) : 2048ULL) << 20;
-+        }();
-+        if ((chunks.size()) * ChunkSize > budget) {
-+            LOG_CRITICAL(Render, "NativeGpu: direct memory budget of {} MB reached, stopping",
-+                         budget >> 20);
-+            std::_Exit(3);
++    if (chunks.contains(index)) {
++        return true;
++    }
++    if ((chunks.size() + 1) * ChunkSize > Budget()) {
++        static bool told = false;
++        if (!told) {
++            told = true;
++            LOG_ERROR(Render, "NativeGpu: GTT budget of {} MB spent; more GPU memory stays CPU-only",
++                      Budget() >> 20);
 +        }
-+        BoAlloc req{ChunkSize, 64ULL << 10, GemGtt, 0};
-+        u32 fd = 0;
-+        if (api.bo_alloc(dev, &req, &chunk.bo) != 0 || api.bo_export(chunk.bo, 2, &fd) != 0) {
-+            UNREACHABLE_MSG("NativeGpu: no GTT memory for direct memory chunk {}", index);
-+        }
-+        // The emulator's own view of direct memory sees the same pages.
-+        void* view = mmap(backing_base + index * ChunkSize, ChunkSize, PROT_READ | PROT_WRITE,
-+                          MAP_SHARED | MAP_FIXED, static_cast<int>(fd), 0);
-+        ASSERT_MSG(view != MAP_FAILED, "NativeGpu: chunk view mmap failed: {}", strerror(errno));
-+        close(static_cast<int>(fd));
++        return false;
++    }
++    Chunk chunk{};
++    BoAlloc req{ChunkSize, 64ULL << 10, GemGtt, 0};
++    u32 fd = 0;
++    if (api.bo_alloc(dev, &req, &chunk.bo) != 0 || api.bo_export(chunk.bo, 2, &fd) != 0) {
++        LOG_ERROR(Render, "NativeGpu: no GTT memory for chunk {}; it stays CPU-only", index);
++        return false;
++    }
++    // Copy the bytes the game already wrote, then put the GTT pages under the emulator's own
++    // view. A write by another guest thread between the copy and the remap would be lost; the
++    // game normally fills GPU memory after mapping it, so this is accepted for the experiment.
++    u8* view = backing_base + index * ChunkSize;
++    void* tmp = mmap(nullptr, ChunkSize, PROT_READ | PROT_WRITE, MAP_SHARED, static_cast<int>(fd), 0);
++    ASSERT_MSG(tmp != MAP_FAILED, "NativeGpu: chunk mmap failed: {}", strerror(errno));
++    std::memcpy(tmp, view, ChunkSize);
++    munmap(tmp, ChunkSize);
++    void* r = mmap(view, ChunkSize, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED,
++                   static_cast<int>(fd), 0);
++    ASSERT_MSG(r != MAP_FAILED, "NativeGpu: chunk view mmap failed: {}", strerror(errno));
++    close(static_cast<int>(fd));
++    // The memfd copy is no longer used by anyone once every view is remapped: give it back.
++    fallocate(memfd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, static_cast<off_t>(index * ChunkSize),
++              static_cast<off_t>(ChunkSize));
++    chunks.emplace(index, chunk);
++    promotions++;
++    return true;
++}
++
++int ChunkFd(u64 phys) {
++    if (!ready) {
++        return -1;
++    }
++    std::scoped_lock lk{mutex};
++    auto it = chunks.find(phys / ChunkSize);
++    if (it == chunks.end()) {
++        return -1;
 +    }
 +    // A fresh dma-buf fd for each mapping (the caller closes it): thousands of chunks would
 +    // otherwise pass the open-file limit.
 +    u32 fd = 0;
-+    if (api.bo_export(chunk.bo, 2, &fd) != 0) {
-+        UNREACHABLE_MSG("NativeGpu: export of chunk {} failed", index);
++    if (api.bo_export(it->second.bo, 2, &fd) != 0) {
++        return -1;
 +    }
 +    return static_cast<int>(fd);
++}
++
++void NoteMapped(u64 cpu_only_bytes) {
++    if (!ready) {
++        return;
++    }
++    cpu_only_seen += cpu_only_bytes;
++    std::scoped_lock lk{mutex};
++    LogCounts();
 +}
 +
 +static void UnmapLocked(u64 vaddr, u64 size);
@@ -237,7 +435,12 @@ index 00000000..a624e164
 +        const u64 in_chunk = p % ChunkSize;
 +        const u64 len = std::min(size - off, ChunkSize - in_chunk);
 +        auto it = chunks.find(p / ChunkSize);
-+        ASSERT_MSG(it != chunks.end(), "NativeGpu: mirror of an unknown chunk");
++        if (it == chunks.end()) {  // over the GTT budget: this piece stays CPU-only
++            LOG_WARNING(Render, "NativeGpu: {:#x}+{:#x} is not in GTT; the GPU cannot see it",
++                        vaddr + off, len);
++            off += len;
++            continue;
++        }
 +        Handle va{};
 +        u64 got = 0;
 +        if (api.va_alloc(dev, 0, len, 4096, vaddr + off, &got, &va, 0) != 0 || got != vaddr + off ||
@@ -285,9 +488,16 @@ index 00000000..a624e164
 +bool Enabled() {
 +    return false;
 +}
-+int ChunkFd(u64, u8*) {
++bool IsGpuChunk(u64) {
++    return false;
++}
++bool PromoteChunk(u64, u8*, int) {
++    return false;
++}
++int ChunkFd(u64) {
 +    return -1;
 +}
++void NoteMapped(u64) {}
 +void MirrorMap(u64, u64, u64) {}
 +void MirrorUnmap(u64, u64) {}
 +} // namespace NativeGpu
@@ -295,10 +505,10 @@ index 00000000..a624e164
 +#endif
 diff --git a/src/core/native_gpu.h b/src/core/native_gpu.h
 new file mode 100644
-index 00000000..3cf04c3d
+index 00000000..3ebd3ba3
 --- /dev/null
 +++ b/src/core/native_gpu.h
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,39 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// UraxOS: run PS4 GPU work on the PS4's own GPU (Liverpool) through amdgpu, on a real PS4.
 +#pragma once
@@ -314,9 +524,24 @@ index 00000000..3cf04c3d
 +// URAX_NATIVE_GPU=1 and an amdgpu render node that initialised.
 +bool Enabled();
 +
-+// PS4 direct memory: dma-buf fd of the GTT chunk that holds `phys` (created on first use and
-+// mapped into `backing_base` at the same offset), or -1. The caller closes the fd.
-+int ChunkFd(u64 phys, u8* backing_base);
++// Direct memory stays on the emulator's normal memfd backing; only the 2 MB chunks the GPU can
++// reach (a guest mapping with GPU read/write) move to GTT (2026-12-11: Minecraft maps 4.6 GB of
++// direct memory but the GPU-visible part is far smaller, and GFX7 cannot fault GPU pages in).
++
++// True if the chunk that holds `phys` lives in GTT.
++bool IsGpuChunk(u64 phys);
++
++// Moves the chunk that holds `phys` to GTT: copies its bytes from the memfd view, maps the GTT
++// pages over the emulator's view in `backing_base` and frees the memfd pages. False when the
++// GTT budget (URAX_NATIVE_GPU_BUDGET_MB, default 1536) is spent: the chunk stays CPU-only.
++// The caller remaps every guest view of the chunk afterwards.
++bool PromoteChunk(u64 phys, u8* backing_base, int memfd);
++
++// dma-buf fd of a GTT chunk (IsGpuChunk), or -1. The caller closes the fd.
++int ChunkFd(u64 phys);
++
++// Counts for the once-a-minute log line.
++void NoteMapped(u64 cpu_only_bytes);
 +
 +// Mirror a guest mapping of direct memory into the GPU's address space at the same address.
 +void MirrorMap(u64 vaddr, u64 phys, u64 size);
