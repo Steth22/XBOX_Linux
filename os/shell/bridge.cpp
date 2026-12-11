@@ -513,6 +513,8 @@ void Bridge::setTracker(WindowTracker *t) {
 }
 void Bridge::spawn(const QString &command) { QProcess::startDetached("/bin/sh", {"-c", command}); }
 void Bridge::consoleMode() { QProcess::startDetached("urax-shell", {}); }
+
+void Bridge::hideSelf() { m_window->hide(); }
 QString Bridge::windows() { return m_tracker ? m_tracker->json() : QStringLiteral("[]"); }
 void Bridge::winToggle(const QString &id) { if (m_tracker) m_tracker->toggle(id); }
 void Bridge::winActivate(const QString &id) { if (m_tracker) m_tracker->activate(id); }

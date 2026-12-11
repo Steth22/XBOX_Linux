@@ -205,7 +205,7 @@ int main(int argc, char *argv[]) {
     auto *view = new ShellView;
     view->setPage(page);
     view->setWindowTitle(surface == "console" ? "UraxOS" : "UraxOS " + surface);
-    if (surface == "bar" || surface == "console") {
+    if (surface == "bar" || surface == "console" || surface == "qm") {
       // Console: see-through, so the Quick Menu floats over a running game (the page paints
       // its own black background everywhere else).
       view->setAttribute(Qt::WA_TranslucentBackground);
@@ -228,9 +228,10 @@ int main(int argc, char *argv[]) {
     addScript(page, "qwebchannel", readFile(":/qtwebchannel/qwebchannel.js"), QWebEngineScript::DocumentCreation);
     addScript(page, "urax-bridge", "window.__URAX_SYS=" + sys + ";\n" + readFile(uiDir + "/bridge.js"), QWebEngineScript::DocumentCreation);
     const QString host = isWin ? "/host.js" : desktop ? "/host-pc.js" : (greeter ? "/host-greeter.js" : "/host.js");
-    if (!greeter) addScript(page, "urax-common", readFile(uiDir + "/host-common.js"), QWebEngineScript::DocumentReady);
-    addScript(page, "urax-i18n", readFile(uiDir + "/host-i18n.js"), QWebEngineScript::DocumentReady);
-    addScript(page, "urax-host", readFile(uiDir + host), QWebEngineScript::DocumentReady);
+    // The Quick Menu over a game (surface "qm") is a page of its own (qm.html), apart from Home.
+    if (!greeter && surface != "qm") addScript(page, "urax-common", readFile(uiDir + "/host-common.js"), QWebEngineScript::DocumentReady);
+    if (surface != "qm") addScript(page, "urax-i18n", readFile(uiDir + "/host-i18n.js"), QWebEngineScript::DocumentReady);
+    if (surface != "qm") addScript(page, "urax-host", readFile(uiDir + host), QWebEngineScript::DocumentReady);
     if (desktop && !isWin) addScript(page, "urax-desk", readFile(uiDir + "/host-desk.js"), QWebEngineScript::DocumentReady);
     if (desktop && !isWin) addScript(page, "urax-deskicons", readFile(uiDir + "/host-deskicons.js"), QWebEngineScript::DocumentReady);
     if (isWin) {
@@ -271,7 +272,7 @@ int main(int argc, char *argv[]) {
       });
       guard->start(30000);
     }
-    page->load(QUrl::fromLocalFile(uiDir + "/index.html"));
+    page->load(QUrl::fromLocalFile(uiDir + (surface == "qm" ? "/qm.html" : "/index.html")));
     return view;
   };
 
@@ -338,6 +339,7 @@ int main(int argc, char *argv[]) {
   };
 
   QList<ShellView *> views;
+  ShellView *qmView = nullptr;  // Console Mode: the Quick Menu over a game, its own surface
   if (desktop) {
     const QSize scr = app.primaryScreen()->size();
     auto *desk = makeView("desk"), *bar = makeView("bar");
@@ -410,6 +412,32 @@ int main(int argc, char *argv[]) {
       view->page()->runJavaScript("window.focus()");
     });
     views << view;
+    // The Quick Menu over a game (owner decision 2026-12-11): a see-through layer-shell surface
+    // of its own above everything, loaded once and kept hidden, so the PS button opens it at
+    // once and the game keeps running, visible, under it. It takes the keyboard while shown
+    // (the game loses focus, so it stops reading the controller).
+    if (!dev && !greeter) {
+      qmView = makeView("qm");
+      qmView->winId();
+      if (auto *ls = LayerShellQt::Window::get(qmView->windowHandle())) {
+        ls->setLayer(LayerShellQt::Window::LayerOverlay);
+        ls->setAnchors({LayerShellQt::Window::AnchorTop, LayerShellQt::Window::AnchorBottom,
+                        LayerShellQt::Window::AnchorLeft, LayerShellQt::Window::AnchorRight});
+        ls->setExclusiveZone(-1);
+        ls->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityExclusive);
+        ls->setScope("uraxos-qm");
+      }
+      qmView->resize(app.primaryScreen()->size());
+      // Shown only once its page is loaded; a crashed page process hides it (it reloads by itself),
+      // so a blank overlay never holds the keyboard.
+      qmView->setProperty("qmReady", false);
+      QObject::connect(qmView->page(), &QWebEnginePage::loadFinished, qmView, [qmView](bool ok) { qmView->setProperty("qmReady", ok); });
+      QObject::connect(qmView->page(), &QWebEnginePage::renderProcessTerminated, qmView, [qmView] {
+        qmView->setProperty("qmReady", false);
+        qmView->hide();
+      });
+      QObject::connect(app.primaryScreen(), &QScreen::geometryChanged, qmView, [qmView](const QRect &g) { qmView->resize(g.size()); });
+    }
   }
 
   // A surface hidden for a while (the console behind a game, the taskbar during a full-screen
@@ -475,6 +503,24 @@ int main(int argc, char *argv[]) {
       static const QStringList padLines{"guide", "guide-hold", "share", "shot", "capture-save", "capture-menu"};
       if (!appwin && padLines.contains(line)) {
         const bool onScreen = v->isVisible() && v->windowHandle() && v->windowHandle()->isActive();
+        // PS button over a game or app: the Quick Menu surface (pressed again: closed). Home and
+        // the console page are not touched.
+        if (qmView && (line == "guide" || line == "guide-hold")) {
+          if (qmView->isVisible()) {
+            qmView->page()->runJavaScript("window.qmClose ? qmClose() : 0");
+            continue;
+          }
+          if (!onScreen && qmView->property("qmReady").toBool()) {
+            qmView->show();
+            qmView->raise();
+            qmView->activateWindow();
+            qmView->setFocus();
+            if (auto *p = qmView->focusProxy()) p->setFocus();
+            qmView->page()->runJavaScript("window.qmOpen && qmOpen()");
+            continue;
+          }
+        }
+        if (qmView && qmView->isVisible() && line == "capture-menu") qmView->hide();  // Create menu needs the screen
         if (onScreen) continue;
         wake(v);
         if (line == "share" || line == "shot" || line == "capture-save") {

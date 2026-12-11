@@ -114,6 +114,7 @@
     surface: () => (window.__URAX_SYS || {}).surface,
     spawn: c => call('spawn', [c]),
     consoleMode: () => call('consoleMode', []),
+    hide: () => call('hideSelf', []),
     windows: cb => call('windows', [], J(cb)),
     winToggle: id => call('winToggle', [id]),
     winActivate: id => call('winActivate', [id]),

@@ -44,6 +44,7 @@ public slots:
   // PC Mode (desktop surfaces)
   void spawn(const QString &command);           // start an app detached (PC Mode)
   void consoleMode();                           // bring Console Mode to the front
+  void hideSelf();                              // hide this surface (the Quick Menu over a game)
   QString windows();                            // JSON list of real app windows
   void winToggle(const QString &id);
   void winActivate(const QString &id);

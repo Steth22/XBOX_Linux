@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>UraxOS Quick Menu</title>
+<!--
+  The Quick Menu over a game (owner decision 2026-12-11): its own see-through surface (main.cpp,
+  surface "qm"), apart from Home, so the PS button never takes the player out of the game. The
+  game keeps running, visible, under it. Same look as the console's Quick Menu.
+-->
+<style>
+  :root { --blue: #4FB3F6; --ink: #E8F1FB; --muted: rgba(232,241,251,.62); }
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; color: var(--ink);
+    font-family: 'Cairo', system-ui, 'Segoe UI', sans-serif; -webkit-user-select: none; user-select: none; cursor: default; }
+  #dim { position: fixed; inset: 0; background: rgba(4,8,16,.38); opacity: 0; transition: opacity .14s; }
+  #panel { position: fixed; left: 0; top: 0; bottom: 0; width: 33vw; min-width: 520px; box-sizing: border-box;
+    padding: 6vh 2.2vw; background: linear-gradient(90deg, rgba(9,15,28,.97), rgba(9,15,28,.9));
+    box-shadow: 18px 0 60px rgba(0,0,0,.45); transform: translateX(-104%); transition: transform .16s cubic-bezier(.2,.9,.25,1); }
+  body.open #dim { opacity: 1; }
+  body.open #panel { transform: none; }
+  #head { font-size: 2.2vh; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0 0 2.4vh 1.2vw; min-height: 3vh; }
+  .row { display: flex; align-items: center; gap: 1.2vw; min-height: 8.4vh; margin-bottom: .9vh; padding: 0 1.2vw;
+    border-radius: 2vh; font-size: 3.4vh; font-weight: 500; flex-wrap: wrap; box-sizing: border-box; }
+  .row.fc { background: var(--blue); color: #0B1220; }
+  .row svg { width: 3.6vh; height: 3.6vh; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .row .l { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .v { font-size: 2.8vh; opacity: .85; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bar { flex: 1 0 100%; height: 1.1vh; border-radius: .6vh; background: rgba(232,241,251,.18); overflow: hidden; margin: -1.2vh 0 1.6vh; }
+  .bar i { display: block; height: 100%; background: var(--ink); }
+  .row.fc .bar { background: rgba(11,18,32,.25); } .row.fc .bar i { background: #0B1220; }
+  .row.adj { outline: .45vh solid #fff; outline-offset: -.45vh; } .row.adj .bar { height: 1.7vh; }
+  .sw { width: 7vh; height: 3.8vh; border-radius: 1.9vh; background: rgba(232,241,251,.22); position: relative; flex: none; }
+  .sw::after { content: ""; position: absolute; left: .4vh; top: .4vh; width: 3vh; height: 3vh; border-radius: 50%; background: var(--ink); }
+  .sw.on { background: var(--blue); } .sw.on::after { left: 3.6vh; }
+  .row.fc .sw { background: rgba(11,18,32,.25); } .row.fc .sw.on { background: #0B1220; } .row.fc .sw.on::after { background: var(--blue); }
+  .dd { flex: 1 0 100%; margin: 0 0 1.4vh; border-radius: 1.4vh; background: rgba(11,18,32,.35); padding: .6vh; }
+  .dd div { font-size: 2.7vh; padding: 1vh 1.2vw; border-radius: 1vh; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dd div.cur::before { content: "✓ "; } .dd div.on { background: var(--ink); color: #0B1220; }
+  .hint { position: fixed; left: 2.2vw; bottom: 3.5vh; font-size: 2.2vh; color: rgba(232,241,251,.85); }
+  body:not(.open) .hint { display: none; }
+  #toast { position: fixed; right: 3vw; bottom: 4vh; background: rgba(9,15,28,.95); padding: 1.4vh 2vw; border-radius: 1.4vh;
+    font-size: 2.6vh; opacity: 0; transition: opacity .15s; }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div id="dim"></div>
+<div id="panel"><div id="head"></div><div id="list"></div></div>
+<div class="hint">✕ Select&nbsp;&nbsp;&nbsp;○ Back&nbsp;&nbsp;&nbsp;PS Close</div>
+<div id="toast"></div>
+<script>
+(function () {
+  const $ = s => document.querySelector(s);
+  const U = () => window.urax;
+  const svc = (name, op, x) => (U() ? U().svc(name, Object.assign({ op }, x || {})) : Promise.resolve({ ok: false }));
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const ICON = {
+    game: '<path d="M6.5 8h11a4.5 4.5 0 0 1 0 9h-11a4.5 4.5 0 0 1 0-9zM8.5 10.5v4M6.5 12.5h4"/>',
+    sound: '<path d="M4 9.5v5h4l5 4v-13l-5 4zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>',
+    home: '<path d="M4 11l8-7 8 7M6 10v9h12v-9"/>',
+    power: '<path d="M12 3v8M6.4 6.6a8 8 0 1 0 11.2 0"/>',
+    back: '<path d="M15 5l-7 7 7 7"/>'
+  };
+  let toastT;
+  const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 1800); };
+
+  // ---- what is running, sound state ---------------------------------------------------------
+  let RUN = null, A = { outputs: [], inputs: [], muted: false }, vol = 50;
+  const tidOf = s => (String(s || '').match(/\b([A-Z]{4}\d{5})\b/) || [])[1];
+  const cleanTitle = t => String(t || '').split('|').map(x => x.trim()).filter(x => x && !/^shadps4/i.test(x) && !/^[A-Z]{4}\d{5}$/.test(x)).pop() || '';
+  function refresh() {
+    if (!U()) return;
+    U().windows(list => {
+      list = (Array.isArray(list) ? list : []).filter(w => w.app && !/^uraxos/i.test(w.app));
+      const g = list.find(w => w.full || /shadps4/i.test(w.app + ' ' + w.title)) || list[0];
+      RUN = g ? { app: g.app, tid: tidOf(g.title), name: cleanTitle(g.title) || (tidOf(g.title) ? 'PS4 game' : (g.title || g.app)) } : null;
+      draw();
+    });
+    U().volume(v => { if (v >= 0) { vol = v; draw(); } });
+    svc('settings', 'audio-get').then(r => { if (r.ok) { A = r.result; draw(); } }).catch(() => {});
+  }
+
+  // ---- menu model ---------------------------------------------------------------------------
+  let confirmKey = null;  // a second Cross confirms Close game / Restart / Shut down
+  const ask = (key, label, run) => ({
+    l: () => confirmKey === key ? 'Press ✕ again: ' + label : label,
+    f() { if (confirmKey === key) { confirmKey = null; run(); } else { confirmKey = key; draw(); } }
+  });
+  const curName = list => (list.find(x => x.default) || {}).n || 'None';
+  let mode = null;  // null | 'vol' | {kind, i}
+  const ddHtml = kind => {
+    if (!mode || mode.kind !== kind) return '';
+    const list = kind === 'out' ? A.outputs : A.inputs;
+    return '<div class="dd">' + (list.length ? list.map((x, k) => '<div class="' + (k === mode.i ? 'on ' : '') + (x.default ? 'cur' : '') + '">' + esc(x.n) + '</div>').join('') : '<div>No devices found</div>') + '</div>';
+  };
+  function pickDevice(kind, k) {
+    const list = kind === 'out' ? A.outputs : A.inputs, x = list[k];
+    mode = null;
+    if (!x) { draw(); return; }
+    list.forEach(d => { d.default = d === x; });
+    draw();
+    svc('settings', 'audio-default', kind === 'out' ? { id: x.id, kind: 'output' } : { id: x.id }).then(r => {
+      toast(r.ok ? (kind === 'out' ? 'Audio Output: ' : 'Audio Input: ') + x.n : (r.error || 'Could not change the device'));
+      refresh();
+    });
+  }
+  function setMute(on) {
+    A.muted = on; draw();
+    svc('settings', 'audio-mute', { on }).then(r => { if (!r.ok) { A.muted = !on; draw(); toast(r.error || 'Could not change Mute'); } });
+  }
+  let closeSeq = 0;
+  function closeGame() {
+    const run = RUN;
+    if (!run) return;
+    svc('session', 'close-app', { app: run.app });
+    toast('Closing ' + run.name + '…');
+    const session = ++closeSeq;
+    const home = () => { if (session !== closeSeq) return; qmClose(); U() && U().consoleMode(); };
+    if (!run.tid) { setTimeout(home, 1200); return; }
+    setTimeout(() => svc('installer', 'ps4-running').then(r => {
+      const res = r && r.result && typeof r.result === 'object' && 'ok' in r.result ? r.result : r;
+      const still = res.ok && (res.result || []).includes(run.tid);
+      return still ? svc('installer', 'ps4-close', { tid: run.tid }) : null;
+    }).finally(home), 4000);
+  }
+  const MAIN = () => [
+    RUN && { icon: 'game', l: () => RUN.name, sub: () => [
+      { l: () => 'Return to game', f: qmClose },
+      ask('close', 'Close ' + RUN.name, closeGame)] },
+    { icon: 'sound', l: () => 'Sound', sub: () => [
+      { html: () => '<span class="l">Volume</span><span class="v">' + (A.muted ? 'Muted' : vol + '%') + '</span><span class="bar"><i style="width:' + vol + '%"></i></span>',
+        adj: () => mode === 'vol', f() { mode = mode === 'vol' ? null : 'vol'; draw(); } },
+      { html: () => '<span class="l">Mute</span><span class="sw' + (A.muted ? ' on' : '') + '"></span>', f() { setMute(!A.muted); } },
+      { html: () => '<span class="l">Audio Output</span><span class="v">' + esc(curName(A.outputs)) + ' ▾</span>' + ddHtml('out'),
+        adj: () => !!(mode && mode.kind === 'out'),
+        f() { if (mode && mode.kind === 'out') return pickDevice('out', mode.i); mode = { kind: 'out', i: Math.max(0, A.outputs.findIndex(x => x.default)) }; draw(); } },
+      { html: () => '<span class="l">Audio Input</span><span class="v">' + esc(curName(A.inputs)) + ' ▾</span>' + ddHtml('in'),
+        adj: () => !!(mode && mode.kind === 'in'),
+        f() { if (mode && mode.kind === 'in') return pickDevice('in', mode.i); mode = { kind: 'in', i: Math.max(0, A.inputs.findIndex(x => x.default)) }; draw(); } }] },
+    { icon: 'home', l: () => 'Home', f() { qmClose(); U() && U().consoleMode(); } },
+    { icon: 'power', l: () => 'Power', sub: () => [
+      ask('restart', 'Restart', () => U() && U().reboot()),
+      ask('off', 'Shut down', () => U() && U().quit())] }
+  ].filter(Boolean);
+
+  let at = 0, open = null, subAt = 0, openAt = 0;  // open = the main row whose items are shown
+  const items = () => open ? open.sub().concat([{ back: 1, l: () => 'Back', f: back }]) : MAIN();
+  function draw() {
+    const list = items();
+    if (open) subAt = Math.min(subAt, list.length - 1); else at = Math.min(at, list.length - 1);
+    const sel = open ? subAt : at;
+    $('#head').textContent = open ? open.l() : (RUN ? 'Quick Menu' : 'Quick Menu');
+    $('#list').innerHTML = list.map((it, k) => {
+      const icon = it.back ? ICON.back : it.icon ? ICON[it.icon] : '';
+      const body = it.html ? it.html() : '<span class="l">' + esc(it.l()) + '</span>';
+      return '<div class="row' + (k === sel ? ' fc' : '') + (it.adj && it.adj() ? ' adj' : '') + '" data-k="' + k + '">' + (icon ? '<svg viewBox="0 0 24 24">' + icon + '</svg>' : '') + body + '</div>';
+    }).join('');
+  }
+  function move(dy) {
+    confirmKey = null;
+    const n = items().length;
+    if (open) subAt = (subAt + dy + n) % n; else at = (at + dy + n) % n;
+    draw();
+  }
+  function ok() {
+    const list = items(), it = list[open ? subAt : at];
+    if (!it) return;
+    if (!open && it.sub) { open = it; openAt = at; subAt = 0; confirmKey = null; draw(); return; }
+    it.f && it.f();
+  }
+  function back() {
+    if (mode) { mode = null; draw(); return; }
+    confirmKey = null;
+    if (open) { at = openAt; open = null; draw(); return; }
+    qmClose();
+  }
+  function side(dx) {
+    if (mode === 'vol') {
+      if (A.muted) setMute(false);
+      vol = Math.max(0, Math.min(100, vol + (dx > 0 ? 5 : -5)));
+      U() && U().setVolume(vol);
+      draw();
+      return;
+    }
+    if (mode) return;
+    if (!open && dx > 0 && items()[at] && items()[at].sub) ok();
+    else if (open && dx < 0) back();
+  }
+  function nav(dy) {
+    if (mode === 'vol') { side(-dy); return; }
+    if (mode && mode.kind) {
+      const n = (mode.kind === 'out' ? A.outputs : A.inputs).length;
+      if (n) { mode.i = (mode.i + dy + n) % n; draw(); }
+      return;
+    }
+    move(dy);
+  }
+  function choose() { if (mode === 'vol') { mode = null; draw(); return; } ok(); }
+
+  // ---- open / close -------------------------------------------------------------------------
+  let shown = false;
+  window.qmOpen = function () {
+    shown = true; open = null; at = 0; subAt = 0; mode = null; confirmKey = null;
+    refresh(); draw();
+    padHeld = new Set(); repeatAt = {};  // PS is not one of the menu's buttons
+    requestAnimationFrame(() => document.body.classList.add('open'));
+    poll();
+  };
+  window.qmClose = function () {
+    if (!shown) return;
+    shown = false;
+    document.body.classList.remove('open');
+    setTimeout(() => { if (!shown && U()) U().hide(); }, 170);
+  };
+
+  // ---- controller and keyboard --------------------------------------------------------------
+  const pads = () => [...(navigator.getGamepads ? navigator.getGamepads() : [])].filter(Boolean);
+  function pressed() {
+    const s = [];
+    for (const p of pads()) {
+      p.buttons.forEach((b, i) => { if (b.pressed) s.push('b' + i); });
+      if (p.axes[1] < -0.6) s.push('up'); if (p.axes[1] > 0.6) s.push('down');
+      if (p.axes[0] < -0.6) s.push('left'); if (p.axes[0] > 0.6) s.push('right');
+    }
+    return s;
+  }
+  let padHeld = new Set(), repeatAt = {};
+  const ACT = { b0: choose, b1: back, b12: () => nav(-1), up: () => nav(-1), b13: () => nav(1), down: () => nav(1),
+    b14: () => side(-1), left: () => side(-1), b15: () => side(1), right: () => side(1) };
+  const REPEAT = new Set(['b12', 'b13', 'b14', 'b15', 'up', 'down', 'left', 'right']);
+  function poll() {
+    if (!shown) return;
+    const now = performance.now(), cur = new Set(pressed());
+    for (const k of cur) {
+      if (!ACT[k]) continue;
+      if (!padHeld.has(k)) { ACT[k](); repeatAt[k] = now + 320; }
+      else if (REPEAT.has(k) && repeatAt[k] && now >= repeatAt[k]) { ACT[k](); repeatAt[k] = now + 110; }
+    }
+    for (const k of Object.keys(repeatAt)) if (!cur.has(k)) delete repeatAt[k];
+    padHeld = cur;
+    requestAnimationFrame(poll);
+  }
+  addEventListener('keydown', e => {
+    if (!shown) return;
+    const k = e.key;
+    if (e.repeat && (k === 'Enter' || k === ' ')) { e.preventDefault(); return; }
+    if (k === 'ArrowUp') nav(-1); else if (k === 'ArrowDown') nav(1);
+    else if (k === 'ArrowLeft') side(-1); else if (k === 'ArrowRight') side(1);
+    else if (k === 'Enter' || k === ' ') choose();
+    else if (k === 'Escape' || k === 'Backspace') back();
+    else return;
+    e.preventDefault();
+  });
+  $('#dim').addEventListener('click', () => qmClose());
+  $('#list').addEventListener('click', e => {
+    const r = e.target.closest('.row'); if (!r) return;
+    const k = +r.dataset.k;
+    if (mode && mode.kind && e.target.closest('.dd div')) { pickDevice(mode.kind, [...r.querySelectorAll('.dd div')].indexOf(e.target.closest('.dd div'))); return; }
+    mode = null; if (open) subAt = k; else at = k; ok();
+  });
+})();
+</script>
+</body>
+</html>
