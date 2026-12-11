@@ -487,3 +487,12 @@ bundle, last release pack, pack tools).
   builds go to the PS4 over the LAN with put.py chunks (1 min) instead of the release (20 min).
 - Next (2d): submit ONE sanitized frame natively with its render target redirected to a private
   GTT buffer, compare bytes against the Vulkan frame; watchdog + GPU reset plan in place first.
+- 2026-12-11 step 2d: FIRST NATIVE FRAME on the PS4 (run 48844336088, Minecraft):
+  "NativeGpu replay: 16295 dwords, 442 BOs, submit 0, fence 0 signaled 1 in 8236 us". One full
+  sanitized DCB (~41 draws) ran on GFX ring 0 under Linux: no hang, no VM fault or reset in dmesg,
+  the game kept running (1200/1200 submits clean). Submit-to-fence 8.2 ms for the whole frame.
+  Not yet proven: the output. Colour target 0 (CB_COLOR0_BASE 0x2e8300000) did not pass the 1 MB
+  mirror probe, so the change check could not run; and no VM fault means the GPU did reach mapped
+  memory. Next (2e): find why that range reads as unmirrored (probe vs. piece layout, or a
+  render target allocated without the GPU flag), then compare the native frame's pixels with
+  the Vulkan frame; then (3) native submits every frame with real label handling.
