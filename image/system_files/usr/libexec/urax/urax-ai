@@ -162,9 +162,22 @@ class Control:
             return False
         # Any profile's stop counts: session() can come back empty (loginctl slow or busy), and
         # a stop must never be skipped because of that.
-        if any(Path('/run/user').glob('*/urax-ai-stopped')):
-            raise ToolError('The owner stopped AI control (Options or Esc on the device). Do not retry: ask the '
-                            'owner, who can allow it again in Settings > Developer > AI Full Control.')
+        # Owner decision 2026-12-11: a stop (Options/Esc) ends the AI's control at once and gives
+        # the owner his inputs back, but AI Full Control stays on. The next control call is refused
+        # once with the time of the stop, so the AI knows the owner stopped it (and must ask him);
+        # the call after that works again.
+        flags = list(Path('/run/user').glob('*/urax-ai-stopped'))
+        if flags:
+            when = ''
+            for f in flags:
+                try:
+                    when = when or f.read_text().strip()
+                    f.unlink()
+                except OSError:
+                    pass
+            raise ToolError(f'The owner pressed stop (Options or Esc on the device) at {when}: your control was ended '
+                            'and his controls were given back. Stop what you were doing and ask the owner before '
+                            'controlling the device again.')
         with self.lock:
             self.busy += 1
             self.last = time.monotonic()
@@ -254,7 +267,7 @@ class Control:
             self.finish()
         try:
             as_user(['notify-send', '-a', 'UraxOS', '-i', 'preferences-system-network-remote', 'AI control stopped',
-                     'You have the device back. To let the AI work again: Settings > Developer > AI Full Control.'], timeout=5)
+                     'You have the device back. The AI is told you stopped it and must ask you before going on.'], timeout=5)
         except (ToolError, OSError, subprocess.SubprocessError):
             pass
 
