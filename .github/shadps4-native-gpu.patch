@@ -12,7 +12,7 @@ index 0cba1ded..d611ca61 100644
           src/core/kernel/blockpool.cpp
           src/core/kernel/blockpool.h
 diff --git a/src/core/kernel/address_space.cpp b/src/core/kernel/address_space.cpp
-index bfff8aa1..4dd61f52 100644
+index bfff8aa1..e9fba613 100644
 --- a/src/core/kernel/address_space.cpp
 +++ b/src/core/kernel/address_space.cpp
 @@ -2,6 +2,7 @@
@@ -68,7 +68,7 @@ index bfff8aa1..4dd61f52 100644
          const int handle = fd != -1 ? fd : (phys_addr != -1 ? backing_fd : -1);
          const off_t host_offset = phys_addr != -1 ? phys_addr : 0;
          void* ret = mmap(reinterpret_cast<void*>(virtual_addr), size, prot, MAP_FIXED | flag,
-@@ -802,8 +813,110 @@ struct AddressSpace::Impl {
+@@ -802,8 +813,142 @@ struct AddressSpace::Impl {
          return ret;
      }
  
@@ -137,8 +137,49 @@ index bfff8aa1..4dd61f52 100644
 +                    int flag, bool gpu) {
 +        std::scoped_lock lk{views_mutex};
 +        if (gpu) {
-+            // Move every chunk this mapping touches to GTT, then remap the older views of those
-+            // chunks (they still point at the memfd pages, which the move frees).
++            PromoteRangeLocked(phys_addr, size);
++        }
++        ForgetViews(virtual_addr, size);
++        MapPieces(virtual_addr, phys_addr, size, prot, flag);
++        views[virtual_addr] = View{phys_addr, size, prot, flag};
++        if (gpu) {
++            NativeGpu::MirrorMap(virtual_addr, phys_addr, size);
++        } else {
++            NativeGpu::NoteMapped(size);
++        }
++        return reinterpret_cast<void*>(virtual_addr);
++    }
++
++    // A mapping that becomes GPU-visible after it was made (sceKernelMprotect adding GPU access,
++    // or flexible memory mapped with it): move its chunks to GTT and mirror it then. Before this,
++    // Minecraft's colour target (mapped CPU-only, then protected GPU RW) never reached the GPU VM.
++    void GpuMap(VAddr virtual_addr, u64 size, bool on) {
++        if (!native) {
++            return;
++        }
++        std::scoped_lock lk{views_mutex};
++        std::vector<std::pair<VAddr, View>> parts;
++        for (const auto& [va, v] : views) {
++            const VAddr lo = std::max<VAddr>(va, virtual_addr);
++            const VAddr hi = std::min<VAddr>(va + v.size, virtual_addr + size);
++            if (lo < hi) {
++                parts.emplace_back(lo, View{v.phys + (lo - va), hi - lo, v.prot, v.flag});
++            }
++        }
++        for (const auto& [va, v] : parts) {
++            if (on) {
++                PromoteRangeLocked(v.phys, v.size);
++                NativeGpu::MirrorMap(va, v.phys, v.size);
++            } else {
++                NativeGpu::MirrorUnmap(va, v.size);
++            }
++        }
++    }
++
++    // Caller holds views_mutex. Moves every chunk of [phys, phys+size) to GTT and remaps the
++    // views of those chunks (they still point at the memfd pages, which the move frees).
++    void PromoteRangeLocked(PAddr phys_addr, u64 size) {
++        {
 +            for (u64 c = phys_addr / NativeGpu::ChunkSize * NativeGpu::ChunkSize;
 +                 c < phys_addr + size; c += NativeGpu::ChunkSize) {
 +                if (NativeGpu::IsGpuChunk(c) || !NativeGpu::PromoteChunk(c, backing_base)) {
@@ -158,15 +199,6 @@ index bfff8aa1..4dd61f52 100644
 +#endif
 +            }
 +        }
-+        ForgetViews(virtual_addr, size);
-+        MapPieces(virtual_addr, phys_addr, size, prot, flag);
-+        views[virtual_addr] = View{phys_addr, size, prot, flag};
-+        if (gpu) {
-+            NativeGpu::MirrorMap(virtual_addr, phys_addr, size);
-+        } else {
-+            NativeGpu::NoteMapped(size);
-+        }
-+        return reinterpret_cast<void*>(virtual_addr);
 +    }
 +
      VAddr Unmap(VAddr virtual_addr, u64* size) {
@@ -179,7 +211,7 @@ index bfff8aa1..4dd61f52 100644
  
          int map_flags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED;
  #if !defined(__FreeBSD__)
-@@ -830,6 +943,25 @@ struct AddressSpace::Impl {
+@@ -830,6 +975,25 @@ struct AddressSpace::Impl {
  #endif
          int ret = mprotect(reinterpret_cast<void*>(virtual_addr), size, flags);
          ASSERT_MSG(ret == 0, "mprotect failed: {}", strerror(errno));
@@ -205,7 +237,7 @@ index bfff8aa1..4dd61f52 100644
      }
  
      int backing_fd;
-@@ -855,7 +987,7 @@ AddressSpace::AddressSpace() : impl{std::make_unique<Impl>()} {
+@@ -855,7 +1019,7 @@ AddressSpace::AddressSpace() : impl{std::make_unique<Impl>()} {
  
  AddressSpace::~AddressSpace() = default;
  
@@ -214,7 +246,7 @@ index bfff8aa1..4dd61f52 100644
      const VAddr end_addr = virtual_addr + size - 1;
      if (phys_addr != -1 && std::bit_width(end_addr) <= Traits::ADDRESS_SPACE_BITS) {
          const u64 base_page = virtual_addr >> Traits::PAGE_BITS;
-@@ -875,7 +1007,7 @@ void* AddressSpace::Map(VAddr virtual_addr, u64 size, PAddr phys_addr, bool is_e
+@@ -875,7 +1039,7 @@ void* AddressSpace::Map(VAddr virtual_addr, u64 size, PAddr phys_addr, bool is_e
      return impl->Map(virtual_addr, phys_addr, size, prot);
  #else
      const int flag = phys_addr != -1 ? MAP_SHARED : (MAP_ANONYMOUS | MAP_PRIVATE);
@@ -223,8 +255,21 @@ index bfff8aa1..4dd61f52 100644
  #endif
  }
  
+@@ -931,6 +1095,12 @@ void AddressSpace::Protect(VAddr virtual_addr, u64 size, MemoryPermission perms)
+     return impl->Protect(virtual_addr, size, read, write, execute);
+ }
+ 
++void AddressSpace::GpuMap(VAddr virtual_addr, u64 size, bool on) {
++#ifndef _WIN32
++    impl->GpuMap(virtual_addr, size, on);
++#endif
++}
++
+ boost::icl::interval_set<VAddr> AddressSpace::GetUsableRegions() {
+ #ifdef _WIN32
+     // On Windows, we need to obtain the accessible intervals from the implementation's regions.
 diff --git a/src/core/kernel/address_space.h b/src/core/kernel/address_space.h
-index e0c9b530..bddbe6ff 100644
+index e0c9b530..bf2c3ab0 100644
 --- a/src/core/kernel/address_space.h
 +++ b/src/core/kernel/address_space.h
 @@ -87,7 +87,9 @@ public:
@@ -238,6 +283,16 @@ index e0c9b530..bddbe6ff 100644
  
      /// Memory maps a specified file descriptor.
      void* MapFile(VAddr virtual_addr, u64 size, u64 offset, MemoryMapFlags flags, u32 prot,
+@@ -99,6 +101,9 @@ public:
+     /// Protects requested region.
+     void Protect(VAddr virtual_addr, u64 size, MemoryPermission perms);
+ 
++    // UraxOS native GPU: mirror (on) or unmirror an existing mapping in the GPU's address space.
++    void GpuMap(VAddr virtual_addr, u64 size, bool on);
++
+     // Returns an interval set containing all usable regions.
+     boost::icl::interval_set<VAddr> GetUsableRegions();
+ 
 diff --git a/src/core/kernel/dmem_map.cpp b/src/core/kernel/dmem_map.cpp
 index f96ff944..b02b46a6 100644
 --- a/src/core/kernel/dmem_map.cpp
@@ -251,6 +306,32 @@ index f96ff944..b02b46a6 100644
 +                     True(prot & MemoryProt::GpuReadWrite));
              if (rasterizer) {
                  rasterizer->RegisterMemory(vaddr + (cursor - phys_addr), entry_end - cursor);
+             }
+diff --git a/src/core/kernel/vm_map.cpp b/src/core/kernel/vm_map.cpp
+index 09fae0bd..39c96889 100644
+--- a/src/core/kernel/vm_map.cpp
++++ b/src/core/kernel/vm_map.cpp
+@@ -342,6 +342,9 @@ KernelError VmMap::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryP
+                                        [&](u64 phys_addr, u64 size, u64 map_offset) {
+                                            impl.Map(addr + map_offset, size, phys_addr,
+                                                     True(prot & MemoryProt::CpuExec));
++                                           if (True(prot & MemoryProt::GpuReadWrite)) {
++                                               impl.GpuMap(addr + map_offset, size, true);
++                                           }
+                                        });
+                 std::memset(reinterpret_cast<void*>(addr), 0, size);
+                 break;
+@@ -656,6 +659,11 @@ KernelError VmMap::Protect(DmemManager& dmem, VAddr start, VAddr end, MemoryProt
+             if (auto prot = entry->protection; prot != old) {
+                 impl.Protect(entry->start, entry->Size(), ToHostPerm(prot));
+             }
++            if (!had_gpu && entry->IsGpuMapping()) {
++                impl.GpuMap(entry->start, entry->Size(), true);
++            } else if (had_gpu && !entry->IsGpuMapping()) {
++                impl.GpuMap(entry->start, entry->Size(), false);
++            }
+             if (rasterizer && !had_gpu && entry->IsGpuMapping()) {
+                 rasterizer->MapMemory(entry->start, entry->Size());
              }
 diff --git a/src/core/libraries/gnmdriver/gnmdriver.cpp b/src/core/libraries/gnmdriver/gnmdriver.cpp
 index ee0dfe80..08d8393d 100644

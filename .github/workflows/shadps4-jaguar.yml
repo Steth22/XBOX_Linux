@@ -66,7 +66,7 @@ jobs:
           ninja -C build CMakeFiles/shadps4.dir/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp.o CMakeFiles/shadps4.dir/src/video_core/amdgpu/pipeline_regs.cpp.o CMakeFiles/shadps4.dir/src/video_core/amdgpu/liverpool.cpp.o CMakeFiles/shadps4.dir/src/core/libraries/avplayer/avplayer_state.cpp.o CMakeFiles/shadps4.dir/src/input/controller.cpp.o
           # The native GPU files first, so a mistake there fails in a minute, not after the full build.
           if [ "$GITHUB_REF_NAME" = urax/native-gpu ]; then
-            ninja -C build CMakeFiles/shadps4.dir/src/core/native_gpu.cpp.o CMakeFiles/shadps4.dir/src/core/libraries/gnmdriver/gnmdriver.cpp.o CMakeFiles/shadps4.dir/src/core/kernel/address_space.cpp.o
+            ninja -C build CMakeFiles/shadps4.dir/src/core/native_gpu.cpp.o CMakeFiles/shadps4.dir/src/core/libraries/gnmdriver/gnmdriver.cpp.o CMakeFiles/shadps4.dir/src/core/kernel/address_space.cpp.o CMakeFiles/shadps4.dir/src/core/kernel/vm_map.cpp.o
           fi
           if ! cmake --build build -j"$(nproc)" >build.log 2>&1; then
             tail -n 120 build.log
