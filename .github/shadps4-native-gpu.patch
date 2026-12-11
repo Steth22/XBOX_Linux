@@ -12,7 +12,7 @@ index 0cba1ded..d611ca61 100644
           src/core/kernel/blockpool.cpp
           src/core/kernel/blockpool.h
 diff --git a/src/core/kernel/address_space.cpp b/src/core/kernel/address_space.cpp
-index bfff8aa1..3bb0c89a 100644
+index bfff8aa1..bf9a4f93 100644
 --- a/src/core/kernel/address_space.cpp
 +++ b/src/core/kernel/address_space.cpp
 @@ -13,6 +13,7 @@
@@ -39,7 +39,7 @@ index bfff8aa1..3bb0c89a 100644
          // NOTE: If you add MFD_HUGETLB or whatever, remember that FBSD will break (libc bug)
          // so please, do not, add MFD_* whatever unless you ifdef it away (must be 0 for FBSD)
          // using sized pages as well causes incessant vm_reclaim calls in kernel, do not use on FBSD
-@@ -794,6 +804,20 @@ struct AddressSpace::Impl {
+@@ -794,6 +804,21 @@ struct AddressSpace::Impl {
              phys_addr = -1;
          }
  #endif
@@ -48,10 +48,11 @@ index bfff8aa1..3bb0c89a 100644
 +            for (u64 off = 0; off < size;) {
 +                const u64 p = phys_addr + off;
 +                const u64 len = std::min<u64>(size - off, NativeGpu::ChunkSize - p % NativeGpu::ChunkSize);
++                const int cfd = NativeGpu::ChunkFd(p, backing_base);
 +                void* r = mmap(reinterpret_cast<void*>(virtual_addr + off), len, prot,
-+                               MAP_FIXED | flag, NativeGpu::ChunkFd(p, backing_base),
-+                               static_cast<off_t>(p % NativeGpu::ChunkSize));
++                               MAP_FIXED | flag, cfd, static_cast<off_t>(p % NativeGpu::ChunkSize));
 +                ASSERT_MSG(r != MAP_FAILED, "mmap of GPU memory failed: {}", strerror(errno));
++                close(cfd);
 +                off += len;
 +            }
 +            NativeGpu::MirrorMap(virtual_addr, phys_addr, size);
@@ -60,7 +61,7 @@ index bfff8aa1..3bb0c89a 100644
          const int handle = fd != -1 ? fd : (phys_addr != -1 ? backing_fd : -1);
          const off_t host_offset = phys_addr != -1 ? phys_addr : 0;
          void* ret = mmap(reinterpret_cast<void*>(virtual_addr), size, prot, MAP_FIXED | flag,
-@@ -804,6 +828,7 @@ struct AddressSpace::Impl {
+@@ -804,6 +829,7 @@ struct AddressSpace::Impl {
  
      VAddr Unmap(VAddr virtual_addr, u64* size) {
          ASSERT_MSG(size != nullptr && *size > 0, "Invalid unmap size");
@@ -70,10 +71,10 @@ index bfff8aa1..3bb0c89a 100644
  #if !defined(__FreeBSD__)
 diff --git a/src/core/native_gpu.cpp b/src/core/native_gpu.cpp
 new file mode 100644
-index 00000000..52a53b03
+index 00000000..a624e164
 --- /dev/null
 +++ b/src/core/native_gpu.cpp
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,218 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// UraxOS: run PS4 GPU work on the PS4's own GPU (Liverpool) through amdgpu, on a real PS4.
 +// libdrm_amdgpu is loaded at run time: without it (any other PC) this file does nothing.
@@ -121,7 +122,7 @@ index 00000000..52a53b03
 +
 +struct Chunk {
 +    Handle bo{};
-+    int fd = -1;
++    int fd = -1;  // unused
 +};
 +
 +struct Mirror {
@@ -202,13 +203,19 @@ index 00000000..52a53b03
 +        if (api.bo_alloc(dev, &req, &chunk.bo) != 0 || api.bo_export(chunk.bo, 2, &fd) != 0) {
 +            UNREACHABLE_MSG("NativeGpu: no GTT memory for direct memory chunk {}", index);
 +        }
-+        chunk.fd = static_cast<int>(fd);
 +        // The emulator's own view of direct memory sees the same pages.
 +        void* view = mmap(backing_base + index * ChunkSize, ChunkSize, PROT_READ | PROT_WRITE,
-+                          MAP_SHARED | MAP_FIXED, chunk.fd, 0);
++                          MAP_SHARED | MAP_FIXED, static_cast<int>(fd), 0);
 +        ASSERT_MSG(view != MAP_FAILED, "NativeGpu: chunk view mmap failed: {}", strerror(errno));
++        close(static_cast<int>(fd));
 +    }
-+    return chunk.fd;
++    // A fresh dma-buf fd for each mapping (the caller closes it): thousands of chunks would
++    // otherwise pass the open-file limit.
++    u32 fd = 0;
++    if (api.bo_export(chunk.bo, 2, &fd) != 0) {
++        UNREACHABLE_MSG("NativeGpu: export of chunk {} failed", index);
++    }
++    return static_cast<int>(fd);
 +}
 +
 +static void UnmapLocked(u64 vaddr, u64 size);
@@ -288,7 +295,7 @@ index 00000000..52a53b03
 +#endif
 diff --git a/src/core/native_gpu.h b/src/core/native_gpu.h
 new file mode 100644
-index 00000000..d70e103a
+index 00000000..3cf04c3d
 --- /dev/null
 +++ b/src/core/native_gpu.h
 @@ -0,0 +1,24 @@
@@ -308,7 +315,7 @@ index 00000000..d70e103a
 +bool Enabled();
 +
 +// PS4 direct memory: dma-buf fd of the GTT chunk that holds `phys` (created on first use and
-+// mapped into `backing_base` at the same offset), or -1.
++// mapped into `backing_base` at the same offset), or -1. The caller closes the fd.
 +int ChunkFd(u64 phys, u8* backing_base);
 +
 +// Mirror a guest mapping of direct memory into the GPU's address space at the same address.
