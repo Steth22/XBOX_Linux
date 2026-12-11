@@ -70,10 +70,10 @@ index bfff8aa1..3bb0c89a 100644
  #if !defined(__FreeBSD__)
 diff --git a/src/core/native_gpu.cpp b/src/core/native_gpu.cpp
 new file mode 100644
-index 00000000..558a1fa8
+index 00000000..52a53b03
 --- /dev/null
 +++ b/src/core/native_gpu.cpp
-@@ -0,0 +1,201 @@
+@@ -0,0 +1,212 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// UraxOS: run PS4 GPU work on the PS4's own GPU (Liverpool) through amdgpu, on a real PS4.
 +// libdrm_amdgpu is loaded at run time: without it (any other PC) this file does nothing.
@@ -186,6 +186,17 @@ index 00000000..558a1fa8
 +    auto [it, fresh] = chunks.try_emplace(index);
 +    Chunk& chunk = it->second;
 +    if (fresh) {
++        // Budget: past it the game is stopped instead of the whole console running out of
++        // memory (URAX_NATIVE_GPU_BUDGET_MB, default 2048).
++        static const u64 budget = [] {
++            const char* b = std::getenv("URAX_NATIVE_GPU_BUDGET_MB");
++            return (b ? std::strtoull(b, nullptr, 10) : 2048ULL) << 20;
++        }();
++        if ((chunks.size()) * ChunkSize > budget) {
++            LOG_CRITICAL(Render, "NativeGpu: direct memory budget of {} MB reached, stopping",
++                         budget >> 20);
++            std::_Exit(3);
++        }
 +        BoAlloc req{ChunkSize, 64ULL << 10, GemGtt, 0};
 +        u32 fd = 0;
 +        if (api.bo_alloc(dev, &req, &chunk.bo) != 0 || api.bo_export(chunk.bo, 2, &fd) != 0) {
@@ -277,10 +288,10 @@ index 00000000..558a1fa8
 +#endif
 diff --git a/src/core/native_gpu.h b/src/core/native_gpu.h
 new file mode 100644
-index 00000000..0bf1511f
+index 00000000..d70e103a
 --- /dev/null
 +++ b/src/core/native_gpu.h
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,24 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// UraxOS: run PS4 GPU work on the PS4's own GPU (Liverpool) through amdgpu, on a real PS4.
 +#pragma once
@@ -289,7 +300,9 @@ index 00000000..0bf1511f
 +
 +namespace NativeGpu {
 +
-+constexpr u64 ChunkSize = 64ULL << 20;
++// Small chunks: GTT pages are allocated in full when a chunk is made and cannot be swapped,
++// so only what the game maps is taken (64 MB chunks froze the PS4 on 2026-12-11).
++constexpr u64 ChunkSize = 2ULL << 20;
 +
 +// URAX_NATIVE_GPU=1 and an amdgpu render node that initialised.
 +bool Enabled();
