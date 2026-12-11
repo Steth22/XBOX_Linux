@@ -37,6 +37,9 @@ jobs:
           # sceAvPlayerStop on a stopped player succeeds, as on the PS4 (Rayman Legends traps).
           git apply --check "$GITHUB_WORKSPACE/.github/shadps4-avplayer-stop.patch"
           git apply "$GITHUB_WORKSPACE/.github/shadps4-avplayer-stop.patch"
+          # A controller unplugged and plugged back in works again (owner report 2026-12-11).
+          git apply --check "$GITHUB_WORKSPACE/.github/shadps4-pad-hotplug.patch"
+          git apply "$GITHUB_WORKSPACE/.github/shadps4-pad-hotplug.patch"
           # UraxOS native GPU experiment (URAX_NATIVE_GPU=1 on a real PS4): only on its own branch.
           if [ "$GITHUB_REF_NAME" = urax/native-gpu ]; then
             git apply --check "$GITHUB_WORKSPACE/.github/shadps4-native-gpu.patch"
@@ -50,7 +53,7 @@ jobs:
           cd src
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
             -DCMAKE_C_FLAGS="-march=btver2" -DCMAKE_CXX_FLAGS="-march=btver2" > /dev/null
-          ninja -C build CMakeFiles/shadps4.dir/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp.o CMakeFiles/shadps4.dir/src/video_core/amdgpu/pipeline_regs.cpp.o CMakeFiles/shadps4.dir/src/video_core/amdgpu/liverpool.cpp.o CMakeFiles/shadps4.dir/src/core/libraries/avplayer/avplayer_state.cpp.o
+          ninja -C build CMakeFiles/shadps4.dir/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp.o CMakeFiles/shadps4.dir/src/video_core/amdgpu/pipeline_regs.cpp.o CMakeFiles/shadps4.dir/src/video_core/amdgpu/liverpool.cpp.o CMakeFiles/shadps4.dir/src/core/libraries/avplayer/avplayer_state.cpp.o CMakeFiles/shadps4.dir/src/input/controller.cpp.o
           if ! cmake --build build -j"$(nproc)" >build.log 2>&1; then
             tail -n 120 build.log
             exit 1

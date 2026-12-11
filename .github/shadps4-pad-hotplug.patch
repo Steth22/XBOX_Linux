@@ -1,0 +1,94 @@
+diff --git a/src/imgui/renderer/imgui_impl_sdl3.cpp b/src/imgui/renderer/imgui_impl_sdl3.cpp
+--- a/src/imgui/renderer/imgui_impl_sdl3.cpp
++++ b/src/imgui/renderer/imgui_impl_sdl3.cpp
+@@ -8,7 +8,6 @@
+ #include "core/emulator_settings.h"
+ #include "core/kernel/kernel.h"
+ #include "imgui_impl_sdl3.h"
+-#include "input/controller.h"
+ #include "input/input_handler.h"
+ #include "sdl_window.h"
+
+@@ -737,25 +736,21 @@
+     ImGuiIO& io = ImGui::GetIO();
+     SdlData* bd = GetBackendData();
+
+-    auto& controllers = *Common::Singleton<Input::GameControllers>::Instance();
+-    SDL_Gamepad* SDLGamepad = controllers[0]->m_sdl_gamepad;
+     // Update list of gamepads to use
+     if (bd->want_update_gamepads_list && bd->gamepad_mode != ImGui_ImplSDL3_GamepadMode_Manual) {
+-        if (SDLGamepad) {
+-            bd->gamepads.push_back(SDLGamepad);
+-            bd->want_update_gamepads_list = false;
+-        } else {
+-            CloseGamepads();
+-            int sdl_gamepads_count = 0;
+-            const SDL_JoystickID* sdl_gamepads = SDL_GetGamepads(&sdl_gamepads_count);
+-            for (int n = 0; n < sdl_gamepads_count; n++)
+-                if (SDL_Gamepad* gamepad = SDL_OpenGamepad(sdl_gamepads[n])) {
+-                    bd->gamepads.push_back(gamepad);
+-                    if (bd->gamepad_mode == ImGui_ImplSDL3_GamepadMode_AutoFirst)
+-                        break;
++        CloseGamepads();
++        int sdl_gamepads_count = 0;
++        SDL_JoystickID* sdl_gamepads = SDL_GetGamepads(&sdl_gamepads_count);
++        for (int n = 0; n < sdl_gamepads_count; n++) {
++            if (SDL_Gamepad* gamepad = SDL_OpenGamepad(sdl_gamepads[n])) {
++                bd->gamepads.push_back(gamepad);
++                if (bd->gamepad_mode == ImGui_ImplSDL3_GamepadMode_AutoFirst) {
++                    break;
+                 }
+-            bd->want_update_gamepads_list = false;
++            }
+         }
++        SDL_free(sdl_gamepads);
++        bd->want_update_gamepads_list = false;
+     }
+
+     // FIXME: Technically feeding gamepad shouldn't depend on this now that they are regular inputs.
+diff --git a/src/input/controller.cpp b/src/input/controller.cpp
+--- a/src/input/controller.cpp
++++ b/src/input/controller.cpp
+@@ -176,7 +176,10 @@
+ void GameController::DisconnectController() {
+     std::lock_guard lock{m_state_mutex};
+     m_states_queue.Clear();
+-    m_sdl_gamepad = nullptr;
++    if (m_sdl_gamepad) {
++        SDL_CloseGamepad(m_sdl_gamepad);
++        m_sdl_gamepad = nullptr;
++    }
+
+     const u8 connected_count = m_state.connected_count;
+     m_state = {};
+@@ -337,7 +340,6 @@
+                 controllers[i]->m_pad_name.clear();
+                 controllers[i]->m_low_battery_notified = false;
+                 controllers[i]->m_pending_handover_notif = false;
+-                SDL_CloseGamepad(pad);
+                 controllers[i]->DisconnectController();
+                 controllers[i]->user_id = -1;
+                 slot_taken[i] = false;
+@@ -358,11 +360,6 @@
+         if (assigned_ids.contains(id))
+             continue;
+
+-        SDL_Gamepad* pad = SDL_OpenGamepad(id);
+-        if (!pad) {
+-            continue;
+-        }
+-
+         for (int i = 0; i < 4; i++) {
+             if (!slot_taken[i]) {
+                 auto u = UserManagement.GetUserByPlayerIndex(i + 1);
+@@ -370,6 +367,10 @@
+                     LOG_INFO(Input, "User {} not found", i + 1);
+                     continue; // for now, if you don't specify who Player N is in the config,
+                               // Player N won't be registered at all
++                }
++                SDL_Gamepad* pad = SDL_OpenGamepad(id);
++                if (!pad) {
++                    break;
+                 }
+                 auto* c = controllers[i];
+                 LOG_INFO(Input, "Gamepad registered for slot {}! Handle: {}", i,
