@@ -334,10 +334,10 @@ index 09fae0bd..39c96889 100644
                  rasterizer->MapMemory(entry->start, entry->Size());
              }
 diff --git a/src/core/libraries/gnmdriver/gnmdriver.cpp b/src/core/libraries/gnmdriver/gnmdriver.cpp
-index ee0dfe80..08d8393d 100644
+index ee0dfe80..2d1988f6 100644
 --- a/src/core/libraries/gnmdriver/gnmdriver.cpp
 +++ b/src/core/libraries/gnmdriver/gnmdriver.cpp
-@@ -21,6 +21,8 @@
+@@ -21,10 +21,13 @@
  #include "core/libraries/kernel/process.h"
  #include "core/libraries/libs.h"
  #include "core/libraries/videoout/video_out.h"
@@ -346,7 +346,12 @@ index ee0dfe80..08d8393d 100644
  #include "core/platform.h"
  #include "video_core/amdgpu/liverpool.h"
  #include "video_core/amdgpu/pm4_cmds.h"
-@@ -2338,6 +2340,14 @@ static inline s32 PerformSubmit(u32 count, const u32* dcb_gpu_addrs[], u32* dcb_
+ #include "video_core/renderer_vulkan/vk_presenter.h"
++#include "video_core/renderer_vulkan/vk_rasterizer.h"
+ 
+ extern Frontend::WindowSDL* g_window;
+ std::unique_ptr<Vulkan::Presenter> presenter;
+@@ -2338,6 +2341,34 @@ static inline s32 PerformSubmit(u32 count, const u32* dcb_gpu_addrs[], u32* dcb_
          const auto* ccb = ccb_gpu_addrs ? ccb_gpu_addrs[cbpair] : nullptr;
          const auto ccb_size_in_bytes = ccb_sizes_in_bytes ? ccb_sizes_in_bytes[cbpair] : 0;
  
@@ -358,15 +363,35 @@ index ee0dfe80..08d8393d 100644
 +            NativeGpu::AnalyzeSubmit(dcb_gpu_addrs[cbpair], dcb_sizes_in_bytes[cbpair], ccb,
 +                                     ccb_size_in_bytes);
 +        }
++        // UraxOS step 3: a clean DCB runs on the GPU itself; the flip handler makes the
++        // presenter re-read the natively drawn targets and fires the flip interrupt.
++        static const bool native_flip_hooked = [] {
++            NativeGpu::SetFlipHandler([](std::vector<std::pair<u64, u64>> targets) {
++                liverpool->SendCommand([t = std::move(targets)] {
++                    if (auto* r = liverpool->GetRasterizer()) {
++                        for (const auto& [addr, size] : t) {
++                            r->InvalidateMemory(addr, size);
++                        }
++                    }
++                    Platform::IrqC::Instance()->Signal(Platform::InterruptId::GfxFlip);
++                });
++            });
++            return true;
++        }();
++        (void)native_flip_hooked;
++        if (NativeGpu::SubmitNative(dcb_gpu_addrs[cbpair], dcb_sizes_in_bytes[cbpair])) {
++            continue;
++        }
++
          const auto dcb_size_dw = dcb_sizes_in_bytes[cbpair] >> 2;
          const auto ccb_size_dw = ccb_size_in_bytes >> 2;
  
 diff --git a/src/core/native_gpu.cpp b/src/core/native_gpu.cpp
 new file mode 100644
-index 00000000..0ce427df
+index 00000000..5567c9f8
 --- /dev/null
 +++ b/src/core/native_gpu.cpp
-@@ -0,0 +1,1041 @@
+@@ -0,0 +1,1342 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// UraxOS: run PS4 GPU work on the PS4's own GPU (Liverpool) through amdgpu, on a real PS4.
 +// libdrm_amdgpu is loaded at run time: without it (any other PC) this file does nothing.
@@ -377,6 +402,10 @@ index 00000000..0ce427df
 +#include <algorithm>
 +#include <array>
 +#include <atomic>
++#include <thread>
++#include <functional>
++#include <deque>
++#include <condition_variable>
 +#include <chrono>
 +#include <ctime>
 +#include <cerrno>
@@ -1344,6 +1373,299 @@ index 00000000..0ce427df
 +}
 +} // namespace
 +
++// ---- Step 3: run every clean DCB on the GPU (URAX_NATIVE_GPU_RUN=1) ----
++// The guest thread sanitizes and queues; one worker does, in order: the CPU waits on emulator
++// labels, the submit, a bounded fence wait, the label writes, and (for a flip) hands the colour
++// targets to the flip handler, which re-reads them for the presenter and signals the flip.
++namespace {
++struct Job {
++    std::vector<u32> ib;
++    std::vector<HostOp> ops;
++    std::vector<std::pair<u64, u64>> targets;
++    bool flip = false;
++};
++
++bool CheckWait(const HostOp& o) {
++    const u32 v = *reinterpret_cast<volatile const u32*>(o.addr) & o.mask;
++    const u32 r = o.value & o.mask;
++    switch (o.func) {
++    case 0: return true;
++    case 1: return v < r;
++    case 2: return v <= r;
++    case 3: return v == r;
++    case 4: return v != r;
++    case 5: return v >= r;
++    case 6: return v > r;
++    default: return true;
++    }
++}
++
++class Runner {
++public:
++    std::function<void(std::vector<std::pair<u64, u64>>)> on_flip;
++    std::atomic<bool> broken{false};
++
++    bool Start() {
++        t = SelfTestApi{
++            reinterpret_cast<decltype(SelfTestApi::ctx_create)>(dlsym(amdgpu_lib, "amdgpu_cs_ctx_create")),
++            reinterpret_cast<decltype(SelfTestApi::ctx_free)>(dlsym(amdgpu_lib, "amdgpu_cs_ctx_free")),
++            reinterpret_cast<decltype(SelfTestApi::submit)>(dlsym(amdgpu_lib, "amdgpu_cs_submit")),
++            reinterpret_cast<decltype(SelfTestApi::query_fence_status)>(
++                dlsym(amdgpu_lib, "amdgpu_cs_query_fence_status")),
++            reinterpret_cast<decltype(SelfTestApi::bo_cpu_map)>(dlsym(amdgpu_lib, "amdgpu_bo_cpu_map")),
++            reinterpret_cast<decltype(SelfTestApi::bo_cpu_unmap)>(dlsym(amdgpu_lib, "amdgpu_bo_cpu_unmap")),
++            reinterpret_cast<decltype(SelfTestApi::bo_free)>(dlsym(amdgpu_lib, "amdgpu_bo_free")),
++            reinterpret_cast<decltype(SelfTestApi::bo_list_create)>(dlsym(amdgpu_lib, "amdgpu_bo_list_create")),
++            reinterpret_cast<decltype(SelfTestApi::bo_list_destroy)>(dlsym(amdgpu_lib, "amdgpu_bo_list_destroy")),
++        };
++        if (!t.ctx_create || !t.submit || !t.query_fence_status || !t.bo_cpu_map ||
++            !t.bo_list_create || !t.bo_list_destroy || t.ctx_create(dev, &ctx) != 0) {
++            LOG_ERROR(Render, "NativeGpu run: could not create a GPU context");
++            return false;
++        }
++        worker = std::thread([this] { Loop(); });
++        LOG_INFO(Render, "NativeGpu run: frames go to the GPU directly");
++        return true;
++    }
++
++    void Push(Job&& j) {
++        std::unique_lock lk{m};
++        room.wait(lk, [&] { return q.size() < 3 || broken; });
++        q.push_back(std::move(j));
++        ready.notify_one();
++    }
++
++private:
++    bool EnsureIb(u64 dw) {
++        const u64 bytes = ((dw * 4) + 0xFFFF) & ~0xFFFFULL;
++        if (bytes <= ib_bytes) {
++            return true;
++        }
++        if (ib) {
++            t.bo_cpu_unmap(ib);
++            api.bo_va_op(ib, 0, ib_bytes, ib_va, PageRwx, VaUnmap);
++            api.va_free(va_range);
++            t.bo_free(ib);
++            ib = {};
++        }
++        BoAlloc alloc{bytes, 4096, GemGtt, 0};
++        if (api.bo_alloc(dev, &alloc, &ib) != 0 ||
++            api.va_alloc(dev, 0, bytes, 4096, 0, &ib_va, &va_range, 0) != 0 ||
++            api.bo_va_op(ib, 0, bytes, ib_va, PageRwx, VaMap) != 0 || t.bo_cpu_map(ib, &ib_cpu) != 0) {
++            return false;
++        }
++        ib_bytes = bytes;
++        list_n = 0; // the IB is in the BO list: rebuild it
++        return true;
++    }
++
++    bool EnsureList() {
++        std::vector<Handle> bos;
++        {
++            std::scoped_lock lk{mutex};
++            if (chunks.size() == list_n && list) {
++                return true;
++            }
++            for (const auto& [idx, c] : chunks) {
++                bos.push_back(c.bo);
++            }
++        }
++        const size_t n = bos.size();
++        bos.push_back(ib);
++        if (list) {
++            t.bo_list_destroy(list);
++            list = {};
++        }
++        if (t.bo_list_create(dev, u32(bos.size()), bos.data(), nullptr, &list) != 0) {
++            return false;
++        }
++        list_n = n;
++        return true;
++    }
++
++    void Loop() {
++        std::vector<std::pair<u64, u64>> targets;
++        u64 jobs = 0, gpu_us = 0, wait_us = 0, flips = 0;
++        auto last_log = std::chrono::steady_clock::now();
++        for (;;) {
++            Job j;
++            {
++                std::unique_lock lk{m};
++                ready.wait(lk, [&] { return !q.empty(); });
++                j = std::move(q.front());
++                q.pop_front();
++                room.notify_all();
++            }
++            const auto t0 = std::chrono::steady_clock::now();
++            for (const auto& o : j.ops) {
++                if (!o.wait) {
++                    continue;
++                }
++                for (u64 spin = 0; !CheckWait(o); ++spin) {
++                    if (spin < 200) {
++                        std::this_thread::yield();
++                    } else {
++                        std::this_thread::sleep_for(std::chrono::microseconds(200));
++                    }
++                }
++            }
++            const auto t1 = std::chrono::steady_clock::now();
++            if (!broken) {
++                if (!EnsureIb(j.ib.size() + 8) || !EnsureList()) {
++                    LOG_ERROR(Render, "NativeGpu run: IB / BO list setup failed, stopping");
++                    broken = true;
++                } else {
++                    const u64 dw = (j.ib.size() + 7) & ~7ULL;
++                    auto* w = static_cast<u32*>(ib_cpu);
++                    std::copy(j.ib.begin(), j.ib.end(), w);
++                    std::fill(w + j.ib.size(), w + dw, 0x80000000u);
++                    CsIbInfo info{0, ib_va, u32(dw)};
++                    CsRequest req{};
++                    req.ip_type = 0;
++                    req.resources = list;
++                    req.number_of_ibs = 1;
++                    req.ibs = &info;
++                    u32 signaled = 0;
++                    const int sub = t.submit(ctx, 0, &req, 1);
++                    if (sub == 0) {
++                        CsFence f{ctx, 0, 0, 0, req.seq_no};
++                        t.query_fence_status(&f, 2'000'000'000ULL, 0, &signaled);
++                    }
++                    if (sub != 0 || !signaled) {
++                        LOG_ERROR(Render, "NativeGpu run: submit {} signaled {}: stopping", sub,
++                                  signaled);
++                        broken = true; // buffers stay allocated: the GPU may still read them
++                    }
++                }
++            }
++            const auto t2 = std::chrono::steady_clock::now();
++            for (const auto& o : j.ops) {
++                if (!o.wait) {
++                    *reinterpret_cast<volatile u32*>(o.addr) = o.value;
++                }
++            }
++            targets.insert(targets.end(), j.targets.begin(), j.targets.end());
++            if (j.flip) {
++                ++flips;
++                if (on_flip) {
++                    on_flip(std::move(targets));
++                }
++                targets.clear();
++            }
++            ++jobs;
++            wait_us += std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
++            gpu_us += std::chrono::duration_cast<std::chrono::microseconds>(t2 - t1).count();
++            if (t2 - last_log > std::chrono::seconds(10)) {
++                const double secs =
++                    std::chrono::duration<double>(t2 - last_log).count();
++                LOG_INFO(Render,
++                         "NativeGpu run: {:.1f} flips/s, {} submits, GPU {} us/submit, label "
++                         "wait {} us/submit{}",
++                         flips / secs, jobs, gpu_us / jobs, wait_us / jobs,
++                         broken ? " [STOPPED]" : "");
++                jobs = gpu_us = wait_us = flips = 0;
++                last_log = t2;
++            }
++        }
++    }
++
++    SelfTestApi t{};
++    Handle ctx{}, ib{}, va_range{}, list{};
++    u64 ib_va = 0, ib_bytes = 0;
++    size_t list_n = 0;
++    void* ib_cpu = nullptr;
++    std::mutex m;
++    std::condition_variable ready, room;
++    std::deque<Job> q;
++    std::thread worker;
++};
++
++Runner* runner = nullptr;
++std::function<void(std::vector<std::pair<u64, u64>>)> pending_flip_handler;
++
++// Colour targets the DCB renders to: CB_COLORi_BASE (0x318 + 15*i) with the size from
++// CB_COLORi_SLICE (0x31A + 15*i, tiles of 64 pixels, 4 bytes each).
++void ColourTargets(const std::vector<u32>& d, std::vector<std::pair<u64, u64>>& out, bool& flip) {
++    std::array<u64, 8> base{}, slice{};
++    for (u64 i = 0; i < d.size();) {
++        const u32 h = d[i];
++        if ((h >> 30) == 2) {
++            ++i;
++            continue;
++        }
++        const u64 len = ((h >> 16) & 0x3FFF) + 2;
++        const u32 op = (h >> 8) & 0xFF;
++        if ((h >> 30) == 3 && op == 0x10 && len > 2 && d[i + 1] == 0x68750776u) {
++            flip = true; // PatchFlipRequest's marker (PM4CmdNop::PayloadType::PatchedFlip)
++        }
++        if ((h >> 30) == 3 && op == 0x69 && i + len <= d.size()) {
++            const u32 reg = d[i + 1] & 0xFFFF;
++            for (u64 k = 0; k + 2 < len; ++k) {
++                const u32 r = reg + u32(k);
++                if (r >= 0x318 && r < 0x318 + 15 * 8) {
++                    const u32 cb = (r - 0x318) / 15, f = (r - 0x318) % 15;
++                    if (f == 0) {
++                        base[cb] = u64(d[i + 2 + k]) << 8;
++                        if (base[cb]) {
++                            out.emplace_back(base[cb], slice[cb] ? slice[cb] : 1920ULL * 1088 * 4);
++                        }
++                    } else if (f == 2) {
++                        slice[cb] = (u64(d[i + 2 + k] & 0x3FFFFF) + 1) * 64 * 4;
++                    }
++                }
++            }
++        }
++        i += len;
++    }
++}
++} // namespace
++
++void SetFlipHandler(std::function<void(std::vector<std::pair<u64, u64>>)> handler) {
++    if (runner) {
++        runner->on_flip = std::move(handler);
++    } else {
++        pending_flip_handler = std::move(handler);
++    }
++}
++
++bool SubmitNative(const u32* dcb, u32 dcb_bytes) {
++    static const bool want = [] {
++        const char* e = std::getenv("URAX_NATIVE_GPU_RUN");
++        return e && e[0] == '1';
++    }();
++    if (!want || !dev || !dcb) {
++        return false;
++    }
++    if (!runner) {
++        static bool tried = false;
++        if (tried) {
++            return false;
++        }
++        tried = true;
++        auto* r = new Runner();
++        if (!r->Start()) {
++            return false;
++        }
++        r->on_flip = std::move(pending_flip_handler);
++        runner = r;
++    }
++    if (runner->broken) {
++        return false;
++    }
++    Job j;
++    std::string why;
++    if (!SanitizeDcb(dcb, dcb_bytes / 4, j.ib, j.ops, why)) {
++        static u64 rejected = 0;
++        if (rejected++ < 20) {
++            LOG_WARNING(Render, "NativeGpu run: submit left to Vulkan ({})", why);
++        }
++        return false;
++    }
++    ColourTargets(j.ib, j.targets, j.flip);
++    runner->Push(std::move(j));
++    return true;
++}
++
 +void AnalyzeSubmit(const u32* dcb, u32 dcb_bytes, const u32* ccb, u32 ccb_bytes) {
 +    if (!Enabled()) {
 +        return;
@@ -1393,6 +1715,10 @@ index 00000000..0ce427df
 +    return false;
 +}
 +void AnalyzeSubmit(const u32*, u32, const u32*, u32) {}
++void SetFlipHandler(std::function<void(std::vector<std::pair<u64, u64>>)>) {}
++bool SubmitNative(const u32*, u32) {
++    return false;
++}
 +bool IsGpuChunk(u64) {
 +    return false;
 +}
@@ -1410,13 +1736,17 @@ index 00000000..0ce427df
 +#endif
 diff --git a/src/core/native_gpu.h b/src/core/native_gpu.h
 new file mode 100644
-index 00000000..a2f46480
+index 00000000..540277b9
 --- /dev/null
 +++ b/src/core/native_gpu.h
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,58 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// UraxOS: run PS4 GPU work on the PS4's own GPU (Liverpool) through amdgpu, on a real PS4.
 +#pragma once
++
++#include <functional>
++#include <utility>
++#include <vector>
 +
 +#include "common/types.h"
 +
@@ -1434,6 +1764,14 @@ index 00000000..a2f46480
 +// Step 2b (URAX_NATIVE_GPU_ANALYZE=1): walk a submitted DCB/CCB without sending anything to the
 +// GPU; logs opcode counts, register ranges and how many GPU addresses the GTT mirror covers.
 +void AnalyzeSubmit(const u32* dcb, u32 dcb_bytes, const u32* ccb, u32 ccb_bytes);
++
++// Step 3 (URAX_NATIVE_GPU_RUN=1): sanitize the DCB and queue it for the GPU. False when it must
++// go to the Vulkan path instead (mode off, not clean, or native submission stopped).
++bool SubmitNative(const u32* dcb, u32 dcb_bytes);
++
++// Called on the native worker after a flip's DCB finished, with the colour targets written since
++// the last flip (address, bytes). The handler makes the presenter re-read them and signals the flip.
++void SetFlipHandler(std::function<void(std::vector<std::pair<u64, u64>>)> handler);
 +
 +// Direct memory stays on the emulator's normal memfd backing; only the 2 MB chunks the GPU can
 +// reach (a guest mapping with GPU read/write) move to GTT (2026-12-11: Minecraft maps 4.6 GB of
@@ -1460,3 +1798,19 @@ index 00000000..a2f46480
 +void MirrorUnmap(u64 vaddr, u64 size);
 +
 +} // namespace NativeGpu
+diff --git a/src/video_core/amdgpu/liverpool.h b/src/video_core/amdgpu/liverpool.h
+index d512ee58..75506fca 100644
+--- a/src/video_core/amdgpu/liverpool.h
++++ b/src/video_core/amdgpu/liverpool.h
+@@ -99,6 +99,11 @@ public:
+         rasterizer = rasterizer_;
+     }
+ 
++    // UraxOS native GPU: the flip handler invalidates natively drawn targets through it.
++    Vulkan::Rasterizer* GetRasterizer() const {
++        return rasterizer;
++    }
++
+     template <bool wait_done = false>
+     void SendCommand(auto&& func) {
+         if constexpr (wait_done) {
