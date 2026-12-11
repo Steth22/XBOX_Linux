@@ -81,3 +81,12 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
 - Fix: while the console is the active window over a running PS4 game, the game is held
   (svc/installer ps4-pause: SIGSTOP), and let go (SIGCONT) before it comes back, when it is
   active again, and when the shell starts. Close game sends SIGCONT before SIGTERM.
+
+## 51. The console interface takes ~1.8 GB of RAM (OPEN)
+- Measured 2026-12-11 on the PS4 (Console Mode, Home, no game): one QtWebEngine renderer
+  1558 MB PSS (1.5 GB anonymous; JS heap is capped at 256 MB, so most of it is decoded images /
+  software raster tiles), urax-shell 229 MB, other WebEngine helpers ~70 MB. RAM 5.9 GB total,
+  ~3 GB available. Also running and likely not needed on a console: kdeconnectd, kwalletd6/
+  ksecretd, freshclam, kunifiedpush, obex, several portals.
+- Owner: "make our system lighter and faster". Blocks the native-GPU path (needs ~4.6 GB of
+  backed direct memory for Minecraft) and leaves less RAM for games in general.
