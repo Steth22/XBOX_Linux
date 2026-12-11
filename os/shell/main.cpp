@@ -24,6 +24,7 @@
 #include <QStandardPaths>
 #include <thread>
 #include <poll.h>
+#include <signal.h>
 #include <unistd.h>
 #include <QApplication>
 #include <QCloseEvent>
@@ -245,7 +246,7 @@ int main(int argc, char *argv[]) {
     // Memory guard (bug #51): the page process keeps memory it no longer uses (Chromium raster and
     // Blink allocations that are never handed back), so the console page grows the longer it is up.
     // Every 30 s: past the limit, the page reloads, but only when the page itself says nobody
-    // would see it (an app in front, or Home untouched for minutes). A reload is back at ~120 MB.
+    // would see it (an app in front, or Home untouched for minutes). A fresh page is ~120 MB.
     if (surface == "console") {
       const int limitMb = qEnvironmentVariableIsSet("URAX_PAGE_MEM_MB") ? qEnvironmentVariableIntValue("URAX_PAGE_MEM_MB") : 320;
       auto *guard = new QTimer(view);
@@ -258,10 +259,12 @@ int main(int argc, char *argv[]) {
           if (line.startsWith("Pss:")) { pssKb = line.mid(4).trimmed().split(' ').value(0).toLongLong(); break; }
         if (pssKb / 1024 < limitMb) return;
         const int mb = int(pssKb / 1024);
-        page->runJavaScript(QString("typeof uxCanReload === 'function' && uxCanReload(%1)").arg(mb), [page, mb](const QVariant &ok) {
-          if (!ok.toBool()) return;
-          qInfo("urax-shell: console page at %d MB, reloading to give the memory back", mb);
-          page->runJavaScript("sessionStorage.uxQuietReload = '1'", [page](const QVariant &) { page->triggerAction(QWebEnginePage::Reload); });
+        // A plain reload keeps the same page process, and the memory with it (measured): end the
+        // process instead; renderProcessTerminated below loads the page again in a fresh one.
+        page->runJavaScript(QString("typeof uxCanReload === 'function' && uxCanReload(%1)").arg(mb), [page, mb, pid](const QVariant &ok) {
+          if (!ok.toBool() || page->renderProcessPid() != pid) return;
+          qInfo("urax-shell: console page at %d MB, restarting it to give the memory back", mb);
+          page->runJavaScript("sessionStorage.uxQuietReload = '1'", [pid](const QVariant &) { ::kill(pid_t(pid), SIGKILL); });
         });
       });
       guard->start(30000);
