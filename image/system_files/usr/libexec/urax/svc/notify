@@ -16,13 +16,16 @@ from _notify_socket import notify_request
 PREFS = Path.home() / '.config' / 'uraxos' / 'prefs.json'
 
 
+SCREEN_SHARERS = {'xdg-desktop-portal-kde', 'xdg-desktop-portal'}
+
+
 def privacy() -> dict:
     """Apps capturing audio or video now: PipeWire input streams that are running."""
     try:
         dump = json.loads(subprocess.run(['pw-dump'], capture_output=True, text=True, timeout=5).stdout or '[]')
     except (subprocess.TimeoutExpired, FileNotFoundError, ValueError):
         dump = []
-    mic, cam = set(), set()
+    mic, cam, screen = set(), set(), set()
     for obj in dump:
         info = obj.get('info') or {}
         props = info.get('props') or {}
@@ -35,10 +38,13 @@ def privacy() -> dict:
         elif cls == 'Stream/Input/Video':
             # A screen share comes through the desktop portal (KWin screencast), not a camera:
             # Recent gameplay's recorder showed as "Camera - xdg-desktop-portal-kde" (2026-12-11).
-            if 'portal' in name or 'kwin' in name:
-                continue
-            cam.add(name)
-    return {'mic': sorted(mic), 'cam': sorted(cam)}
+            # Exact names only, and listed as a screen share, never hidden: an app cannot dodge
+            # the camera icon by putting "portal" in its own name.
+            if name in SCREEN_SHARERS:
+                screen.add(name)
+            else:
+                cam.add(name)
+    return {'mic': sorted(mic), 'cam': sorted(cam), 'screen': sorted(screen)}
 
 
 def prefs() -> dict:
