@@ -90,3 +90,10 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
   ksecretd, freshclam, kunifiedpush, obex, several portals.
 - Owner: "make our system lighter and faster". Blocks the native-GPU path (needs ~4.6 GB of
   backed direct memory for Minecraft) and leaves less RAM for games in general.
+- Findings (2026-12-11, measured with the remote debugger on the PS4):
+  - A restarted shell starts at ~140 MB; the 1.5 GB was growth, ~0.9 MB/s on Home.
+  - Infinite CSS animations on full-screen layers (background `drift`/`pan`, power `ring`) in the
+    software compositor: ~0.7 MB/s. Pack 117: still background on <= 8 GB devices, every
+    animation paused while another app is in front (the flags keep the shell un-throttled).
+  - Five controller-polling requestAnimationFrame loops (~430 getGamepads reads/s): the rest.
+    Pack 118: timer-based requestAnimationFrame; pack 119: one shared controller read per 8 ms.
