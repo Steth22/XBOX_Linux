@@ -10,6 +10,7 @@ Time     time-get | time-zone {zone} | prayer {city, date?}
 """
 import datetime as dt
 import json
+import time
 import math
 import re
 import shutil
@@ -486,7 +487,34 @@ def rest_now():
 
 def rest_wake():
     sh('kscreen-doctor', '--dpms', 'on')
+    if _ps4():
+        _ps4_hdmi_bounce()
     return ok()
+
+
+def _ps4_hdmi_bounce():
+    """Bug #54: after DPMS off/on the PS4's HDMI bridge stays dark ("ps4_bridge_enable: mode not
+    available") although KScreen says the output is on. A mode change brings it back (found by
+    hand 2026-12-11), so on wake switch to another mode and back to the one in use."""
+    try:
+        conf = json.loads(subprocess.run(['kscreen-doctor', '-j'], capture_output=True, text=True, timeout=10).stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return
+    for o in conf.get('outputs', []):
+        if not o.get('enabled') or not o.get('connected'):
+            continue
+        cur = str(o.get('currentModeId', ''))
+        modes = o.get('modes', [])
+        size = lambda m: (m.get('size') or {}).get('width', 0) * (m.get('size') or {}).get('height', 0)
+        cur_mode = next((m for m in modes if str(m.get('id')) == cur), None)
+        other = next((m for m in modes if str(m.get('id')) != cur and cur_mode and size(m) != size(cur_mode)), None)
+        if not cur or not other:
+            continue
+        name = o.get('name')
+        time.sleep(1)
+        sh('kscreen-doctor', f'output.{name}.mode.{other["id"]}')
+        time.sleep(2)
+        sh('kscreen-doctor', f'output.{name}.mode.{cur}')
 
 
 def main():

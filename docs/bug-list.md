@@ -132,7 +132,7 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
 - Owner saw a black screen after choosing Rest mode at the moment Rayman crashed (12:56); the
   journal shows no rest-now call. The shell was restarted to recover; check Rest mode on its own.
 
-## 54. Screen stays black after Rest mode on the PS4 (OPEN)
+## 54. Screen stays black after Rest mode on the PS4 (FIX SHIPPED, verify)
 - Rest mode turns the screen off with `kscreen-doctor --dpms off`. On wake (`--dpms on`) the PS4
   HDMI bridge refuses: kernel `ps4_bridge_enable: mode not available` / `enable failed`
   (2026-12-11 12:57, again 13:21 when cycled by hand). KScreen still reports dpms "on".
@@ -181,3 +181,10 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
 63. **Adjust Screen blacks the screen ~4 s on every change** (owner, 2026-12-11). kscreen-doctor
   overscan makes a full mode set (the TV re-syncs). To fix next update: preview the edges live
   in the UI without touching the output, and apply to the output once, not on every step.
+
+- #54 fix (2026-12-11): svc settings rest_wake on a PS4 switches to another mode and back after
+  DPMS on (`_ps4_hdmi_bounce`). Verify with a real Rest/wake.
+- #53 was the local chunked-download script, not the device: the MCP `screenshot` tool works
+  (scratchpad aitest/shot.py saves it directly).
+- #63 follow-up: the PS4 HDMI bridge ignores overscan, so Adjust Screen now scales the UI itself
+  (pack 129); games need the TV's picture-size setting.
