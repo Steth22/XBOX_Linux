@@ -1,4 +1,28 @@
 // UraxOS bridge: exposes window.urax to the UI, backed by the Qt "sys" object over QWebChannel.
+// The shell's requestAnimationFrame users are controller-polling loops (navigator.getGamepads
+// needs no frame). Real frame requests make the software compositor produce a frame each time,
+// and on the PS4 every frame kept memory: ~0.2 MB/s with five loops at 60 Hz (bug #51). One
+// shared 16 ms timer runs the queued callbacks instead; visual motion stays in CSS.
+(function () {
+  const q = [];
+  let timer = 0, seq = 0;
+  function flush() {
+    timer = 0;
+    const now = performance.now();
+    for (const [, f] of q.splice(0)) {
+      try { f(now); } catch (e) { setTimeout(() => { throw e; }); }
+    }
+  }
+  window.requestAnimationFrame = f => {
+    q.push([++seq, f]);
+    if (!timer) timer = setTimeout(flush, 16);
+    return seq;
+  };
+  window.cancelAnimationFrame = id => {
+    const i = q.findIndex(x => x[0] === id);
+    if (i >= 0) q.splice(i, 1);
+  };
+})();
 (function () {
   const q = [];
   let api = null;
