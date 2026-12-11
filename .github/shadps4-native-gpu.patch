@@ -282,10 +282,10 @@ index ee0dfe80..08d8393d 100644
  
 diff --git a/src/core/native_gpu.cpp b/src/core/native_gpu.cpp
 new file mode 100644
-index 00000000..50b2b324
+index 00000000..34b6f096
 --- /dev/null
 +++ b/src/core/native_gpu.cpp
-@@ -0,0 +1,722 @@
+@@ -0,0 +1,723 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// UraxOS: run PS4 GPU work on the PS4's own GPU (Liverpool) through amdgpu, on a real PS4.
 +// libdrm_amdgpu is loaded at run time: without it (any other PC) this file does nothing.
@@ -309,6 +309,7 @@ index 00000000..50b2b324
 +#include <sys/mman.h>
 +#include <unistd.h>
 +#include "common/assert.h"
++#include <fmt/format.h>
 +#include "common/logging/log.h"
 +#include "common/scope_exit.h"
 +#include "video_core/amdgpu/pm4_cmds.h"
