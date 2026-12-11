@@ -254,10 +254,10 @@ index f96ff944..b02b46a6 100644
              }
 diff --git a/src/core/native_gpu.cpp b/src/core/native_gpu.cpp
 new file mode 100644
-index 00000000..56831f98
+index 00000000..db8c16f0
 --- /dev/null
 +++ b/src/core/native_gpu.cpp
-@@ -0,0 +1,296 @@
+@@ -0,0 +1,504 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// UraxOS: run PS4 GPU work on the PS4's own GPU (Liverpool) through amdgpu, on a real PS4.
 +// libdrm_amdgpu is loaded at run time: without it (any other PC) this file does nothing.
@@ -281,6 +281,8 @@ index 00000000..56831f98
 +#include <unistd.h>
 +#include "common/assert.h"
 +#include "common/logging/log.h"
++#include "common/scope_exit.h"
++#include "video_core/amdgpu/pm4_cmds.h"
 +
 +namespace NativeGpu {
 +namespace {
@@ -290,6 +292,49 @@ index 00000000..56831f98
 +    u64 size, align;
 +    u32 heap;
 +    u64 flags;
++};
++
++struct CsFence {
++    Handle context;
++    u32 ip_type;
++    u32 ip_instance;
++    u32 ring;
++    u64 fence;
++};
++
++struct CsIbInfo {
++    u64 flags;
++    u64 ib_mc_address;
++    u32 size;
++};
++
++struct CsRequest {
++    u64 flags;
++    unsigned ip_type;
++    unsigned ip_instance;
++    u32 ring;
++    Handle resources;
++    u32 number_of_dependencies;
++    CsFence* dependencies;
++    u32 number_of_ibs;
++    CsIbInfo* ibs;
++    u64 seq_no;
++    struct {
++        Handle handle;
++        u64 offset;
++    } fence_info;
++};
++
++struct SelfTestApi {
++    int (*ctx_create)(Handle, Handle*);
++    int (*ctx_free)(Handle);
++    int (*submit)(Handle, u64, CsRequest*, u32);
++    int (*query_fence_status)(CsFence*, u64, u64, u32*);
++    int (*bo_cpu_map)(Handle, void**);
++    int (*bo_cpu_unmap)(Handle);
++    int (*bo_free)(Handle);
++    int (*bo_list_create)(Handle, u32, Handle*, u8*, Handle*);
++    int (*bo_list_destroy)(Handle);
 +};
 +
 +constexpr u32 GemGtt = 0x2;
@@ -320,6 +365,7 @@ index 00000000..56831f98
 +
 +std::mutex mutex;
 +Api api{};
++Handle amdgpu_lib{};
 +Handle dev{};
 +bool ready = false;
 +std::map<u64, Chunk> chunks;    // chunk index -> chunk
@@ -352,11 +398,170 @@ index 00000000..56831f98
 +        LOG_ERROR(Render, "NativeGpu: amdgpu device did not open");
 +        return false;
 +    }
++    amdgpu_lib = lib;
 +    LOG_INFO(Render, "NativeGpu: amdgpu {}.{}, direct memory from GTT", major, minor);
++    const char* self_test = std::getenv("URAX_NATIVE_GPU_SELFTEST");
++    if (self_test && std::strcmp(self_test, "1") == 0) {
++        SelfTestWriteData();
++    }
 +    return true;
 +}
 +
 +} // namespace
++
++bool SelfTestWriteData() {
++    if (!amdgpu_lib) {
++        LOG_ERROR(Core, "NativeGpu: WRITE_DATA self-test requires an initialized device");
++        return false;
++    }
++
++    const SelfTestApi test{
++        reinterpret_cast<decltype(SelfTestApi::ctx_create)>(
++            dlsym(amdgpu_lib, "amdgpu_cs_ctx_create")),
++        reinterpret_cast<decltype(SelfTestApi::ctx_free)>(dlsym(amdgpu_lib, "amdgpu_cs_ctx_free")),
++        reinterpret_cast<decltype(SelfTestApi::submit)>(dlsym(amdgpu_lib, "amdgpu_cs_submit")),
++        reinterpret_cast<decltype(SelfTestApi::query_fence_status)>(
++            dlsym(amdgpu_lib, "amdgpu_cs_query_fence_status")),
++        reinterpret_cast<decltype(SelfTestApi::bo_cpu_map)>(dlsym(amdgpu_lib, "amdgpu_bo_cpu_map")),
++        reinterpret_cast<decltype(SelfTestApi::bo_cpu_unmap)>(
++            dlsym(amdgpu_lib, "amdgpu_bo_cpu_unmap")),
++        reinterpret_cast<decltype(SelfTestApi::bo_free)>(dlsym(amdgpu_lib, "amdgpu_bo_free")),
++        reinterpret_cast<decltype(SelfTestApi::bo_list_create)>(
++            dlsym(amdgpu_lib, "amdgpu_bo_list_create")),
++        reinterpret_cast<decltype(SelfTestApi::bo_list_destroy)>(
++            dlsym(amdgpu_lib, "amdgpu_bo_list_destroy")),
++    };
++    if (!test.ctx_create || !test.ctx_free || !test.submit || !test.query_fence_status ||
++        !test.bo_cpu_map || !test.bo_cpu_unmap || !test.bo_free || !test.bo_list_create ||
++        !test.bo_list_destroy) {
++        LOG_ERROR(Core, "NativeGpu: libdrm_amdgpu is missing WRITE_DATA self-test functions");
++        return false;
++    }
++
++    constexpr u64 BoSize = 4096;
++    constexpr u32 GfxIp = 0;
++    constexpr u32 IbDwords = 16;
++    constexpr u32 Type2Nop = 0x80000000;
++    constexpr u32 WriteDataControl = (5u << 8) | (1u << 20);
++    constexpr u32 ExpectedValue = 0x55AA1234;
++    constexpr u32 GuardValue = 0xDEADBEEF;
++    constexpr u32 GuardIndex = 64 / sizeof(u32);
++    constexpr u64 FenceTimeoutNs = 1'000'000'000;
++
++    const auto check = [](int status, const char* operation) {
++        if (status != 0) {
++            LOG_ERROR(Core, "NativeGpu: WRITE_DATA self-test {} failed ({})", operation, status);
++        }
++        return status == 0;
++    };
++
++    int fence_status{};
++    u32 signaled{}, value{};
++    bool guard_intact{};
++    bool cleanup_ok = true;
++    const bool queried = [&] {
++        struct Buffer {
++            Handle bo{};
++            Handle va_range{};
++            u64 gpu_va{};
++            void* cpu{};
++            bool gpu_mapped{};
++        } ib, target;
++
++        Handle context{}, bo_list{};
++        SCOPE_EXIT {
++            if (bo_list) {
++                cleanup_ok &= check(test.bo_list_destroy(bo_list), "BO list destruction");
++            }
++            if (context) {
++                cleanup_ok &= check(test.ctx_free(context), "context release");
++            }
++            for (const auto* buffer : {&target, &ib}) {
++                if (buffer->cpu) {
++                    cleanup_ok &= check(test.bo_cpu_unmap(buffer->bo), "CPU unmap");
++                }
++                if (buffer->gpu_mapped) {
++                    cleanup_ok &= check(
++                        api.bo_va_op(buffer->bo, 0, BoSize, buffer->gpu_va, PageRwx, VaUnmap),
++                        "GPU unmap");
++                }
++                if (buffer->va_range) {
++                    cleanup_ok &= check(api.va_free(buffer->va_range), "GPU VA release");
++                }
++                if (buffer->bo) {
++                    cleanup_ok &= check(test.bo_free(buffer->bo), "BO release");
++                }
++            }
++        };
++
++        for (auto* buffer : {&ib, &target}) {
++            BoAlloc alloc{BoSize, BoSize, GemGtt, 0};
++            if (!check(api.bo_alloc(dev, &alloc, &buffer->bo), "GTT BO allocation") ||
++                !check(api.va_alloc(dev, 0, BoSize, BoSize, 0, &buffer->gpu_va,
++                                    &buffer->va_range, 0),
++                       "GPU VA allocation") ||
++                !check(api.bo_va_op(buffer->bo, 0, BoSize, buffer->gpu_va, PageRwx, VaMap),
++                       "GPU map")) {
++                return false;
++            }
++            buffer->gpu_mapped = true;
++            if (!check(test.bo_cpu_map(buffer->bo, &buffer->cpu), "CPU map")) {
++                return false;
++            }
++        }
++
++        auto* target_data = static_cast<u32*>(target.cpu);
++        std::memset(target_data, 0, BoSize);
++        target_data[GuardIndex] = GuardValue;
++
++        auto* ib_data = static_cast<u32*>(ib.cpu);
++        auto* end = AmdGpu::WritePacket<AmdGpu::PM4ItOpcode::WriteData>(
++            ib_data, AmdGpu::PM4ShaderType::ShaderGraphics, WriteDataControl,
++            static_cast<u32>(target.gpu_va), static_cast<u32>(target.gpu_va >> 32), ExpectedValue);
++        std::fill(end, ib_data + IbDwords, Type2Nop);
++
++        Handle bos[] = {ib.bo, target.bo};
++        if (!check(test.ctx_create(dev, &context), "context creation") ||
++            !check(test.bo_list_create(dev, 2, bos, nullptr, &bo_list), "BO list creation")) {
++            return false;
++        }
++
++        CsIbInfo ib_info{0, ib.gpu_va, IbDwords};
++        CsRequest request{};
++        request.ip_type = GfxIp;
++        request.resources = bo_list;
++        request.number_of_ibs = 1;
++        request.ibs = &ib_info;
++        if (!check(test.submit(context, 0, &request, 1), "GFX submission")) {
++            return false;
++        }
++
++        CsFence fence{context, GfxIp, 0, 0, request.seq_no};
++        fence_status = test.query_fence_status(&fence, FenceTimeoutNs, 0, &signaled);
++        const volatile u32* readback = target_data;
++        value = readback[0];
++        guard_intact = readback[GuardIndex] == GuardValue;
++        return true;
++    }();
++
++    if (!queried) {
++        return false;
++    }
++    const bool passed =
++        fence_status == 0 && signaled != 0 && value == ExpectedValue && guard_intact && cleanup_ok;
++    if (passed) {
++        LOG_INFO(Core,
++                 "NativeGpu: WRITE_DATA self-test passed (fence {}, signaled {}, target[0] {:#010x}, "
++                 "guard intact {})",
++                 fence_status, signaled, value, guard_intact);
++    } else {
++        LOG_ERROR(Core,
++                  "NativeGpu: WRITE_DATA self-test failed (fence {}, signaled {}, target[0] {:#010x}, "
++                  "guard intact {})",
++                  fence_status, signaled, value, guard_intact);
++    }
++    return passed;
++}
 +
 +bool Enabled() {
 +    static const bool enabled = Init();
@@ -539,6 +744,9 @@ index 00000000..56831f98
 +bool Enabled() {
 +    return false;
 +}
++bool SelfTestWriteData() {
++    return false;
++}
 +bool IsGpuChunk(u64) {
 +    return false;
 +}
@@ -556,10 +764,10 @@ index 00000000..56831f98
 +#endif
 diff --git a/src/core/native_gpu.h b/src/core/native_gpu.h
 new file mode 100644
-index 00000000..f6d3d28c
+index 00000000..620b2fc5
 --- /dev/null
 +++ b/src/core/native_gpu.h
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,42 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// UraxOS: run PS4 GPU work on the PS4's own GPU (Liverpool) through amdgpu, on a real PS4.
 +#pragma once
@@ -574,6 +782,8 @@ index 00000000..f6d3d28c
 +
 +// URAX_NATIVE_GPU=1 and an amdgpu render node that initialised.
 +bool Enabled();
++
++bool SelfTestWriteData();
 +
 +// Direct memory stays on the emulator's normal memfd backing; only the 2 MB chunks the GPU can
 +// reach (a guest mapping with GPU read/write) move to GTT (2026-12-11: Minecraft maps 4.6 GB of
