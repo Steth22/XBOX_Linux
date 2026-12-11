@@ -422,3 +422,14 @@ bundle, last release pack, pack tools).
   - submit + wait round trip: ~57 us (per frame cost, not per draw).
 - Next: dump one Minecraft frame's DCB at sceGnmSubmitCommandBuffers and replay it natively;
   open questions: Sony-only PM4 packets, tile-mode table, flip/present via dma-buf, sync.
+- Step 1 on the PS4 (2026-12-11):
+  - 64 MB GTT chunks, no limit: the PS4 froze about 3 minutes after the game started (GTT pages
+    are allocated in full and cannot be swapped; RAM ran out). Hard reset by the owner.
+  - 2 MB chunks + 1.5 GB budget + watchdog (tools/gpu-passthrough/run-test.sh): the budget
+    stopped the emulator after 20 s; the console stayed fine.
+  - Normal build, Minecraft at the menu: the game maps 4618 MB of direct memory (104 mappings)
+    but has touched only 251 MB. GFX7 has no recoverable GPU page faults, so everything the GPU
+    can reach must be backed up front: 4.6 GB does not fit next to the OS in 5.9 GB of RAM.
+  - Next options: report less direct memory to the game; back only GPU mappings
+    (VmEntry::IsGpuMapping) or only ranges the command stream references; or drop passthrough
+    and spread shadPS4's command processing over more cores (target 30 FPS).
