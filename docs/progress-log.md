@@ -369,3 +369,36 @@ bundle, last release pack, pack tools).
   revision 2 and the released emulator were unchanged during these trials.
   Restored the owner's main slot and verified its file hashes. The next
   candidate also reuses the graphics pipeline for verified unchanged draw state.
+
+## 2026-12-11: Minecraft Jaguar graphics pipeline reuse
+
+- The [revision 3 build](https://github.com/Steth22/XBOX_Linux/actions/runs/48614143951)
+  uses source commit `4a02e5e`, pin `6e1902d9`, `-march=btver2`, and the
+  existing FP32 FSR patch. It combines the shader-permutation backport with
+  [direct graphics pipeline reuse](https://github.com/bhuaysan/bloodborne-linux/pull/824).
+  The fast path tracks relevant register writes, rechecks live shader descriptors
+  and fetch code, and falls back to a full lookup when those inputs change.
+- On the physical PS4, game update 01.95 and all five add-ons were present.
+  Checked mode reported at least 1,000,000 full pipeline comparisons and
+  2,000,000 shader permutation comparisons with zero mismatches. The HUD,
+  buildings, terrain, and water rendered normally on the shoreline and short
+  walking route. Checked mode was disabled during timing.
+- The three controlled comparisons used alternating launches, the same
+  checkpoint, and 22 seconds of warm-up after entering the world. MangoHud
+  measured per-present frame times. Each FPS value is 1000 divided by mean frame time.
+
+| Workload | Revision 2 FPS | Revision 3 FPS | Revision 2 median / p95 (ms) | Revision 3 median / p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Shoreline, pair 1 | 8.92 | 10.17 | 108.43 / 166.59 | 99.94 / 133.24 |
+| Shoreline, pair 2 | 9.12 | 10.27 | 100.51 / 149.95 | 99.84 / 133.10 |
+| Shoreline, pair 3 | 9.01 | 10.27 | 100.09 / 166.53 | 99.93 / 116.77 |
+| Fully warmed, pair 2 | 5.59 | 6.60 | 183.24 / 183.48 | 150.01 / 166.60 |
+| Forward-and-back route, pair 1 | 5.89 | 6.61 | 166.74 / 183.34 | 150.01 / 166.63 |
+
+- The controlled standing samples averaged 9.02 to 10.24 FPS (+13.5%).
+  Stock 8.86 FPS and candidate 6.74 FPS from a disrupted launch sequence
+  were excluded from the paired mean because the warm-up windows differed.
+  The candidate still slows down as more of the world loads.
+- The Jaguar build and patch sources are in `.github`. Pack 115 advances
+  the installer to revision 3. The `shadps4-jaguar` release retains the
+  revision 2 binary as `shadps4-prev.xz` for rollback.

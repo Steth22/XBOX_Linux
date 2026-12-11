@@ -1,0 +1,599 @@
+Backport verified direct graphics-pipeline reuse from bloodborne-linux PR #824.
+Source: https://github.com/bhuaysan/bloodborne-linux/pull/824
+Maintain the shadPS4 GPL-2.0-or-later notices.
+
+diff --git a/src/video_core/amdgpu/pipeline_regs.cpp b/src/video_core/amdgpu/pipeline_regs.cpp
+new file mode 100644
+--- /dev/null
++++ b/src/video_core/amdgpu/pipeline_regs.cpp
+@@ -0,0 +1,175 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// The registers a graphics pipeline lookup reads, for reusing its result (#780,
++// docs/design/command-recording.md, "Reusing pipeline lookups").
++
++#include "video_core/amdgpu/pipeline_regs.h"
++
++#include <cstring>
++#include <functional>
++#include <string_view>
++
++namespace AmdGpu {
++
++namespace {
++
++constexpr u32 WordOf(size_t byte_offset) {
++    return static_cast<u32>(byte_offset / sizeof(u32));
++}
++
++// The words a field of Regs covers.
++#define BB_REG_FIELD(name)                                                                         \
++    PipelineRegs::Range {                                                                          \
++        WordOf(offsetof(Regs, name)),                                                              \
++            WordOf(offsetof(Regs, name) + sizeof(Regs::name) + sizeof(u32) - 1)                    \
++    }
++// The program registers of a stage: address and settings, without the user data.
++#define BB_REG_PROGRAM(name)                                                                       \
++    PipelineRegs::Range {                                                                          \
++        WordOf(offsetof(Regs, name)), WordOf(offsetof(Regs, name) + offsetof(ShaderProgram, user_data)) \
++    }
++
++// Bit fields have no offsetof; they sit at a fixed distance from a neighbour.
++constexpr u32 NumInterpReg = WordOf(offsetof(Regs, ps_input_addr)) + 2;
++static_assert(NumInterpReg + 2 == WordOf(offsetof(Regs, barycentric_control)));
++constexpr u32 GsMaxVertOutReg = WordOf(offsetof(Regs, vgt_gsvs_ring_itemsize)) + 34;
++static_assert(GsMaxVertOutReg + 7 == WordOf(offsetof(Regs, stage_enable)));
++static_assert(offsetof(ShaderProgram, user_data) == 4 * sizeof(u32));
++
++// Every register a graphics lookup reads: each `regs.<field>` of vk_pipeline_cache.cpp
++// (RefreshGraphicsKey, RefreshGraphicsStages, BuildRuntimeInfo, GetProgram through
++// ProgramForStage and GetParams), whole fields even where it reads a part. The user data of the
++// programs is not here: the lookup reads through it only the sharps and the fetch shader, which
++// the reuse checks at every draw. Only vertex and pixel shader draws reuse a lookup
++// (stage_enable is part of the snapshot), so the other stages' fields matter only for telling
++// their states apart.
++constexpr std::array ReadFields{
++    BB_REG_FIELD(aa_config),
++    BB_REG_FIELD(aa_mask),
++    BB_REG_FIELD(alpha_to_mask),
++    BB_REG_FIELD(barycentric_control),
++    BB_REG_FIELD(blend_control),
++    BB_REG_FIELD(clipper_control),
++    BB_REG_FIELD(color_buffers),
++    BB_REG_FIELD(color_control),
++    BB_REG_FIELD(color_export_format),
++    BB_REG_FIELD(color_shader_mask),
++    BB_REG_FIELD(color_target_mask),
++    BB_REG_FIELD(depth_buffer),
++    BB_REG_FIELD(depth_eqaa),
++    BB_REG_FIELD(depth_render_override),
++    BB_REG_FIELD(depth_shader_control),
++    BB_REG_FIELD(ls_hs_config),
++    PipelineRegs::Range{NumInterpReg, NumInterpReg + 1},
++    BB_REG_FIELD(polygon_control),
++    BB_REG_FIELD(primitive_type),
++    BB_REG_FIELD(ps_input_addr),
++    BB_REG_FIELD(ps_input_ena),
++    BB_REG_FIELD(ps_inputs),
++    BB_REG_FIELD(stage_enable),
++    BB_REG_FIELD(tess_config),
++    BB_REG_FIELD(vgt_esgs_ring_itemsize),
++    BB_REG_FIELD(vgt_gs_instance_cnt),
++    PipelineRegs::Range{GsMaxVertOutReg, GsMaxVertOutReg + 1},
++    BB_REG_FIELD(vgt_gs_mode),
++    BB_REG_FIELD(vgt_gs_out_prim_type),
++    BB_REG_FIELD(vgt_gs_vert_itemsize),
++    BB_REG_FIELD(vgt_instance_step_rate_0),
++    BB_REG_FIELD(vgt_instance_step_rate_1),
++    BB_REG_FIELD(vgt_strmout_config),
++    BB_REG_FIELD(vs_output_control),
++    BB_REG_FIELD(z_export_format),
++    BB_REG_PROGRAM(ps_program),
++    BB_REG_PROGRAM(vs_program),
++    BB_REG_PROGRAM(gs_program),
++    BB_REG_PROGRAM(es_program),
++    BB_REG_PROGRAM(hs_program),
++    BB_REG_PROGRAM(ls_program),
++};
++
++#undef BB_REG_FIELD
++#undef BB_REG_PROGRAM
++
++constexpr u32 PsProgramReg = WordOf(offsetof(Regs, ps_program));
++constexpr u32 VsProgramReg = WordOf(offsetof(Regs, vs_program));
++constexpr u32 PrimitiveTypeReg = WordOf(offsetof(Regs, primitive_type));
++
++std::array<PipelineRegClass, Regs::NumRegs> MakeClasses() {
++    std::array<PipelineRegClass, Regs::NumRegs> classes{};
++    classes.fill(PipelineRegClass::Ignored);
++    for (const auto& range : ReadFields) {
++        for (u32 r = range.begin; r < range.end; ++r) {
++            classes[r] = PipelineRegClass::Snapshot;
++        }
++    }
++    for (u32 word = 0; word < 4; ++word) {
++        classes[PsProgramReg + word] = PipelineRegClass::PerDraw;
++        classes[VsProgramReg + word] = PipelineRegClass::PerDraw;
++    }
++    classes[PrimitiveTypeReg] = PipelineRegClass::PerDraw;
++    return classes;
++}
++
++// The runs of consecutive snapshot registers, which Resolve copies.
++std::vector<PipelineRegs::Range> MakeRuns(const std::array<PipelineRegClass, Regs::NumRegs>& c) {
++    std::vector<PipelineRegs::Range> runs;
++    for (u32 r = 0; r < Regs::NumRegs; ++r) {
++        if (c[r] != PipelineRegClass::Snapshot) {
++            continue;
++        }
++        if (!runs.empty() && runs.back().end == r) {
++            ++runs.back().end;
++        } else {
++            runs.push_back({r, r + 1});
++        }
++    }
++    return runs;
++}
++
++} // namespace
++
++std::span<const PipelineRegs::Range> PipelineRegs::Fields() noexcept {
++    return ReadFields;
++}
++
++const std::array<PipelineRegClass, Regs::NumRegs>& PipelineRegs::Classes() noexcept {
++    static const auto classes = MakeClasses();
++    return classes;
++}
++
++PipelineDrawRegs PipelineDrawRegs::Read(const Regs& regs) noexcept {
++    PipelineDrawRegs d{};
++    for (u32 word = 0; word < 4; ++word) {
++        d.ps_program[word] = regs.reg_array[PsProgramReg + word];
++        d.vs_program[word] = regs.reg_array[VsProgramReg + word];
++    }
++    d.primitive_type = regs.reg_array[PrimitiveTypeReg];
++    return d;
++}
++
++u32 PipelineRegSnapshots::Resolve(const Regs& regs) {
++    static const auto runs = MakeRuns(PipelineRegs::Classes());
++    scratch.clear();
++    for (const auto& run : runs) {
++        scratch.insert(scratch.end(), regs.reg_array.begin() + run.begin,
++                       regs.reg_array.begin() + run.end);
++    }
++    const u64 hash = std::hash<std::string_view>{}(std::string_view{
++        reinterpret_cast<const char*>(scratch.data()), scratch.size() * sizeof(u32)});
++    const auto [first, last] = by_hash.equal_range(hash);
++    for (auto it = first; it != last; ++it) {
++        if (states[it->second] == scratch) {
++            return it->second;
++        }
++    }
++    if (states.size() >= max_states) {
++        states.clear();
++        by_hash.clear();
++        ++epoch;
++    }
++    const u32 id = static_cast<u32>(states.size());
++    states.push_back(scratch);
++    by_hash.emplace(hash, id);
++    return id;
++}
++
++} // namespace AmdGpu
+diff --git a/src/video_core/amdgpu/pipeline_regs.h b/src/video_core/amdgpu/pipeline_regs.h
+new file mode 100644
+--- /dev/null
++++ b/src/video_core/amdgpu/pipeline_regs.h
+@@ -0,0 +1,122 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// The registers a graphics pipeline lookup reads, for reusing its result (#780,
++// docs/design/command-recording.md, "Reusing pipeline lookups"). Liverpool tells the tracker about
++// every register value it changes; the pipeline cache identifies the registers' state by an id
++// from the snapshot table and looks up the draw in its reuse table by that id and the few
++// registers that change from draw to draw.
++
++#pragma once
++
++#include <array>
++#include <cstddef>
++#include <cstdlib>
++#include <span>
++#include <unordered_map>
++#include <vector>
++
++#include "common/types.h"
++#include "video_core/amdgpu/regs.h"
++
++namespace AmdGpu {
++
++// How the reuse treats one register.
++enum class PipelineRegClass : u8 {
++    // Not read by the lookup, or read only through the user data (what the shaders read through
++    // it is checked at every draw).
++    Ignored,
++    // Part of the snapshot: a value change starts a new state.
++    Snapshot,
++    // Read at every draw into the reuse table's key: the program registers of the vertex and
++    // pixel shader and the primitive type, which change between most draws.
++    PerDraw,
++};
++
++struct PipelineRegs {
++    // A range of registers, by word.
++    struct Range {
++        u32 begin;
++        u32 end;
++    };
++
++    // The registers vk_pipeline_cache.cpp reads for a graphics lookup, field by field
++    // (pipeline_regs.cpp). A field it starts to read has to be added there.
++    static std::span<const Range> Fields() noexcept;
++
++    // The class of every register, indexed by register.
++    static const std::array<PipelineRegClass, Regs::NumRegs>& Classes() noexcept;
++};
++
++// The registers of the reuse table's key that are read at every draw.
++struct PipelineDrawRegs {
++    std::array<u32, 4> ps_program;
++    std::array<u32, 4> vs_program;
++    u32 primitive_type;
++
++    static PipelineDrawRegs Read(const Regs& regs) noexcept;
++    bool operator==(const PipelineDrawRegs&) const = default;
++};
++
++// Counts the changes of snapshot registers. Liverpool calls OnWrite before it copies the words
++// of a SET_*_REG packet into Regs and OnReset when it resets them; every other write of a
++// snapshot register has to go through one of the two (LOAD_*_REG, which loads registers from
++// memory, is not implemented: it would call OnWrite with the loaded words).
++class PipelineRegTracker {
++public:
++    void OnWrite(const Regs& regs, u32 reg, const u32* words, u32 count) noexcept {
++        if (!enabled) {
++            return;
++        }
++        for (u32 i = 0; i < count; ++i) {
++            const u32 r = reg + i;
++            if (r < Regs::NumRegs && regs.reg_array[r] != words[i] &&
++                classes[r] == PipelineRegClass::Snapshot) {
++                ++generation;
++                return;
++            }
++        }
++    }
++
++    void OnReset() noexcept {
++        ++generation;
++    }
++
++    // Changes whenever a snapshot register changed its value.
++    [[nodiscard]] u64 Generation() const noexcept {
++        return generation;
++    }
++
++private:
++    const PipelineRegClass* classes = PipelineRegs::Classes().data();
++    const bool enabled = std::getenv("URAX_PIPELINE_REUSE_OFF") == nullptr;
++    u64 generation = 1;
++};
++
++// The distinct states of the snapshot registers seen so far, by an id each. Equal states get the
++// same id, so a state that comes back (the next frame, the next pass) finds the reuse table's
++// entries made for it. Identity is by the whole snapshot, not by its hash.
++class PipelineRegSnapshots {
++public:
++    explicit PipelineRegSnapshots(size_t max_states = 1024) : max_states{max_states} {}
++
++    // The id of the snapshot registers' state in `regs`. When the table is full it starts over:
++    // ids handed out before may then name another state, which Epoch tells.
++    u32 Resolve(const Regs& regs);
++
++    // Changes when the table starts over.
++    [[nodiscard]] u64 Epoch() const noexcept {
++        return epoch;
++    }
++
++    [[nodiscard]] size_t Size() const noexcept {
++        return states.size();
++    }
++
++private:
++    size_t max_states;
++    u64 epoch = 0;
++    std::vector<u32> scratch;
++    std::vector<std::vector<u32>> states;
++    std::unordered_multimap<u64, u32> by_hash;
++};
++
++} // namespace AmdGpu
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1238,6 +1238,8 @@
+ set(VIDEO_CORE src/video_core/amdgpu/cb_db_extent.h
+                src/video_core/amdgpu/liverpool.cpp
+                src/video_core/amdgpu/liverpool.h
++               src/video_core/amdgpu/pipeline_regs.cpp
++               src/video_core/amdgpu/pipeline_regs.h
+                src/video_core/amdgpu/pixel_format.cpp
+                src/video_core/amdgpu/pixel_format.h
+                src/video_core/amdgpu/pm4_cmds.h
+diff --git a/src/video_core/amdgpu/liverpool.h b/src/video_core/amdgpu/liverpool.h
+--- a/src/video_core/amdgpu/liverpool.h
++++ b/src/video_core/amdgpu/liverpool.h
+@@ -18,6 +18,7 @@
+ #include "common/types.h"
+ #include "common/unique_function.h"
+ #include "video_core/amdgpu/cb_db_extent.h"
++#include "video_core/amdgpu/pipeline_regs.h"
+ #include "video_core/amdgpu/pm4_cmds.h"
+ #include "video_core/amdgpu/regs.h"
+ 
+@@ -61,6 +62,7 @@
+     };
+ 
+     Regs regs{};
++    PipelineRegTracker pipeline_regs;
+     u32 index_buffer_num_indices{};
+     std::array<CbDbExtent, NUM_COLOR_BUFFERS> last_cb_extent{};
+     CbDbExtent last_db_extent{};
+diff --git a/src/video_core/amdgpu/liverpool.cpp b/src/video_core/amdgpu/liverpool.cpp
+--- a/src/video_core/amdgpu/liverpool.cpp
++++ b/src/video_core/amdgpu/liverpool.cpp
+@@ -347,12 +347,14 @@
+             }
+             case PM4ItOpcode::ClearState: {
+                 regs.SetDefaults();
++                pipeline_regs.OnReset();
+                 break;
+             }
+             case PM4ItOpcode::SetConfigReg: {
+                 const auto* set_data = reinterpret_cast<const PM4CmdSetData*>(header);
+                 const auto reg_addr = Regs::ConfigRegWordOffset + set_data->reg_offset;
+                 const auto* payload = reinterpret_cast<const u32*>(header + 2);
++                pipeline_regs.OnWrite(regs, reg_addr, payload, count - 1);
+                 std::memcpy(&regs.reg_array[reg_addr], payload, (count - 1) * sizeof(u32));
+                 break;
+             }
+@@ -361,6 +363,7 @@
+                 const auto reg_addr = Regs::ContextRegWordOffset + set_data->reg_offset;
+                 const auto* payload = reinterpret_cast<const u32*>(header + 2);
+ 
++                pipeline_regs.OnWrite(regs, reg_addr, payload, count - 1);
+                 std::memcpy(&regs.reg_array[reg_addr], payload, (count - 1) * sizeof(u32));
+ 
+                 // In the case of HW, render target memory has alignment as color block operates on
+@@ -440,6 +443,9 @@
+                                  (set_data->reg_offset - 0x200);
+                     std::memcpy(addr, header + 2, set_size);
+                 } else {
++                    pipeline_regs.OnWrite(regs, Regs::ShRegWordOffset + set_data->reg_offset,
++                                          reinterpret_cast<const u32*>(header + 2),
++                                          count - 1);
+                     std::memcpy(&regs.reg_array[Regs::ShRegWordOffset + set_data->reg_offset],
+                                 header + 2, set_size);
+                 }
+@@ -447,6 +453,8 @@
+             }
+             case PM4ItOpcode::SetUconfigReg: {
+                 const auto* set_data = reinterpret_cast<const PM4CmdSetData*>(header);
++                pipeline_regs.OnWrite(regs, Regs::UconfigRegWordOffset + set_data->reg_offset,
++                                      reinterpret_cast<const u32*>(header + 2), count - 1);
+                 std::memcpy(&regs.reg_array[Regs::UconfigRegWordOffset + set_data->reg_offset],
+                             header + 2, (count - 1) * sizeof(u32));
+                 break;
+@@ -1129,6 +1137,9 @@
+                              (set_data->reg_offset - 0x200);
+                 std::memcpy(addr, header + 2, set_size);
+             } else {
++                pipeline_regs.OnWrite(regs, Regs::ShRegWordOffset + set_data->reg_offset,
++                                      reinterpret_cast<const u32*>(header + 2),
++                                      header->type3.NumWords() - 1);
+                 std::memcpy(&regs.reg_array[Regs::ShRegWordOffset + set_data->reg_offset],
+                             header + 2, set_size);
+             }
+diff --git a/src/video_core/renderer_vulkan/vk_pipeline_cache.h b/src/video_core/renderer_vulkan/vk_pipeline_cache.h
+--- a/src/video_core/renderer_vulkan/vk_pipeline_cache.h
++++ b/src/video_core/renderer_vulkan/vk_pipeline_cache.h
+@@ -10,6 +10,7 @@
+ #include "shader_recompiler/profile.h"
+ #include "shader_recompiler/recompiler.h"
+ #include "shader_recompiler/specialization.h"
++#include "video_core/amdgpu/pipeline_regs.h"
+ #include "video_core/renderer_vulkan/vk_compute_pipeline.h"
+ #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
+ #include "video_core/renderer_vulkan/vk_resource_pool.h"
+@@ -144,6 +145,35 @@
+     tsl::robin_map<ComputePipelineKey, std::unique_ptr<ComputePipeline>> compute_pipelines;
+     tsl::robin_map<GraphicsPipelineKey, std::unique_ptr<GraphicsPipeline>> graphics_pipelines;
+     std::array<Shader::RuntimeInfo, MaxShaderStages> runtime_infos{};
++    struct ReuseKey {
++        u32 state;
++        AmdGpu::PipelineDrawRegs draw;
++        bool operator==(const ReuseKey&) const = default;
++    };
++    struct ReuseKeyHash {
++        size_t operator()(const ReuseKey& key) const noexcept;
++    };
++    struct ReuseStage {
++        Program* program;
++        u64 hash;
++        Shader::StageSpecialization spec;
++        std::vector<u32> fetch_code;
++    };
++    struct ReuseEntry {
++        const GraphicsPipeline* pipeline;
++        std::array<ReuseStage, 2> stages;
++    };
++
++    std::optional<ReuseKey> MakeReuseKey();
++    const GraphicsPipeline* FindReusable(const ReuseKey& key);
++    void RememberLookup(const ReuseKey& key, const GraphicsPipeline* pipeline);
++
++    AmdGpu::PipelineRegSnapshots reuse_states;
++    tsl::robin_map<ReuseKey, std::unique_ptr<ReuseEntry>, ReuseKeyHash> reuse_entries;
++    std::array<Program*, MaxShaderStages> known_programs{};
++    u64 reuse_generation{};
++    u64 reuse_epoch{};
++    u32 reuse_state{};
+     std::array<const Shader::Info*, MaxShaderStages> infos{};
+     std::array<vk::ShaderModule, MaxShaderStages> modules{};
+     Shader::Gcn::FetchShaderData* fetch_shader{};
+diff --git a/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp b/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
+--- a/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
++++ b/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
+@@ -406,7 +406,17 @@
+ 
+ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectParams params) {
+     draw_indirect_params = params;
++    const auto key = MakeReuseKey();
++    const auto* reused = key ? FindReusable(*key) : nullptr;
++    static const bool verify = std::getenv("URAX_PIPELINE_REUSE_VERIFY") != nullptr;
++    if (reused && !verify) {
++        return reused;
++    }
+     if (!RefreshGraphicsKey()) {
++        if (reused) {
++            std::fprintf(stderr, "urax-pipeline-reuse mismatch: expected a skipped draw\n");
++            reuse_entries.clear();
++        }
+         return nullptr;
+     }
+     const auto [it, is_new] = graphics_pipelines.try_emplace(graphics_key);
+@@ -431,7 +441,97 @@
+             }
+         }
+     }
+-    return it->second.get();
++    const auto* pipeline = it->second.get();
++    if (reused) {
++        static thread_local unsigned long long hits = 0;
++        static thread_local unsigned long long mismatches = 0;
++        ++hits;
++        mismatches += reused != pipeline;
++        if (reused != pipeline || hits == 1 || hits % 250000 == 0) {
++            std::fprintf(stderr, "urax-pipeline-reuse hits=%llu mismatches=%llu\n",
++                         hits, mismatches);
++        }
++        if (reused != pipeline) {
++            reuse_entries.clear();
++        }
++    }
++    if (key && (!reused || reused != pipeline)) {
++        RememberLookup(*key, pipeline);
++    }
++    return pipeline;
++}
++
++size_t PipelineCache::ReuseKeyHash::operator()(const ReuseKey& key) const noexcept {
++    static_assert(std::has_unique_object_representations_v<ReuseKey>);
++    return XXH3_64bits(&key, sizeof(key));
++}
++
++std::optional<PipelineCache::ReuseKey> PipelineCache::MakeReuseKey() {
++    static const bool enabled = std::getenv("URAX_PIPELINE_REUSE_OFF") == nullptr;
++    const auto& regs = liverpool->regs;
++    if (!enabled || draw_indirect_params.is_indirect || !instance.IsVertexInputDynamicState() ||
++        regs.stage_enable.raw != AmdGpu::ShaderStageEnable::VgtStages::Vs) {
++        return std::nullopt;
++    }
++    const auto generation = liverpool->pipeline_regs.Generation();
++    if (generation != reuse_generation) {
++        reuse_state = reuse_states.Resolve(regs);
++        reuse_generation = generation;
++        if (reuse_states.Epoch() != reuse_epoch) {
++            reuse_entries.clear();
++            reuse_epoch = reuse_states.Epoch();
++        }
++    }
++    return ReuseKey{reuse_state, AmdGpu::PipelineDrawRegs::Read(regs)};
++}
++
++const GraphicsPipeline* PipelineCache::FindReusable(const ReuseKey& key) {
++    const auto it = reuse_entries.find(key);
++    if (it == reuse_entries.end()) {
++        return nullptr;
++    }
++    const auto& entry = *it->second;
++    const auto& regs = liverpool->regs;
++    constexpr std::array stages{HwStage::Fragment, HwStage::Vertex};
++    for (size_t i = 0; i < stages.size(); ++i) {
++        const auto* program_regs = regs.ProgramForStage(static_cast<u32>(stages[i]));
++        if (!program_regs || !program_regs->Address<u32*>()) {
++            return nullptr;
++        }
++        const auto params = AmdGpu::GetParams(*program_regs);
++        const auto& stage = entry.stages[i];
++        if (params.hash != stage.hash) {
++            return nullptr;
++        }
++        auto& info = stage.program->info;
++        info.pgm_base = params.Base();
++        info.user_data = params.user_data;
++        info.RefreshFlatBuf();
++        if (!stage.spec.Matches(info, stage.spec.runtime_info, stage.spec.start, stage.fetch_code)) {
++            return nullptr;
++        }
++    }
++    return entry.pipeline;
++}
++
++void PipelineCache::RememberLookup(const ReuseKey& key, const GraphicsPipeline* pipeline) {
++    const auto get_program = [&](SwStage stage) {
++        return known_programs[static_cast<u32>(stage)];
++    };
++    auto* fragment = get_program(SwStage::Fragment);
++    auto* vertex = get_program(SwStage::Vertex);
++    if (!fragment || !vertex || !fragment->last_lookup || !vertex->last_lookup) {
++        return;
++    }
++    const auto snapshot = [](Program* program) {
++        const auto& last = *program->last_lookup;
++        return ReuseStage{program, program->info.pgm_hash, last.spec, last.fetch_code};
++    };
++    if (reuse_entries.size() >= 4096) {
++        reuse_entries.clear();
++    }
++    reuse_entries.insert_or_assign(
++        key, std::make_unique<ReuseEntry>(ReuseEntry{pipeline, {snapshot(fragment), snapshot(vertex)}}));
+ }
+ 
+ const ComputePipeline* PipelineCache::GetComputePipeline() {
+@@ -560,6 +660,7 @@
+     const auto& regs = liverpool->regs;
+     auto& key = graphics_key;
+     fetch_shader = nullptr;
++    known_programs.fill(nullptr);
+ 
+     Shader::Backend::Bindings binding{};
+     const auto bind_stage = [&](HwStage stage_in, SwStage stage_out) -> bool {
+@@ -772,6 +873,7 @@
+                 if (!spec.fetch_shader_data.Empty()) {
+                     fetch_shader = &spec.fetch_shader_data;
+                 }
++                known_programs[static_cast<u32>(sw_stage)] = program.get();
+                 return std::make_tuple(&info, module, HashCombine(params.hash, last.index));
+             }
+             program->last_lookup.reset();
+@@ -799,7 +901,9 @@
+                 const u32* code = Shader::Gcn::GetFetchShaderCode(info, info.fetch_shader_sgpr_base);
+                 fetch_code.assign(code, code + spec.fetch_shader_data.size / sizeof(u32));
+             }
+-            program->last_lookup = Program::PermutationLookup{std::move(spec), std::move(fetch_code), perm_idx};
++            program->last_lookup =
++                Program::PermutationLookup{std::move(spec), std::move(fetch_code), perm_idx};
++            known_programs[static_cast<u32>(sw_stage)] = program.get();
+         }
+     }
+     if (auto& fetch = program->modules[perm_idx].spec.fetch_shader_data; !fetch.Empty()) {
+@@ -810,6 +914,7 @@
+ 
+ std::optional<vk::ShaderModule> PipelineCache::ReplaceShader(vk::ShaderModule module,
+                                                              std::span<const u32> spv_code) {
++    reuse_entries.clear();
+     std::optional<vk::ShaderModule> new_module{};
+     for (const auto& [_, program] : program_cache) {
+         for (auto& m : program->modules) {

@@ -1,0 +1,61 @@
+name: shadps4-jaguar
+on:
+  push:
+    branches: [codex/jaguar-permutation]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    container: registry.fedoraproject.org/fedora:45
+    steps:
+      - name: deps
+        run: |
+          dnf -y -q install ninja-build clang lld git cmake libatomic alsa-lib-devel \
+            pipewire-jack-audio-connection-kit-devel openal-soft-devel openssl-devel libevdev-devel \
+            libudev-devel libXext-devel libXcursor-devel libXi-devel libXrandr-devel libXScrnSaver-devel \
+            vulkan-devel vulkan-validation-layers libpng-devel libuuid-devel wayland-devel libxkbcommon-devel \
+            mesa-libEGL-devel libdecor-devel pulseaudio-libs-devel pipewire-devel dbus-devel libusb1-devel \
+            zlib-devel libXtst-devel libXfixes-devel libXinerama-devel libxcb-devel systemd-devel libdrm-devel mesa-libgbm-devel xz gh binutils file python3 >/dev/null
+          clang --version | head -1
+      - uses: actions/checkout@v4
+      - name: source
+        run: |
+          git clone -q https://github.com/shadps4-emu/shadPS4.git src
+          cd src && git checkout -q 6e1902d9fd6176739b22c131e49d5584014f6fac && git submodule update -q --init --recursive
+          git log -1 --format='%h %cs %s'
+          # The PS4 GPU (GFX7) has no 16-bit ALU: FSR must take its FP32 path.
+          python3 "$GITHUB_WORKSPACE/.github/fsr-fp32.py" src/video_core/host_shaders/fsr.comp
+          git apply --check "$GITHUB_WORKSPACE/.github/shadps4-permutation-cache.patch"
+          git apply "$GITHUB_WORKSPACE/.github/shadps4-permutation-cache.patch"
+          git apply --check "$GITHUB_WORKSPACE/.github/shadps4-pipeline-reuse.patch"
+          git apply "$GITHUB_WORKSPACE/.github/shadps4-pipeline-reuse.patch"
+          # The PS4's own CPU (AMD Jaguar, btver2): AVX and BMI1, no AVX2/BMI2/FMA.
+          sed -i 's/add_compile_options(-march=x86-64-v3)/add_compile_options(-march=btver2)/' CMakeLists.txt
+          grep -n "march=" CMakeLists.txt
+      - name: build
+        run: |
+          cd src
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_C_FLAGS="-march=btver2" -DCMAKE_CXX_FLAGS="-march=btver2" > /dev/null
+          ninja -C build CMakeFiles/shadps4.dir/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp.o CMakeFiles/shadps4.dir/src/video_core/amdgpu/pipeline_regs.cpp.o CMakeFiles/shadps4.dir/src/video_core/amdgpu/liverpool.cpp.o
+          if ! cmake --build build -j"$(nproc)" >build.log 2>&1; then
+            tail -n 120 build.log
+            exit 1
+          fi
+          tail -n 25 build.log
+          ls -la build/shadps4
+      - name: check
+        run: |
+          cd src/build
+          # AVX2-only / BMI2 / FMA instructions would crash the PS4 (SIGILL).
+          objdump -d --no-show-raw-insn shadps4 | grep -cE '\b(vpbroadcast[bwdq]|vperm(q|d|2i128)|vinserti128|vextracti128|vpgather|vfmadd|vfmsub|vfnmadd|shlx|shrx|sarx|pdep|pext|rorx|mulx)\b' || true
+          ldd shadps4 | awk '{print $1}' | tr '\n' ' '
+          strip shadps4 && xz -T0 -9 -k shadps4 && ls -la shadps4.xz
+      - name: Upload test build
+        uses: actions/upload-artifact@v4
+        with:
+          name: shadps4-jaguar-permutation
+          path: src/build/shadps4.xz
+          if-no-files-found: error

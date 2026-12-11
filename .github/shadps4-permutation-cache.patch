@@ -1,0 +1,379 @@
+Backport last shader-permutation lookup from bloodborne-linux PR #642.
+Source: https://github.com/bhuaysan/bloodborne-linux/pull/642
+Maintain the shadPS4 GPL-2.0-or-later notices.
+
+diff --git a/src/shader_recompiler/specialization.h b/src/shader_recompiler/specialization.h
+--- a/src/shader_recompiler/specialization.h
++++ b/src/shader_recompiler/specialization.h
+@@ -4,6 +4,8 @@
+ #pragma once
+ 
+ #include <bitset>
++#include <span>
++#include <type_traits>
+ 
+ #include "common/types.h"
+ #include "shader_recompiler/backend/bindings.h"
+@@ -98,63 +100,27 @@
+                         Backend::Bindings start_)
+         : info{&info_}, runtime_info{runtime_info_}, start{start_} {
+         if (info_.sw_stage == SwStage::Vertex && Gcn::ParseFetchShader(info_, fetch_shader_data)) {
+-            // Specialize shader on VS input number types to follow spec.
+             ForEachSharp(vs_attribs, fetch_shader_data.attributes,
+-                         [this](auto& spec, const auto& desc, AmdGpu::Buffer sharp) {
+-                             using InstanceIdType = Shader::Gcn::VertexAttribute::InstanceIdType;
+-                             if (const auto step_rate = desc.GetStepRate();
+-                                 step_rate != InstanceIdType::None) {
+-                                 spec.divisor = step_rate == InstanceIdType::OverStepRate0
+-                                                    ? runtime_info.sw.vs.step_rate_0
+-                                                    : (step_rate == InstanceIdType::OverStepRate1
+-                                                           ? runtime_info.sw.vs.step_rate_1
+-                                                           : 1);
+-                             }
+-                             spec.num_class = AmdGpu::GetNumberClass(sharp.GetNumberFmt());
+-                             spec.data_format = AmdGpu::DataFormat(sharp.data_format);
+-                             spec.dst_sel = sharp.DstSelect();
++                         [&](auto& spec, const auto& desc, AmdGpu::Buffer sharp) {
++                             spec = MakeVsAttrib(desc, sharp, runtime_info);
+                          });
+         }
+         u32 binding{};
+         ForEachSharp(binding, buffers, info->buffers,
+                      [](auto& spec, const auto& desc, AmdGpu::Buffer sharp) {
+-                         spec.stride = sharp.GetStride();
+-                         spec.is_formatted = desc.is_formatted;
+-                         spec.swizzle_enable = sharp.swizzle_enable;
+-                         if (spec.is_formatted) {
+-                             spec.data_format = sharp.data_format;
+-                             spec.num_format = static_cast<u32>(sharp.GetNumberFmt());
+-                             spec.dst_sel = sharp.DstSelect();
+-                             spec.num_conversion = sharp.GetNumberConversion();
+-                         }
+-                         if (spec.swizzle_enable) {
+-                             spec.index_stride = sharp.index_stride;
+-                             spec.element_size = sharp.element_size;
+-                         }
++                         spec = MakeBuffer(desc, sharp);
+                      });
+         ForEachSharp(binding, images, info->images,
+                      [&](auto& spec, const auto& desc, AmdGpu::Image sharp) {
+-                         spec.type = sharp.GetViewType(desc.is_array);
+-                         spec.is_integer = AmdGpu::IsInteger(sharp.GetNumberFmt());
+-                         spec.is_storage = desc.is_written;
+-                         if (spec.is_storage) {
+-                             spec.data_format = AmdGpu::DataFormat(sharp.data_format);
+-                             spec.dst_sel = sharp.DstSelect();
+-                         } else {
+-                             spec.is_srgb = sharp.GetNumberFmt() == AmdGpu::NumberFormat::Srgb;
+-                         }
+-                         spec.num_conversion = sharp.GetNumberConversion();
+-                         spec.num_bindings = desc.NumBindings(*info);
++                         spec = MakeImage(*info, desc, sharp);
+                      });
+         ForEachSharp(binding, fmasks, info->fmasks,
+-                     [](auto& spec, const auto& desc, AmdGpu::Image sharp) {
+-                         spec.width = sharp.width;
+-                         spec.height = sharp.height;
++                     [](auto& spec, const auto&, AmdGpu::Image sharp) {
++                         spec = MakeFMask(sharp);
+                      });
+         ForEachSharp(samplers, info->samplers,
+-                     [](auto& spec, const auto& desc, AmdGpu::Sampler sharp) {
+-                         spec.force_unnormalized = sharp.force_unnormalized;
+-                         spec.force_degamma = sharp.force_degamma;
++                     [](auto& spec, const auto&, AmdGpu::Sampler sharp) {
++                         spec = MakeSampler(sharp);
+                      });
+ 
+         // Initialize runtime_info fields that rely on analysis in tessellation passes
+@@ -164,6 +130,159 @@
+             info->ReadTessConstantBuffer(tess_constants);
+             runtime_info.InitFromTessConstants(tess_constants);
+         }
++    }
++
++    // What the constructor stores for one bound sharp. An unbound one keeps the value-initialized
++    // entry. Matches builds the same entries with these.
++    static VsAttribSpecialization MakeVsAttrib(const Gcn::VertexAttribute& desc,
++                                               AmdGpu::Buffer sharp,
++                                               const RuntimeInfo& runtime_info) {
++        VsAttribSpecialization spec{};
++        using InstanceIdType = Shader::Gcn::VertexAttribute::InstanceIdType;
++        if (const auto step_rate = desc.GetStepRate(); step_rate != InstanceIdType::None) {
++            spec.divisor = step_rate == InstanceIdType::OverStepRate0
++                               ? runtime_info.sw.vs.step_rate_0
++                               : (step_rate == InstanceIdType::OverStepRate1
++                                      ? runtime_info.sw.vs.step_rate_1
++                                      : 1);
++        }
++        spec.num_class = AmdGpu::GetNumberClass(sharp.GetNumberFmt());
++        spec.data_format = AmdGpu::DataFormat(sharp.data_format);
++        spec.dst_sel = sharp.DstSelect();
++        return spec;
++    }
++
++    static BufferSpecialization MakeBuffer(const BufferResource& desc, AmdGpu::Buffer sharp) {
++        BufferSpecialization spec{};
++        spec.stride = sharp.GetStride();
++        spec.is_formatted = desc.is_formatted;
++        spec.swizzle_enable = sharp.swizzle_enable;
++        if (spec.is_formatted) {
++            spec.data_format = sharp.data_format;
++            spec.num_format = static_cast<u32>(sharp.GetNumberFmt());
++            spec.dst_sel = sharp.DstSelect();
++            spec.num_conversion = sharp.GetNumberConversion();
++        }
++        if (spec.swizzle_enable) {
++            spec.index_stride = sharp.index_stride;
++            spec.element_size = sharp.element_size;
++        }
++        return spec;
++    }
++
++    static ImageSpecialization MakeImage(const Info& info, const ImageResource& desc,
++                                         AmdGpu::Image sharp) {
++        ImageSpecialization spec{};
++        spec.type = sharp.GetViewType(desc.is_array);
++        spec.is_integer = AmdGpu::IsInteger(sharp.GetNumberFmt());
++        spec.is_storage = desc.is_written;
++        if (spec.is_storage) {
++            spec.data_format = AmdGpu::DataFormat(sharp.data_format);
++            spec.dst_sel = sharp.DstSelect();
++        } else {
++            spec.is_srgb = sharp.GetNumberFmt() == AmdGpu::NumberFormat::Srgb;
++        }
++        spec.num_conversion = sharp.GetNumberConversion();
++        spec.num_bindings = desc.NumBindings(info);
++        return spec;
++    }
++
++    static FMaskSpecialization MakeFMask(AmdGpu::Image sharp) {
++        FMaskSpecialization spec{};
++        spec.width = sharp.width;
++        spec.height = sharp.height;
++        return spec;
++    }
++
++    static SamplerSpecialization MakeSampler(AmdGpu::Sampler sharp) {
++        SamplerSpecialization spec{};
++        spec.force_unnormalized = sharp.force_unnormalized;
++        spec.force_degamma = sharp.force_degamma;
++        return spec;
++    }
++
++    // Whether StageSpecialization(info_, runtime_info_, profile, start_) would have the same lookup inputs,
++    // found without building it: the same reads of the sharps, compared as they are made, and the
++    // fetch shader compared by its words (`fetch_code`, those this one's fetch_shader_data was
++    // parsed from) instead of parsed again. Always false for the tessellation stages, whose
++    // constructor reads the constant buffer from guest memory.
++    bool Matches(const Info& info_, const RuntimeInfo& runtime_info_, Backend::Bindings start_,
++                 std::span<const u32> fetch_code) const {
++        if (info != &info_ || info_.sw_stage == SwStage::TessellationControl ||
++            info_.sw_stage == SwStage::TessellationEval) {
++            return false;
++        }
++        if (!(runtime_info == runtime_info_) || start != start_) {
++            return false;
++        }
++        // ParseFetchShader reads the words of the fetch shader up to its end, s_setpc, and
++        // nothing else that changes between draws; the same words give the same data.
++        const bool parses = info_.sw_stage == SwStage::Vertex && info_.has_fetch_shader;
++        if (parses != !fetch_shader_data.Empty()) {
++            return false;
++        }
++        if (parses) {
++            const u32* code = Gcn::GetFetchShaderCode(info_, info_.fetch_shader_sgpr_base);
++            if (!code || fetch_code.size_bytes() != fetch_shader_data.size) {
++                return false;
++            }
++            // Word by word, stopping at the first difference: the stored words hold no s_setpc
++            // before their last, so a shorter shader differs at its own s_setpc at the latest,
++            // and nothing past it is read (a memcmp may read the whole length).
++            for (size_t i = 0; i < fetch_code.size(); ++i) {
++                if (code[i] != fetch_code[i]) {
++                    return false;
++                }
++            }
++            if (vs_attribs.size() != fetch_shader_data.attributes.size()) {
++                return false;
++            }
++            for (size_t i = 0; i < fetch_shader_data.attributes.size(); ++i) {
++                const auto& desc = fetch_shader_data.attributes[i];
++                const AmdGpu::Buffer sharp = desc.GetSharp(info_);
++                if (vs_attribs[i] != (sharp ? MakeVsAttrib(desc, sharp, runtime_info_)
++                                            : VsAttribSpecialization{})) {
++                    return false;
++                }
++            }
++        }
++        u32 binding{};
++        const auto same_bound = [&](const auto& specs, const auto& descs, auto make) {
++            if (specs.size() != descs.size()) {
++                return false;
++            }
++            for (size_t i = 0; i < descs.size(); ++i) {
++                const auto sharp = descs[i].GetSharp(info_);
++                const bool bound = static_cast<bool>(sharp);
++                if (bitset[binding++] != bound) {
++                    return false;
++                }
++                using Spec = std::remove_cvref_t<decltype(specs[i])>;
++                if (!(specs[i] == (bound ? make(descs[i], sharp) : Spec{}))) {
++                    return false;
++                }
++            }
++            return true;
++        };
++        if (!same_bound(buffers, info_.buffers, MakeBuffer) ||
++            !same_bound(images, info_.images,
++                        [&](const auto& desc, AmdGpu::Image sharp) {
++                            return MakeImage(info_, desc, sharp);
++                        }) ||
++            !same_bound(fmasks, info_.fmasks,
++                        [](const auto&, AmdGpu::Image sharp) { return MakeFMask(sharp); })) {
++            return false;
++        }
++        if (samplers.size() != info_.samplers.size()) {
++            return false;
++        }
++        for (size_t i = 0; i < info_.samplers.size(); ++i) {
++            const AmdGpu::Sampler sharp = info_.samplers[i].GetSharp(info_);
++            if (!(samplers[i] == (sharp ? MakeSampler(sharp) : SamplerSpecialization{}))) {
++                return false;
++            }
++        }
++        return true;
+     }
+ 
+     void ForEachSharp(auto& spec_list, auto& desc_list, auto&& func) {
+diff --git a/src/video_core/renderer_vulkan/vk_pipeline_cache.h b/src/video_core/renderer_vulkan/vk_pipeline_cache.h
+--- a/src/video_core/renderer_vulkan/vk_pipeline_cache.h
++++ b/src/video_core/renderer_vulkan/vk_pipeline_cache.h
+@@ -3,7 +3,9 @@
+ 
+ #pragma once
+ 
++#include <optional>
+ #include <variant>
++#include <vector>
+ #include <tsl/robin_map.h>
+ #include "shader_recompiler/profile.h"
+ #include "shader_recompiler/recompiler.h"
+@@ -49,11 +51,19 @@
+     Shader::Info info;
+     ModuleList modules{};
+ 
++    struct PermutationLookup {
++        Shader::StageSpecialization spec;
++        std::vector<u32> fetch_code;
++        size_t index;
++    };
++    std::optional<PermutationLookup> last_lookup;
++
+     Program() = default;
+     Program(Shader::HwStage stage, Shader::SwStage l_stage, Shader::ShaderParams params)
+         : info{stage, l_stage, params} {}
+ 
+     void AddPermut(vk::ShaderModule module, Shader::StageSpecialization&& spec) {
++        last_lookup.reset();
+         modules.emplace_back(module, std::move(spec));
+     }
+ 
+@@ -61,6 +71,7 @@
+                       size_t perm_idx) {
+         modules.resize(std::max(modules.size(), perm_idx + 1)); // <-- beware of realloc
+         modules[perm_idx] = {module, std::move(spec)};
++        last_lookup.reset();
+     }
+ };
+ 
+diff --git a/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp b/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
+--- a/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
++++ b/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
+@@ -2,6 +2,8 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+ #include <algorithm>
++#include <cstdio>
++#include <cstdlib>
+ #include <ranges>
+ 
+ #include "common/hash.h"
+@@ -741,14 +743,47 @@
+     info.pgm_base = params.Base(); // Needs to be actualized for inline cbuffer address fixup
+     info.user_data = params.user_data;
+     info.RefreshFlatBuf();
++    static const bool cache_enabled = std::getenv("URAX_SHADER_REUSE_OFF") == nullptr;
++    const bool cacheable = cache_enabled && !draw_indirect_params.is_indirect &&
++                           (hw_stage == HwStage::Vertex || hw_stage == HwStage::Fragment);
++    if (cacheable && program->last_lookup) {
++        const auto& last = *program->last_lookup;
++        if (last.spec.Matches(info, runtime_info, binding, last.fetch_code)) {
++            static const bool verify = std::getenv("URAX_SHADER_REUSE_VERIFY") != nullptr;
++            bool match = true;
++            if (verify) {
++                static thread_local unsigned long long hits = 0;
++                static thread_local unsigned long long mismatches = 0;
++                const Shader::StageSpecialization spec(info, runtime_info, profile, binding);
++                const auto it = std::ranges::find(program->modules, spec, &Program::Module::spec);
++                match = it != program->modules.end() &&
++                        static_cast<size_t>(std::distance(program->modules.begin(), it)) ==
++                            last.index;
++                ++hits;
++                mismatches += !match;
++                if (!match || hits == 1 || hits % 250000 == 0) {
++                    std::fprintf(stderr, "urax-shader-reuse hits=%llu mismatches=%llu\n",
++                                 hits, mismatches);
++                }
++            }
++            if (match) {
++                info.AddBindings(binding);
++                auto& [module, spec] = program->modules[last.index];
++                if (!spec.fetch_shader_data.Empty()) {
++                    fetch_shader = &spec.fetch_shader_data;
++                }
++                return std::make_tuple(&info, module, HashCombine(params.hash, last.index));
++            }
++            program->last_lookup.reset();
++        }
++    }
++
+     auto spec = Shader::StageSpecialization(info, runtime_info, profile, binding);
+-
+-    size_t perm_idx = program->modules.size();
+-    u64 perm_hash = HashCombine(params.hash, perm_idx);
++    const auto it = std::ranges::find(program->modules, spec, &Program::Module::spec);
++    const size_t perm_idx = std::distance(program->modules.begin(), it);
++    const u64 perm_hash = HashCombine(params.hash, perm_idx);
+ 
+     vk::ShaderModule module{};
+-
+-    const auto it = std::ranges::find(program->modules, spec, &Program::Module::spec);
+     if (it == program->modules.end()) {
+         auto new_info = Shader::Info(hw_stage, sw_stage, params);
+         module = CompileModule(new_info, runtime_info, params.code, perm_idx, binding);
+@@ -758,8 +793,14 @@
+     } else {
+         info.AddBindings(binding);
+         module = it->module;
+-        perm_idx = std::distance(program->modules.begin(), it);
+-        perm_hash = HashCombine(params.hash, perm_idx);
++        if (cacheable) {
++            std::vector<u32> fetch_code;
++            if (!spec.fetch_shader_data.Empty()) {
++                const u32* code = Shader::Gcn::GetFetchShaderCode(info, info.fetch_shader_sgpr_base);
++                fetch_code.assign(code, code + spec.fetch_shader_data.size / sizeof(u32));
++            }
++            program->last_lookup = Program::PermutationLookup{std::move(spec), std::move(fetch_code), perm_idx};
++        }
+     }
+     if (auto& fetch = program->modules[perm_idx].spec.fetch_shader_data; !fetch.Empty()) {
+         fetch_shader = &fetch;
+@@ -774,6 +815,7 @@
+         for (auto& m : program->modules) {
+             if (m.module == module) {
+                 const auto& d = instance.GetDevice();
++                program->last_lookup.reset();
+                 d.destroyShaderModule(m.module);
+                 m.module = CompileSPV(spv_code, d);
+                 new_module = m.module;
