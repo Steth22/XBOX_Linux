@@ -91,7 +91,14 @@
   const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 1800); };
 
   // The 1920x1080 stage of Home's Quick Menu, fitted to this screen.
-  const fit = () => { $('#stage').style.transform = 'scale(' + Math.min(innerWidth / 1920, innerHeight / 1080) + ')'; };
+  // Adjust Screen (Settings > Display) shrinks the UI by p% on every side (host.js ovsApplyUi);
+  // the menu follows it so the TV does not cut its left edge.
+  const fit = () => {
+    let p = 0;
+    try { p = Math.max(0, Math.min(10, parseInt(localStorage.getItem('uxOvs'), 10) || 0)); } catch (e) {}
+    const k = Math.min(innerWidth / 1920, innerHeight / 1080) * (1 - p / 50);
+    $('#stage').style.transform = 'translate(' + innerWidth * p / 100 + 'px,' + innerHeight * p / 100 + 'px) scale(' + k + ')';
+  };
   addEventListener('resize', fit); fit();
 
   // ---- state from the system ----------------------------------------------------------------
@@ -298,7 +305,7 @@
   // ---- open / close -------------------------------------------------------------------------
   let shown = false, ticker = 0;
   window.qmOpen = function () {
-    session++; shown = true; open = null; at = 0; subAt = 0; mode = null; confirmKey = null;
+    fit(); session++; shown = true; open = null; at = 0; subAt = 0; mode = null; confirmKey = null;
     rowsA = []; rebuildMain(); readWindows(true); readAudio();
     blocked = new Set(active());  // held when it opened (the PS press, a stick): wait for release
     repeatAt = {}; held = new Set();

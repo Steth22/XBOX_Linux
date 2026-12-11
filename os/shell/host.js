@@ -1961,13 +1961,20 @@
   };
   const OVS = ['0%', '1%', '2%', '3%', '4%', '5%', '6%', '7%', '8%', '9%', '10%'];
   S.ovs = S.ovs || '0%';
-  let ovsStart = S.ovs, ovsApply = Promise.resolve();
-  loadDisp().then(() => {
-    if (DISP && DISP.overscan != null) {
-      ovsStart = Math.min(10, DISP.overscan) + '%';
-      put({ ovs: ovsStart });
-    }
-  });
+  // The PS4's HDMI bridge ignores the output overscan property (owner test 2026-12-11: value set,
+  // picture unchanged, 4 s blackout each time), so the edges are done in the UI itself: the
+  // whole page is drawn smaller, centred, by the chosen percentage on every side. No HDMI re-sync,
+  // seen at once. Games are not shrunk: for them the TV's own picture-size setting is the fix.
+  // The Quick Menu over a game (qm.html) reads the same value from localStorage.
+  const ovsApplyUi = v => {
+    const p = Math.max(0, Math.min(10, parseInt(v, 10) || 0));
+    const de = document.documentElement;
+    de.style.transformOrigin = '50% 50%';
+    de.style.transform = p ? 'scale(' + (1 - p / 50) + ')' : '';
+    try { localStorage.setItem('uxOvs', String(p)); } catch (e) {}
+  };
+  ovsApplyUi(S.ovs);
+  watch('ovs', ovsApplyUi);
   {
     const marks = document.createElement('div');
     marks.id = 'uxadj';
@@ -1983,18 +1990,9 @@
     const adjOn = () => {
       const focused = setOpen && sf && (sRows()[sri] || {}).k === 'ovs';
       document.documentElement.classList.toggle('uxadj', !!(focused && !qpo));
-      if (focused) marks.style.setProperty('--ovs', S.ovs);
-      else if (DISP && S.ovs !== ovsStart) {
-        ovsStart = S.ovs;
-        const output = DISP.name, overscan = parseInt(S.ovs, 10);
-        ovsApply = ovsApply.then(async () => {
-          if (!DISP || DISP.name !== output || overscan === (DISP.overscan || 0)) return;
-          toast('The screen goes dark for a moment while the TV adjusts');
-          const r = await st('display-set', { output, overscan }).catch(() => ({ ok: false }));
-          if (r.ok) { if (DISP && DISP.name === output) DISP.overscan = overscan; }
-          else toast('This display cannot be adjusted here. Use the TV picture size setting (Just Scan / Screen Fit)');
-        });
-      }
+      // The marks are drawn inside the scaled page, at its corners: the owner raises the value
+      // until all four are fully on the TV.
+      marks.style.setProperty('--ovs', '0%');
     };
     const draw = sDraw, close = setClose;
     sDraw = function () { const r = draw.apply(this, arguments); adjOn(); return r; };
