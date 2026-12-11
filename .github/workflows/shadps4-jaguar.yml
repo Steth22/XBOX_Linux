@@ -17,9 +17,17 @@ jobs:
             libudev-devel libXext-devel libXcursor-devel libXi-devel libXrandr-devel libXScrnSaver-devel \
             vulkan-devel vulkan-validation-layers libpng-devel libuuid-devel wayland-devel libxkbcommon-devel \
             mesa-libEGL-devel libdecor-devel pulseaudio-libs-devel pipewire-devel dbus-devel libusb1-devel \
-            zlib-devel libXtst-devel libXfixes-devel libXinerama-devel libxcb-devel systemd-devel libdrm-devel mesa-libgbm-devel xz gh binutils file python3 >/dev/null
+            zlib-devel libXtst-devel libXfixes-devel libXinerama-devel libxcb-devel systemd-devel libdrm-devel mesa-libgbm-devel xz gh binutils file python3 ccache >/dev/null
           clang --version | head -1
       - uses: actions/checkout@v4
+      # Compiled objects are kept between runs: a one-line fix rebuilds a few files, not all 2100.
+      - uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-${{ github.ref_name }}-
+            ccache-
       - name: source
         run: |
           git clone -q https://github.com/shadps4-emu/shadPS4.git src
@@ -51,15 +59,22 @@ jobs:
       - name: build
         run: |
           cd src
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+          export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache" CCACHE_MAXSIZE=3G CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime CCACHE_BASEDIR="$PWD"
+          ccache -z >/dev/null
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
             -DCMAKE_C_FLAGS="-march=btver2" -DCMAKE_CXX_FLAGS="-march=btver2" > /dev/null
           ninja -C build CMakeFiles/shadps4.dir/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp.o CMakeFiles/shadps4.dir/src/video_core/amdgpu/pipeline_regs.cpp.o CMakeFiles/shadps4.dir/src/video_core/amdgpu/liverpool.cpp.o CMakeFiles/shadps4.dir/src/core/libraries/avplayer/avplayer_state.cpp.o CMakeFiles/shadps4.dir/src/input/controller.cpp.o
+          # The native GPU files first, so a mistake there fails in a minute, not after the full build.
+          if [ "$GITHUB_REF_NAME" = urax/native-gpu ]; then
+            ninja -C build CMakeFiles/shadps4.dir/src/core/native_gpu.cpp.o CMakeFiles/shadps4.dir/src/core/libraries/gnmdriver/gnmdriver.cpp.o CMakeFiles/shadps4.dir/src/core/kernel/address_space.cpp.o
+          fi
           if ! cmake --build build -j"$(nproc)" >build.log 2>&1; then
             tail -n 120 build.log
             exit 1
           fi
           tail -n 25 build.log
           ls -la build/shadps4
+          ccache -s | head -6
       - name: check
         run: |
           cd src/build
