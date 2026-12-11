@@ -460,3 +460,16 @@ bundle, last release pack, pack tools).
 - Seen: guest mapping 0xfe0000000+0x10000 is above the 32 GB GPU VA limit (amdgpu.vm_size). Step 2
   must remap such ranges (or skip them) before replaying a frame that touches them.
 - Next (2b): capture one DCB at PerformSubmit, sanitize, replay DE-only into a private target.
+- 2026-12-11 step 2b dry-run on the PS4 (run 48825817551, Minecraft, 3000 submits, nothing submitted):
+  4.0M packets, 0 type-0, 0 malformed, no INDIRECT_BUFFER, no GDS, no EOP interrupts, no register
+  waits. Per submit ~1340 packets: NOP 570 (Sony markers), SET_SH_REG 343, SET_CONTEXT_REG 305,
+  SET_UCONFIG_REG 44, DRAW_INDEX_AUTO 41 (all draws non-indexed), DMA_DATA 22, ACQUIRE_MEM 2,
+  NUM_INSTANCES 2, CONTEXT_CONTROL 2, CLEAR_STATE 2, one each SET_CONFIG_REG (0x8102),
+  WAIT_REG_MEM, WRITE_DATA, INDEX_BUFFER_SIZE. Register ranges: ctx 0x2-0x325, sh 0x7-0x217,
+  ucfg 0x200-0x242.
+  Blockers found: (1) WAIT_REG_MEM + WRITE_DATA target emulator host memory (0x5642...; the flip
+  labels shadPS4 patches in): must become host-side waits/writes. (2) DMA_DATA: half of its
+  addresses are not in the GTT mirror (e.g. 0x3022c) - decode which side and why. (3) the
+  analyzer saw no SPI_SHADER_PGM_* writes: find how shader addresses reach the GPU (user data /
+  emulator patching) before replay. (4) one guest mapping above the 32 GB GPU VA limit.
+  Verdict: Minecraft's stream is simple (one flat DCB, no IBs/GDS/IRQs) - a good first target.
