@@ -12,7 +12,7 @@ index 0cba1ded..d611ca61 100644
           src/core/kernel/blockpool.cpp
           src/core/kernel/blockpool.h
 diff --git a/src/core/kernel/address_space.cpp b/src/core/kernel/address_space.cpp
-index bfff8aa1..a2a9411b 100644
+index bfff8aa1..4dd61f52 100644
 --- a/src/core/kernel/address_space.cpp
 +++ b/src/core/kernel/address_space.cpp
 @@ -2,6 +2,7 @@
@@ -23,7 +23,7 @@ index bfff8aa1..a2a9411b 100644
  #include <span>
  #include <vector>
  #include <fmt/format.h>
-@@ -13,6 +14,7 @@
+@@ -13,12 +14,16 @@
  #include "core/emulator_settings.h"
  #include "core/kernel/address_space.h"
  #include "core/kernel/vm_map.h"
@@ -31,7 +31,16 @@ index bfff8aa1..a2a9411b 100644
  #include "core/libraries/kernel/memory.h"
  
  #ifdef _WIN32
-@@ -758,6 +760,9 @@ struct AddressSpace::Impl {
+ #include <windows.h>
+ #else
+ #include <fcntl.h>
++#ifdef __linux__
++#include <linux/falloc.h>
++#endif
+ #include <sys/mman.h>
+ #include <unistd.h>
+ #endif
+@@ -758,6 +763,9 @@ struct AddressSpace::Impl {
  #ifndef __FreeBSD__
          madvise(virtual_base, virtual_size, MADV_HUGEPAGE);
  #endif
@@ -41,7 +50,7 @@ index bfff8aa1..a2a9411b 100644
          // NOTE: If you add MFD_HUGETLB or whatever, remember that FBSD will break (libc bug)
          // so please, do not, add MFD_* whatever unless you ifdef it away (must be 0 for FBSD)
          // using sized pages as well causes incessant vm_reclaim calls in kernel, do not use on FBSD
-@@ -787,13 +792,16 @@ struct AddressSpace::Impl {
+@@ -787,13 +795,16 @@ struct AddressSpace::Impl {
      }
  
      void* Map(VAddr virtual_addr, PAddr phys_addr, u64 size, PosixPageProtection prot, int flag,
@@ -59,7 +68,7 @@ index bfff8aa1..a2a9411b 100644
          const int handle = fd != -1 ? fd : (phys_addr != -1 ? backing_fd : -1);
          const off_t host_offset = phys_addr != -1 ? phys_addr : 0;
          void* ret = mmap(reinterpret_cast<void*>(virtual_addr), size, prot, MAP_FIXED | flag,
-@@ -802,8 +810,91 @@ struct AddressSpace::Impl {
+@@ -802,8 +813,110 @@ struct AddressSpace::Impl {
          return ret;
      }
  
@@ -84,6 +93,7 @@ index bfff8aa1..a2a9411b 100644
 +            const u64 len =
 +                std::min<u64>(size - off, NativeGpu::ChunkSize - p % NativeGpu::ChunkSize);
 +            const int cfd = NativeGpu::ChunkFd(p);
++            ASSERT_MSG(cfd != -2, "NativeGpu: export of GTT chunk {:#x} failed", p);
 +            void* r = cfd >= 0 ? mmap(reinterpret_cast<void*>(virtual_addr + off), len, prot,
 +                                      MAP_FIXED | flag, cfd,
 +                                      static_cast<off_t>(p % NativeGpu::ChunkSize))
@@ -97,15 +107,29 @@ index bfff8aa1..a2a9411b 100644
 +        }
 +    }
 +
-+    // Drops the views that overlap [virtual_addr, +size) (a new mapping or an unmap replaces them).
++    // Removes [virtual_addr, +size) from the recorded views (a new mapping or an unmap replaces
++    // it); the parts of a view outside the range are kept, with their physical offset.
 +    void ForgetViews(VAddr virtual_addr, u64 size) {
++        const VAddr end = virtual_addr + size;
 +        auto it = views.lower_bound(virtual_addr);
 +        if (it != views.begin() &&
 +            std::prev(it)->first + std::prev(it)->second.size > virtual_addr) {
 +            --it;
 +        }
-+        while (it != views.end() && it->first < virtual_addr + size) {
++        std::vector<std::pair<VAddr, View>> keep;
++        while (it != views.end() && it->first < end) {
++            const VAddr va = it->first;
++            const View v = it->second;
++            if (va < virtual_addr) {
++                keep.emplace_back(va, View{v.phys, virtual_addr - va, v.prot, v.flag});
++            }
++            if (va + v.size > end) {
++                keep.emplace_back(end, View{v.phys + (end - va), va + v.size - end, v.prot, v.flag});
++            }
 +            it = views.erase(it);
++        }
++        for (auto& [va, v] : keep) {
++            views[va] = v;
 +        }
 +    }
 +
@@ -117,8 +141,7 @@ index bfff8aa1..a2a9411b 100644
 +            // chunks (they still point at the memfd pages, which the move frees).
 +            for (u64 c = phys_addr / NativeGpu::ChunkSize * NativeGpu::ChunkSize;
 +                 c < phys_addr + size; c += NativeGpu::ChunkSize) {
-+                if (NativeGpu::IsGpuChunk(c) ||
-+                    !NativeGpu::PromoteChunk(c, backing_base, backing_fd)) {
++                if (NativeGpu::IsGpuChunk(c) || !NativeGpu::PromoteChunk(c, backing_base)) {
 +                    continue;
 +                }
 +                for (const auto& [va, v] : views) {
@@ -128,6 +151,11 @@ index bfff8aa1..a2a9411b 100644
 +                        MapPieces(va + (lo - v.phys), lo, hi - lo, v.prot, v.flag);
 +                    }
 +                }
++                // Nothing points at the memfd copy any more: give its pages back.
++#ifdef __linux__
++                fallocate(backing_fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE,
++                          static_cast<off_t>(c), static_cast<off_t>(NativeGpu::ChunkSize));
++#endif
 +            }
 +        }
 +        ForgetViews(virtual_addr, size);
@@ -151,7 +179,33 @@ index bfff8aa1..a2a9411b 100644
  
          int map_flags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED;
  #if !defined(__FreeBSD__)
-@@ -855,7 +946,7 @@ AddressSpace::AddressSpace() : impl{std::make_unique<Impl>()} {
+@@ -830,6 +943,25 @@ struct AddressSpace::Impl {
+ #endif
+         int ret = mprotect(reinterpret_cast<void*>(virtual_addr), size, flags);
+         ASSERT_MSG(ret == 0, "mprotect failed: {}", strerror(errno));
++        if (native) {
++            // Keep the recorded views' protection current: a chunk moved to GTT later remaps
++            // them with it.
++            std::scoped_lock lk{views_mutex};
++            std::vector<std::pair<VAddr, View>> parts;
++            for (auto it = views.begin(); it != views.end(); ++it) {
++                const VAddr lo = std::max<VAddr>(it->first, virtual_addr);
++                const VAddr hi = std::min<VAddr>(it->first + it->second.size, virtual_addr + size);
++                if (lo < hi) {
++                    parts.emplace_back(lo, View{it->second.phys + (lo - it->first), hi - lo,
++                                                static_cast<PosixPageProtection>(flags),
++                                                it->second.flag});
++                }
++            }
++            for (auto& [va, v] : parts) {
++                ForgetViews(va, v.size);
++                views[va] = v;
++            }
++        }
+     }
+ 
+     int backing_fd;
+@@ -855,7 +987,7 @@ AddressSpace::AddressSpace() : impl{std::make_unique<Impl>()} {
  
  AddressSpace::~AddressSpace() = default;
  
@@ -160,7 +214,7 @@ index bfff8aa1..a2a9411b 100644
      const VAddr end_addr = virtual_addr + size - 1;
      if (phys_addr != -1 && std::bit_width(end_addr) <= Traits::ADDRESS_SPACE_BITS) {
          const u64 base_page = virtual_addr >> Traits::PAGE_BITS;
-@@ -875,7 +966,7 @@ void* AddressSpace::Map(VAddr virtual_addr, u64 size, PAddr phys_addr, bool is_e
+@@ -875,7 +1007,7 @@ void* AddressSpace::Map(VAddr virtual_addr, u64 size, PAddr phys_addr, bool is_e
      return impl->Map(virtual_addr, phys_addr, size, prot);
  #else
      const int flag = phys_addr != -1 ? MAP_SHARED : (MAP_ANONYMOUS | MAP_PRIVATE);
@@ -200,10 +254,10 @@ index f96ff944..b02b46a6 100644
              }
 diff --git a/src/core/native_gpu.cpp b/src/core/native_gpu.cpp
 new file mode 100644
-index 00000000..bf73acf8
+index 00000000..56831f98
 --- /dev/null
 +++ b/src/core/native_gpu.cpp
-@@ -0,0 +1,299 @@
+@@ -0,0 +1,296 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// UraxOS: run PS4 GPU work on the PS4's own GPU (Liverpool) through amdgpu, on a real PS4.
 +// libdrm_amdgpu is loaded at run time: without it (any other PC) this file does nothing.
@@ -344,7 +398,7 @@ index 00000000..bf73acf8
 +    return chunks.contains(phys / ChunkSize);
 +}
 +
-+bool PromoteChunk(u64 phys, u8* backing_base, int memfd) {
++bool PromoteChunk(u64 phys, u8* backing_base) {
 +    if (!Enabled()) {
 +        return false;
 +    }
@@ -381,9 +435,6 @@ index 00000000..bf73acf8
 +                   static_cast<int>(fd), 0);
 +    ASSERT_MSG(r != MAP_FAILED, "NativeGpu: chunk view mmap failed: {}", strerror(errno));
 +    close(static_cast<int>(fd));
-+    // The memfd copy is no longer used by anyone once every view is remapped: give it back.
-+    fallocate(memfd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, static_cast<off_t>(index * ChunkSize),
-+              static_cast<off_t>(ChunkSize));
 +    chunks.emplace(index, chunk);
 +    promotions++;
 +    return true;
@@ -402,7 +453,7 @@ index 00000000..bf73acf8
 +    // otherwise pass the open-file limit.
 +    u32 fd = 0;
 +    if (api.bo_export(it->second.bo, 2, &fd) != 0) {
-+        return -1;
++        return -2;  // in GTT but not exportable: the caller must not fall back to the memfd
 +    }
 +    return static_cast<int>(fd);
 +}
@@ -491,7 +542,7 @@ index 00000000..bf73acf8
 +bool IsGpuChunk(u64) {
 +    return false;
 +}
-+bool PromoteChunk(u64, u8*, int) {
++bool PromoteChunk(u64, u8*) {
 +    return false;
 +}
 +int ChunkFd(u64) {
@@ -505,10 +556,10 @@ index 00000000..bf73acf8
 +#endif
 diff --git a/src/core/native_gpu.h b/src/core/native_gpu.h
 new file mode 100644
-index 00000000..3ebd3ba3
+index 00000000..f6d3d28c
 --- /dev/null
 +++ b/src/core/native_gpu.h
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,40 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// UraxOS: run PS4 GPU work on the PS4's own GPU (Liverpool) through amdgpu, on a real PS4.
 +#pragma once
@@ -531,13 +582,14 @@ index 00000000..3ebd3ba3
 +// True if the chunk that holds `phys` lives in GTT.
 +bool IsGpuChunk(u64 phys);
 +
-+// Moves the chunk that holds `phys` to GTT: copies its bytes from the memfd view, maps the GTT
-+// pages over the emulator's view in `backing_base` and frees the memfd pages. False when the
++// Moves the chunk that holds `phys` to GTT: copies its bytes from the memfd view and maps the GTT
++// pages over the emulator's view in `backing_base`. False when the
 +// GTT budget (URAX_NATIVE_GPU_BUDGET_MB, default 1536) is spent: the chunk stays CPU-only.
-+// The caller remaps every guest view of the chunk afterwards.
-+bool PromoteChunk(u64 phys, u8* backing_base, int memfd);
++// The caller remaps every guest view of the chunk, then frees the memfd pages.
++bool PromoteChunk(u64 phys, u8* backing_base);
 +
-+// dma-buf fd of a GTT chunk (IsGpuChunk), or -1. The caller closes the fd.
++// dma-buf fd of a GTT chunk (IsGpuChunk); -1 if the chunk is not in GTT, -2 if its export failed.
++// The caller closes the fd.
 +int ChunkFd(u64 phys);
 +
 +// Counts for the once-a-minute log line.
