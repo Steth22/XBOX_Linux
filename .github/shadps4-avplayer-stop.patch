@@ -1,0 +1,27 @@
+diff --git a/src/core/libraries/avplayer/avplayer_state.cpp b/src/core/libraries/avplayer/avplayer_state.cpp
+index f821e009..fb1859c9 100644
+--- a/src/core/libraries/avplayer/avplayer_state.cpp
++++ b/src/core/libraries/avplayer/avplayer_state.cpp
+@@ -299,14 +299,18 @@ bool AvPlayerState::EnableStream(u32 stream_index) {
+ // Called inside GAME thread
+ bool AvPlayerState::Stop() {
+     std::shared_lock lock(m_source_mutex);
+-    if (m_up_source == nullptr || m_current_state == AvState::Stop) {
++    if (m_up_source == nullptr) {
+         return false;
+     }
+-    if (!m_up_source->Stop()) {
+-        return false;
++    // On the PS4, stopping a player that is already stopped, or whose playback already ran out,
++    // succeeds: games call sceAvPlayerStop after sceAvPlayerIsActive turned false, and some treat
++    // an error as fatal (Rayman Legends, CUSA00031, traps right after its intro video).
++    if (m_current_state == AvState::Stop) {
++        return true;
+     }
++    const bool was_running = m_up_source->Stop();
+     if (!SetState(AvState::Stop)) {
+-        return false;
++        return !was_running;
+     }
+     m_eof_stop_event_sent = true;
+     OnPlaybackStateChanged(AvState::Stop);
