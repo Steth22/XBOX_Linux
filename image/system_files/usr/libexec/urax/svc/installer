@@ -70,7 +70,8 @@ SHADPS4_JAGUAR = PS4_APPS / '.shadps4' / 'shadps4'
 # Bump when the release is rebuilt: an older copy on the device is fetched again.
 # 2: FSR on its FP32 path (the PS4 GPU has no 16-bit math; the FP16 one crashed Mesa at startup).
 # 3: Cache validated shader permutations and direct graphics pipeline lookups.
-SHADPS4_JAGUAR_REV = '3'
+# 4: A controller unplugged and plugged back in works again in a running game.
+SHADPS4_JAGUAR_REV = '4'
 SHADPS4_JAGUAR_REV_FILE = SHADPS4_JAGUAR.with_name('rev')
 
 
