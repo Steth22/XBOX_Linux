@@ -1,7 +1,7 @@
 name: shadps4-jaguar
 on:
   push:
-    branches: [codex/jaguar-permutation]
+    branches: [codex/jaguar-permutation, urax/native-gpu]
 permissions:
   contents: read
 jobs:
@@ -31,6 +31,9 @@ jobs:
           git apply "$GITHUB_WORKSPACE/.github/shadps4-permutation-cache.patch"
           git apply --check "$GITHUB_WORKSPACE/.github/shadps4-pipeline-reuse.patch"
           git apply "$GITHUB_WORKSPACE/.github/shadps4-pipeline-reuse.patch"
+          # UraxOS native GPU (URAX_NATIVE_GPU=1 on a real PS4; off by default).
+          git apply --check "$GITHUB_WORKSPACE/.github/shadps4-native-gpu.patch"
+          git apply "$GITHUB_WORKSPACE/.github/shadps4-native-gpu.patch"
           # The PS4's own CPU (AMD Jaguar, btver2): AVX and BMI1, no AVX2/BMI2/FMA.
           sed -i 's/add_compile_options(-march=x86-64-v3)/add_compile_options(-march=btver2)/' CMakeLists.txt
           grep -n "march=" CMakeLists.txt
@@ -39,7 +42,7 @@ jobs:
           cd src
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
             -DCMAKE_C_FLAGS="-march=btver2" -DCMAKE_CXX_FLAGS="-march=btver2" > /dev/null
-          ninja -C build CMakeFiles/shadps4.dir/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp.o CMakeFiles/shadps4.dir/src/video_core/amdgpu/pipeline_regs.cpp.o CMakeFiles/shadps4.dir/src/video_core/amdgpu/liverpool.cpp.o
+          ninja -C build CMakeFiles/shadps4.dir/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp.o CMakeFiles/shadps4.dir/src/video_core/amdgpu/pipeline_regs.cpp.o CMakeFiles/shadps4.dir/src/video_core/amdgpu/liverpool.cpp.o CMakeFiles/shadps4.dir/src/core/native_gpu.cpp.o CMakeFiles/shadps4.dir/src/core/kernel/address_space.cpp.o
           if ! cmake --build build -j"$(nproc)" >build.log 2>&1; then
             tail -n 120 build.log
             exit 1

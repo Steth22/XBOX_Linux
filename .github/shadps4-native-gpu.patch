@@ -1,0 +1,305 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 0cba1ded..d611ca61 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1060,6 +1060,8 @@ set(CORE src/core/aerolib/stubs.cpp
+          ${COMPANION_LIBS}
+          ${DEV_TOOLS}
+          src/core/kernel/address_space.cpp
++         src/core/native_gpu.cpp
++         src/core/native_gpu.h
+          src/core/kernel/address_space.h
+          src/core/kernel/blockpool.cpp
+          src/core/kernel/blockpool.h
+diff --git a/src/core/kernel/address_space.cpp b/src/core/kernel/address_space.cpp
+index bfff8aa1..3bb0c89a 100644
+--- a/src/core/kernel/address_space.cpp
++++ b/src/core/kernel/address_space.cpp
+@@ -13,6 +13,7 @@
+ #include "core/emulator_settings.h"
+ #include "core/kernel/address_space.h"
+ #include "core/kernel/vm_map.h"
++#include "core/native_gpu.h"
+ #include "core/libraries/kernel/memory.h"
+ 
+ #ifdef _WIN32
+@@ -758,6 +759,15 @@ struct AddressSpace::Impl {
+ #ifndef __FreeBSD__
+         madvise(virtual_base, virtual_size, MADV_HUGEPAGE);
+ #endif
++        // UraxOS native GPU (a real PS4): direct memory comes from amdgpu GTT chunks, created
++        // when the game first maps them (NativeGpu::ChunkFd); only the view is reserved here.
++        if (NativeGpu::Enabled()) {
++            backing_fd = -1;
++            backing_base = static_cast<u8*>(mmap(nullptr, BackingSize, PROT_NONE,
++                                                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
++            ASSERT_MSG(backing_base != MAP_FAILED, "mmap failed: {}", strerror(errno));
++            return;
++        }
+         // NOTE: If you add MFD_HUGETLB or whatever, remember that FBSD will break (libc bug)
+         // so please, do not, add MFD_* whatever unless you ifdef it away (must be 0 for FBSD)
+         // using sized pages as well causes incessant vm_reclaim calls in kernel, do not use on FBSD
+@@ -794,6 +804,20 @@ struct AddressSpace::Impl {
+             phys_addr = -1;
+         }
+ #endif
++        if (fd == -1 && phys_addr != -1 && backing_fd < 0) {
++            // Native GPU: map each GTT chunk piece, then the same range into the GPU.
++            for (u64 off = 0; off < size;) {
++                const u64 p = phys_addr + off;
++                const u64 len = std::min<u64>(size - off, NativeGpu::ChunkSize - p % NativeGpu::ChunkSize);
++                void* r = mmap(reinterpret_cast<void*>(virtual_addr + off), len, prot,
++                               MAP_FIXED | flag, NativeGpu::ChunkFd(p, backing_base),
++                               static_cast<off_t>(p % NativeGpu::ChunkSize));
++                ASSERT_MSG(r != MAP_FAILED, "mmap of GPU memory failed: {}", strerror(errno));
++                off += len;
++            }
++            NativeGpu::MirrorMap(virtual_addr, phys_addr, size);
++            return reinterpret_cast<void*>(virtual_addr);
++        }
+         const int handle = fd != -1 ? fd : (phys_addr != -1 ? backing_fd : -1);
+         const off_t host_offset = phys_addr != -1 ? phys_addr : 0;
+         void* ret = mmap(reinterpret_cast<void*>(virtual_addr), size, prot, MAP_FIXED | flag,
+@@ -804,6 +828,7 @@ struct AddressSpace::Impl {
+ 
+     VAddr Unmap(VAddr virtual_addr, u64* size) {
+         ASSERT_MSG(size != nullptr && *size > 0, "Invalid unmap size");
++        NativeGpu::MirrorUnmap(virtual_addr, *size);
+ 
+         int map_flags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED;
+ #if !defined(__FreeBSD__)
+diff --git a/src/core/native_gpu.cpp b/src/core/native_gpu.cpp
+new file mode 100644
+index 00000000..558a1fa8
+--- /dev/null
++++ b/src/core/native_gpu.cpp
+@@ -0,0 +1,201 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// UraxOS: run PS4 GPU work on the PS4's own GPU (Liverpool) through amdgpu, on a real PS4.
++// libdrm_amdgpu is loaded at run time: without it (any other PC) this file does nothing.
++
++#include "core/native_gpu.h"
++
++#ifdef __linux__
++#include <algorithm>
++#include <cerrno>
++#include <cstdlib>
++#include <cstring>
++#include <map>
++#include <mutex>
++#include <vector>
++#include <dlfcn.h>
++#include <fcntl.h>
++#include <sys/mman.h>
++#include <unistd.h>
++#include "common/assert.h"
++#include "common/logging/log.h"
++
++namespace NativeGpu {
++namespace {
++
++using Handle = void*;
++struct BoAlloc {
++    u64 size, align;
++    u32 heap;
++    u64 flags;
++};
++
++constexpr u32 GemGtt = 0x2;
++constexpr u32 VaMap = 1, VaUnmap = 2;
++constexpr u64 PageRwx = 2 | 4 | 8;
++constexpr u64 GpuVaLimit = 0x800000000ULL; // amdgpu.vm_size default on the PS4 (32 GB)
++
++struct Api {
++    int (*dev_init)(int, u32*, u32*, Handle*);
++    int (*bo_alloc)(Handle, BoAlloc*, Handle*);
++    int (*bo_export)(Handle, int, u32*);
++    int (*bo_va_op)(Handle, u64, u64, u64, u64, u32);
++    int (*va_alloc)(Handle, int, u64, u64, u64, u64*, Handle*, u64);
++    int (*va_free)(Handle);
++};
++
++struct Chunk {
++    Handle bo{};
++    int fd = -1;
++};
++
++struct Mirror {
++    u64 size;
++    std::vector<std::pair<Handle, Handle>> pieces; // (bo, va range) per chunk piece
++    std::vector<std::pair<u64, u64>> spans;         // (offset in bo, length)
++    std::vector<u64> addrs;
++};
++
++std::mutex mutex;
++Api api{};
++Handle dev{};
++bool ready = false;
++std::map<u64, Chunk> chunks;    // chunk index -> chunk
++std::map<u64, Mirror> mirrors;  // guest vaddr -> GPU mapping
++
++bool Init() {
++    const char* env = std::getenv("URAX_NATIVE_GPU");
++    if (!env || std::strcmp(env, "1") != 0) {
++        return false;
++    }
++    void* lib = dlopen("libdrm_amdgpu.so.1", RTLD_NOW);
++    if (!lib) {
++        LOG_ERROR(Render, "NativeGpu: libdrm_amdgpu not found");
++        return false;
++    }
++    api.dev_init = reinterpret_cast<decltype(api.dev_init)>(dlsym(lib, "amdgpu_device_initialize"));
++    api.bo_alloc = reinterpret_cast<decltype(api.bo_alloc)>(dlsym(lib, "amdgpu_bo_alloc"));
++    api.bo_export = reinterpret_cast<decltype(api.bo_export)>(dlsym(lib, "amdgpu_bo_export"));
++    api.bo_va_op = reinterpret_cast<decltype(api.bo_va_op)>(dlsym(lib, "amdgpu_bo_va_op"));
++    api.va_alloc = reinterpret_cast<decltype(api.va_alloc)>(dlsym(lib, "amdgpu_va_range_alloc"));
++    api.va_free = reinterpret_cast<decltype(api.va_free)>(dlsym(lib, "amdgpu_va_range_free"));
++    if (!api.dev_init || !api.bo_alloc || !api.bo_export || !api.bo_va_op || !api.va_alloc ||
++        !api.va_free) {
++        LOG_ERROR(Render, "NativeGpu: libdrm_amdgpu is missing functions");
++        return false;
++    }
++    const int fd = open("/dev/dri/renderD128", O_RDWR | O_CLOEXEC);
++    u32 major, minor;
++    if (fd < 0 || api.dev_init(fd, &major, &minor, &dev) != 0) {
++        LOG_ERROR(Render, "NativeGpu: amdgpu device did not open");
++        return false;
++    }
++    LOG_INFO(Render, "NativeGpu: amdgpu {}.{}, direct memory from GTT", major, minor);
++    return true;
++}
++
++} // namespace
++
++bool Enabled() {
++    static const bool enabled = Init();
++    ready = enabled;
++    return enabled;
++}
++
++int ChunkFd(u64 phys, u8* backing_base) {
++    if (!Enabled()) {
++        return -1;
++    }
++    std::scoped_lock lk{mutex};
++    const u64 index = phys / ChunkSize;
++    auto [it, fresh] = chunks.try_emplace(index);
++    Chunk& chunk = it->second;
++    if (fresh) {
++        BoAlloc req{ChunkSize, 64ULL << 10, GemGtt, 0};
++        u32 fd = 0;
++        if (api.bo_alloc(dev, &req, &chunk.bo) != 0 || api.bo_export(chunk.bo, 2, &fd) != 0) {
++            UNREACHABLE_MSG("NativeGpu: no GTT memory for direct memory chunk {}", index);
++        }
++        chunk.fd = static_cast<int>(fd);
++        // The emulator's own view of direct memory sees the same pages.
++        void* view = mmap(backing_base + index * ChunkSize, ChunkSize, PROT_READ | PROT_WRITE,
++                          MAP_SHARED | MAP_FIXED, chunk.fd, 0);
++        ASSERT_MSG(view != MAP_FAILED, "NativeGpu: chunk view mmap failed: {}", strerror(errno));
++    }
++    return chunk.fd;
++}
++
++static void UnmapLocked(u64 vaddr, u64 size);
++
++void MirrorMap(u64 vaddr, u64 phys, u64 size) {
++    if (!Enabled()) {
++        return;
++    }
++    if (vaddr + size > GpuVaLimit) {
++        LOG_WARNING(Render, "NativeGpu: guest mapping {:#x}+{:#x} is above the GPU VA limit", vaddr,
++                    size);
++        return;
++    }
++    std::scoped_lock lk{mutex};
++    UnmapLocked(vaddr, size);  // a mapping placed over an older one replaces it, as mmap does
++    Mirror m{size};
++    for (u64 off = 0; off < size;) {
++        const u64 p = phys + off;
++        const u64 in_chunk = p % ChunkSize;
++        const u64 len = std::min(size - off, ChunkSize - in_chunk);
++        auto it = chunks.find(p / ChunkSize);
++        ASSERT_MSG(it != chunks.end(), "NativeGpu: mirror of an unknown chunk");
++        Handle va{};
++        u64 got = 0;
++        if (api.va_alloc(dev, 0, len, 4096, vaddr + off, &got, &va, 0) != 0 || got != vaddr + off ||
++            api.bo_va_op(it->second.bo, in_chunk, len, vaddr + off, PageRwx, VaMap) != 0) {
++            LOG_ERROR(Render, "NativeGpu: GPU map of {:#x}+{:#x} failed", vaddr + off, len);
++            if (va) {
++                api.va_free(va);
++            }
++        } else {
++            m.pieces.emplace_back(it->second.bo, va);
++            m.spans.emplace_back(in_chunk, len);
++            m.addrs.push_back(vaddr + off);
++        }
++        off += len;
++    }
++    mirrors[vaddr] = std::move(m);
++}
++
++void MirrorUnmap(u64 vaddr, u64 size) {
++    if (!ready) {
++        return;
++    }
++    std::scoped_lock lk{mutex};
++    UnmapLocked(vaddr, size);
++}
++
++static void UnmapLocked(u64 vaddr, u64 size) {
++    // Drop every mirror that starts inside the range (guest unmaps whole mappings).
++    for (auto it = mirrors.lower_bound(vaddr); it != mirrors.end() && it->first < vaddr + size;) {
++        Mirror& m = it->second;
++        for (size_t i = 0; i < m.pieces.size(); i++) {
++            api.bo_va_op(m.pieces[i].first, m.spans[i].first, m.spans[i].second, m.addrs[i],
++                         PageRwx, VaUnmap);
++            api.va_free(m.pieces[i].second);
++        }
++        it = mirrors.erase(it);
++    }
++}
++
++} // namespace NativeGpu
++
++#else
++
++namespace NativeGpu {
++bool Enabled() {
++    return false;
++}
++int ChunkFd(u64, u8*) {
++    return -1;
++}
++void MirrorMap(u64, u64, u64) {}
++void MirrorUnmap(u64, u64) {}
++} // namespace NativeGpu
++
++#endif
+diff --git a/src/core/native_gpu.h b/src/core/native_gpu.h
+new file mode 100644
+index 00000000..0bf1511f
+--- /dev/null
++++ b/src/core/native_gpu.h
+@@ -0,0 +1,22 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// UraxOS: run PS4 GPU work on the PS4's own GPU (Liverpool) through amdgpu, on a real PS4.
++#pragma once
++
++#include "common/types.h"
++
++namespace NativeGpu {
++
++constexpr u64 ChunkSize = 64ULL << 20;
++
++// URAX_NATIVE_GPU=1 and an amdgpu render node that initialised.
++bool Enabled();
++
++// PS4 direct memory: dma-buf fd of the GTT chunk that holds `phys` (created on first use and
++// mapped into `backing_base` at the same offset), or -1.
++int ChunkFd(u64 phys, u8* backing_base);
++
++// Mirror a guest mapping of direct memory into the GPU's address space at the same address.
++void MirrorMap(u64 vaddr, u64 phys, u64 size);
++void MirrorUnmap(u64 vaddr, u64 size);
++
++} // namespace NativeGpu
