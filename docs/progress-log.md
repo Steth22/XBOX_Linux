@@ -496,3 +496,13 @@ bundle, last release pack, pack tools).
   memory. Next (2e): find why that range reads as unmirrored (probe vs. piece layout, or a
   render target allocated without the GPU flag), then compare the native frame's pixels with
   the Vulkan frame; then (3) native submits every frame with real label handling.
+- 2026-12-11 step 2e: NATIVE FRAME IS CORRECT. Fixes: mappings that gain GPU access later
+  (VmMap::Protect / flexible memory) are now mirrored (AddressSpace::GpuMap), and the mirror
+  check walks pieces across 2 MB chunks. Replaying the 2700th clean submit: fence in 7.8 ms,
+  colour target 0x2e8300000 (VideoOut buffer 1) changed, 294k/296k samples non-zero. Detiled
+  (display micro-tiling, 2D thin, P8_32x32_16x16, 16 banks, bank w/h 1, macro aspect 2) it is the
+  Minecraft title + autosave dialog: docs/img/native-gpu-first-frame.png (script
+  docs/img/detile-display32.py). The emulator never writes that guest buffer (the replay-900 dump
+  of it was all zero), so these pixels come from the native submit.
+  Next (3): native submit every frame with real label handling (host waits/writes done on the
+  CPU around the fence), then present the VideoOut buffer directly and skip the Vulkan work.
