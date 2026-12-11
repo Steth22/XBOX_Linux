@@ -159,3 +159,8 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
   no launch had happened since. Verify after relaunching a game.
 58. **Overlay Quick Menu looked different from Home's** (owner, 2026-12-11). Pack 125 copies
   Home's Quick Menu stage, rows, colours and Cairo font, plus 15 Codex audit fixes.
+59. **"Camera - xdg-desktop-portal-kde" shown on Home** (owner photo, 2026-12-11). It was not a
+  camera: Recent gameplay (1 min) started gpu-screen-recorder through the KDE screen-share portal,
+  and svc/notify counted every video input stream as a camera. The recorder also stalls at the
+  portal's Start step (log ends there, 0% CPU), so the replay never records. Label fixed in
+  svc/notify (portal/KWin streams skipped); the portal stall is still open.

@@ -33,6 +33,10 @@ def privacy() -> dict:
         if cls == 'Stream/Input/Audio':
             mic.add(name)
         elif cls == 'Stream/Input/Video':
+            # A screen share comes through the desktop portal (KWin screencast), not a camera:
+            # Recent gameplay's recorder showed as "Camera - xdg-desktop-portal-kde" (2026-12-11).
+            if 'portal' in name or 'kwin' in name:
+                continue
             cam.add(name)
     return {'mic': sorted(mic), 'cam': sorted(cam)}
 
