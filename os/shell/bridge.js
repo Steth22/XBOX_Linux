@@ -22,13 +22,19 @@
     const i = q.findIndex(x => x[0] === id);
     if (i >= 0) q.splice(i, 1);
   };
+  // Last time anyone touched a control (the memory guard waits for a quiet page).
+  window.__uxInputAt = 0;
+  for (const ev of ['keydown', 'pointerdown', 'wheel']) addEventListener(ev, () => { window.__uxInputAt = performance.now(); }, true);
   // Every loop read the controller on its own (~430 reads/s); one read per 8 ms is shared.
   if (navigator.getGamepads) {
     const read = navigator.getGamepads.bind(navigator);
     let at = -1, pads = null;
     navigator.getGamepads = () => {
       const now = performance.now();
-      if (now - at > 8) { pads = read(); at = now; }
+      if (now - at > 8) {
+        pads = read(); at = now;
+        for (const p of pads || []) if (p && (p.buttons.some(b => b.pressed) || p.axes.some(a => Math.abs(a) > 0.5))) window.__uxInputAt = now;
+      }
       return pads;
     };
   }

@@ -242,6 +242,30 @@ int main(int argc, char *argv[]) {
                      [page](QWebEnginePage::RenderProcessTerminationStatus st, int) {
       if (st != QWebEnginePage::NormalTerminationStatus) QTimer::singleShot(800, page, [page] { page->triggerAction(QWebEnginePage::Reload); });
     });
+    // Memory guard (bug #51): the page process keeps memory it no longer uses (Chromium raster and
+    // Blink allocations that are never handed back), so the console page grows the longer it is up.
+    // Every 30 s: past the limit, the page reloads, but only when the page itself says nobody
+    // would see it (an app in front, or Home untouched for minutes). A reload is back at ~120 MB.
+    if (surface == "console") {
+      const int limitMb = qEnvironmentVariableIsSet("URAX_PAGE_MEM_MB") ? qEnvironmentVariableIntValue("URAX_PAGE_MEM_MB") : 320;
+      auto *guard = new QTimer(view);
+      QObject::connect(guard, &QTimer::timeout, page, [page, limitMb] {
+        const qint64 pid = page->renderProcessPid();
+        QFile f(QString("/proc/%1/smaps_rollup").arg(pid));
+        if (pid <= 0 || !f.open(QIODevice::ReadOnly)) return;
+        qint64 pssKb = 0;
+        for (const QByteArray &line : f.readAll().split('\n'))
+          if (line.startsWith("Pss:")) { pssKb = line.mid(4).trimmed().split(' ').value(0).toLongLong(); break; }
+        if (pssKb / 1024 < limitMb) return;
+        const int mb = int(pssKb / 1024);
+        page->runJavaScript(QString("typeof uxCanReload === 'function' && uxCanReload(%1)").arg(mb), [page, mb](const QVariant &ok) {
+          if (!ok.toBool()) return;
+          qInfo("urax-shell: console page at %d MB, reloading to give the memory back", mb);
+          page->runJavaScript("sessionStorage.uxQuietReload = '1'", [page](const QVariant &) { page->triggerAction(QWebEnginePage::Reload); });
+        });
+      });
+      guard->start(30000);
+    }
     page->load(QUrl::fromLocalFile(uiDir + "/index.html"));
     return view;
   };

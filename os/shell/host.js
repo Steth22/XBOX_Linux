@@ -144,7 +144,10 @@
   // Launching covers the page from the start and lifts only once the home is drawn behind it
   // (at least a moment on screen, so it never flickers over a half-built home).
   const launchShown = performance.now();
-  if (!WIN) launchScreen.show('Launching…', '', true);
+  // A memory-guard reload (main.cpp) happens out of sight: no launch screen, no mode switch.
+  const quietReload = sessionStorage.uxQuietReload === '1';
+  delete sessionStorage.uxQuietReload;
+  if (!WIN && !quietReload) launchScreen.show('Launching…', '', true);
   login = function (user) {
     cu = user;
     $('#boot').classList.add('gone');
@@ -164,7 +167,7 @@
     showHomeProfile(u.n, a?.photo, u.c);
     login(u);
     // With separate sessions the sign-in script already started the chosen mode.
-    if (S.bootMode === 'PC Mode' || (S.bootMode === 'Last used' && p.lastMode === 'pc')) SESSION_KIND.then(k => { if (!k) U.pcMode(); });
+    if (!quietReload && (S.bootMode === 'PC Mode' || (S.bootMode === 'Last used' && p.lastMode === 'pc'))) SESSION_KIND.then(k => { if (!k) U.pcMode(); });
   });
 
   // "console" (lean Console Mode session), "pc" (Plasma: this page only offers to switch) or
@@ -2889,6 +2892,15 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
         { t: 'Close', dn: 1, f() { dgClose(); } }] });
     });
   }
+  // Asked by the memory guard (main.cpp) once the page passed its limit: reload only when nobody
+  // would see it. An app in front hides the console; Home left untouched for 10 minutes (no
+  // dialog, menu or keyboard open) is a short blink nobody watches. Far past the limit (twice),
+  // 3 minutes of quiet Home is enough.
+  window.uxCanReload = mb => {
+    if (document.documentElement.classList.contains('uxquiet')) return true;
+    const idleMs = performance.now() - (window.__uxInputAt || 0);
+    return homeIdle() && idleMs > (mb > 640 ? 180000 : 600000);
+  };
   const homeIdle = () => !document.hidden && $('#boot').classList.contains('gone') && !qpo && !dgOn && !kbOn
     && !libOpen && !galOpen && !setOpen && !appOpen && !restOn && !nMode && !(typeof pcOn !== 'undefined' && pcOn)
     && !document.querySelector('#cm.on');
