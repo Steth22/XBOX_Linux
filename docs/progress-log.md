@@ -473,3 +473,17 @@ bundle, last release pack, pack tools).
   analyzer saw no SPI_SHADER_PGM_* writes: find how shader addresses reach the GPU (user data /
   emulator patching) before replay. (4) one guest mapping above the 32 GB GPU VA limit.
   Verdict: Minecraft's stream is simple (one flat DCB, no IBs/GDS/IRQs) - a good first target.
+- 2026-12-11 step 2c PASSED (dry run, run 48840663402): "NativeGpu sanitize: 3000 of 3000 submits
+  clean (host waits 3000, host writes 3000)". The four blockers resolved:
+  1. emulator VO-label WAIT_REG_MEM / WRITE_DATA (host heap addresses) -> NOP + CPU-side wait/write;
+  2. DMA_DATA was CP_DMA_READ_TAGS (reg 0x3022C, DAS=1, an L2 prefetch idiom) -> NOP;
+  3. all 65k shader program addresses (SET_SH_REG PGM_LO) are inside the GTT mirror;
+  4. nothing references the guest mapping above the 32 GB GPU VA limit.
+  Plus: SET_CONFIG_REG offset 0x8102 is 0x2000+0x8102 = 0xA102 = VGT_INDX_OFFSET (context range):
+  rewritten as SET_CONTEXT_REG 0x102.
+  Not yet checked: buffer/texture descriptors (V#/T#) behind user-data pointers, render target
+  bases, CLEAR_STATE/CONTEXT_CONTROL under the Linux kernel's state.
+- Build speed: ccache in shadps4-jaguar.yml (full 25 min -> 5 min), native files compiled first;
+  builds go to the PS4 over the LAN with put.py chunks (1 min) instead of the release (20 min).
+- Next (2d): submit ONE sanitized frame natively with its render target redirected to a private
+  GTT buffer, compare bytes against the Vulkan frame; watchdog + GPU reset plan in place first.
