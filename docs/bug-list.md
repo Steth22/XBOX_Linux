@@ -107,7 +107,7 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
   - Still to check: the page restart while a game is in front (no focus steal, the game keeps
     running), and the screen right after a guard restart.
 
-## 52. Rayman Legends (CUSA00031) crashes when its main menu loads (OPEN)
+## 52. Rayman Legends (CUSA00031) crashes when its main menu loads (FIXED in the shadPS4 build of 2026-12-11)
 - Reproduced 2026-12-11 without input: ~70 s after start, right after the intro video stops:
   "(Game:Main) signals.cpp SignalHandler: Unreachable code!" (unhandled guest access violation).
 - Cause (likely): no firmware modules, and shadPS4 had no HLE for libSceUlt, so every Ult call
@@ -117,3 +117,17 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
 - Fix in progress: `.github/shadps4-ult.patch` (HLE Ult mutexes + waiting queue pools, real
   mutual exclusion keyed by guest object address), built by `shadps4-jaguar.yml`. The native GPU
   patch is now applied only on the `urax/native-gpu` branch.
+- Real cause (found by disassembling the trap site 0xb889b0): the game's video wrapper calls
+  sceAvPlayerStop after sceAvPlayerIsActive returned false and runs `int 0x41` (its assert) when
+  Stop returns a negative value. shadPS4 returned ORBIS_AVPLAYER_ERROR_OPERATION_FAILED for an
+  already-stopped player; the PS4 returns OK. `.github/shadps4-avplayer-stop.patch` fixes it.
+  The Ult HLE (#52 first guess) stays: the game's mutexes were no-ops.
+- Verified on the PS4: past the intro, still running after 3+ minutes, loading its bundles.
+  Old emulator kept as `.shadps4/shadps4.pre-ult`. Not yet verified: the main menu itself and
+  gameplay (the AI screenshot tool answered "err", see #53).
+
+## 53. AI overlay screenshot answers "err" (OPEN)
+- 2026-12-11 after several shell restarts: `shot /tmp/gs.jpg` on urax-ai-overlay.sock returns
+  "err"; once the socket refused connections until the overlay was restarted.
+- Owner saw a black screen after choosing Rest mode at the moment Rayman crashed (12:56); the
+  journal shows no rest-now call. The shell was restarted to recover; check Rest mode on its own.
