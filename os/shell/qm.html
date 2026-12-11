@@ -131,7 +131,17 @@
   const ask = (key, label, run) => ({ id: key, t: () => confirmKey === key ? 'Press ✕ again: ' + label : label,
     f() { if (confirmKey === key) { confirmKey = null; run(); } else { confirmKey = key; updateSub(); } } });
   const gameSub = () => [{ id: 'ret', t: () => 'Return to game', f: () => qmClose() }, ask('close', 'Close ' + (RUN ? RUN.name : 'game'), closeGame)];
-  const powerSub = () => [ask('restart', 'Restart', () => U() && U().reboot()), ask('off', 'Shut down', () => U() && U().quit())];
+  // Restart the way Home's Power menu does (host-common.js power.restart): on a PS4 it restarts
+  // UraxOS through svc settings (U().reboot() would leave for the PS4's own system), elsewhere
+  // a plain reboot. Before, Restart here called U().reboot() and did nothing (owner, 2026-12-11).
+  async function restart() {
+    toast('Restarting…');
+    const st = unwrap(await svc('settings', 'update-status'));
+    if (!st.ok && !st.result) { toast('Could not determine how to restart this device'); return; }
+    const res = (st.result || {}).ps4 ? unwrap(await svc('settings', 'update', { action: 'restart' })) : (U() && U().reboot(), { ok: true });
+    if (!res.ok) toast(res.error || 'Could not restart UraxOS');
+  }
+  const powerSub = () => [ask('restart', 'Restart', restart), ask('off', 'Shut down', () => { toast('Shutting down…'); U() && U().quit(); })];
   const ddHtml = kind => {
     if (!mode || mode.kind !== kind) return '';
     const list = kind === 'out' ? A.outputs : A.inputs;

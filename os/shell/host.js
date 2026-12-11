@@ -1961,10 +1961,13 @@
   };
   const OVS = ['0%', '1%', '2%', '3%', '4%', '5%', '6%', '7%', '8%', '9%', '10%'];
   S.ovs = S.ovs || '0%';
-  loadDisp().then(() => { if (DISP && DISP.overscan != null) put({ ovs: Math.min(10, DISP.overscan) + '%' }); });
-  watch('ovs', v => DISP && st('display-set', { output: DISP.name, overscan: parseInt(v, 10) }).then(r => {
-    if (!r.ok) toast('This display cannot be adjusted here. Use the TV picture size setting (Just Scan / Screen Fit)');
-  }));
+  let ovsStart = S.ovs, ovsApply = Promise.resolve();
+  loadDisp().then(() => {
+    if (DISP && DISP.overscan != null) {
+      ovsStart = Math.min(10, DISP.overscan) + '%';
+      put({ ovs: ovsStart });
+    }
+  });
   {
     const marks = document.createElement('div');
     marks.id = 'uxadj';
@@ -1973,12 +1976,29 @@
     const css = document.createElement('style');
     css.textContent = '#uxadj{position:fixed;inset:0;z-index:2147483646;pointer-events:none;display:none}html.uxadj #uxadj{display:block}' +
       '#uxadj i{position:absolute;width:9vh;height:9vh;border:0.8vh solid #fff;box-shadow:0 0 1.5vh rgba(0,0,0,.6)}' +
-      '#uxadj i:nth-child(1){left:0;top:0;border-right:0;border-bottom:0}#uxadj i:nth-child(2){right:0;top:0;border-left:0;border-bottom:0}' +
-      '#uxadj i:nth-child(3){left:0;bottom:0;border-right:0;border-top:0}#uxadj i:nth-child(4){right:0;bottom:0;border-left:0;border-top:0}' +
+      '#uxadj i:nth-child(1){left:var(--ovs,0%);top:var(--ovs,0%);border-right:0;border-bottom:0}#uxadj i:nth-child(2){right:var(--ovs,0%);top:var(--ovs,0%);border-left:0;border-bottom:0}' +
+      '#uxadj i:nth-child(3){left:var(--ovs,0%);bottom:var(--ovs,0%);border-right:0;border-top:0}#uxadj i:nth-child(4){right:var(--ovs,0%);bottom:var(--ovs,0%);border-left:0;border-top:0}' +
       '#uxadj b{position:absolute;left:50%;top:3vh;transform:translateX(-50%);background:rgba(0,0,0,.75);color:#fff;font:500 2.6vh system-ui;padding:1vh 2vh;border-radius:1vh}';
     document.head.appendChild(css);
-    const adjOn = () => document.documentElement.classList.toggle('uxadj',
-      !!(setOpen && !qpo && sf && typeof sRows === 'function' && (sRows()[sri] || {}).k === 'ovs'));
+    const adjOn = () => {
+      const focused = setOpen && sf && (sRows()[sri] || {}).k === 'ovs';
+      document.documentElement.classList.toggle('uxadj', !!(focused && !qpo));
+      if (focused) marks.style.setProperty('--ovs', S.ovs);
+      else if (DISP && S.ovs !== ovsStart) {
+        ovsStart = S.ovs;
+        const output = DISP.name, overscan = parseInt(S.ovs, 10);
+        ovsApply = ovsApply.then(async () => {
+          if (!DISP || DISP.name !== output || overscan === (DISP.overscan || 0)) return;
+          toast('The screen goes dark for a moment while the TV adjusts');
+          const r = await st('display-set', { output, overscan }).catch(() => ({ ok: false }));
+          if (r.ok) { if (DISP && DISP.name === output) DISP.overscan = overscan; }
+          else toast('This display cannot be adjusted here. Use the TV picture size setting (Just Scan / Screen Fit)');
+        });
+      }
+    };
+    const draw = sDraw, close = setClose;
+    sDraw = function () { const r = draw.apply(this, arguments); adjOn(); return r; };
+    setClose = function () { const r = close.apply(this, arguments); adjOn(); return r; };
     setInterval(adjOn, 250);
   }
   watch('dscale', v => DISP && hw('scale', { output: DISP.name, scale: parseInt(v, 10) / 100 }));
@@ -3064,7 +3084,7 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
         const rows = sRows();
         const idx = rows.map((r, k) => r.ty === 'hd' ? -1 : k).filter(k => k >= 0);
         const els = [...document.querySelectorAll('#sc .sr')];
-        if (els.length === idx.length && rows.some(sFocusable)) {
+        if ((rows[sri] || {}).k !== 'ovs' && els.length === idx.length && rows.some(sFocusable)) {
           let n = sri;
           do { n = (n + dy + rows.length) % rows.length; } while (!sFocusable(rows[n]));
           sri = n;

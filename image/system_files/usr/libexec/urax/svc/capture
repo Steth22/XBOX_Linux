@@ -84,7 +84,10 @@ def start(kind, args, limit=0):
     # file is closed properly either way.
     wrap = ['timeout', '-s', 'INT', str(limit)] if limit else []
     for target in ('screen', 'portal'):
-        cmd = wrap + base + ['-w', target, '-f', fps] + audio + ['-q', quality] + args
+        # The portal asks once (a KDE screen-share prompt) and then remembers the choice; without
+        # this every start waited at the portal's Start step and recorded nothing (2026-12-11).
+        keep = ['-restore-portal-session', 'yes'] if target == 'portal' else []
+        cmd = wrap + base + ['-w', target] + keep + ['-f', fps] + audio + ['-q', quality] + args
         p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=open(log, 'w'), start_new_session=True)
         time.sleep(1.5)
         if p.poll() is None:

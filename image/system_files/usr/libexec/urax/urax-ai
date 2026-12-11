@@ -141,6 +141,10 @@ def notice(peer):
 # lasts until the owner allows it again (Settings > Developer > AI Full Control). Read-only
 # tools (looking at the screen, logs, files) do not count as control.
 READ_ONLY = {'screenshot', 'system_info', 'logs', 'read_file', 'list_dir'}
+# Only these press keys or move the pointer, so only they take the owner's inputs exclusively.
+# Other control (commands, files, launching) shows the frame and watches for Options/Esc, but the
+# owner's controller keeps working (owner report 2026-12-11: AI checks left his pad dead).
+INPUT_TOOLS = {'mouse', 'keyboard'}
 IDLE_AFTER = 20  # seconds without a control call: the frame goes and the owner has the device back
 EVIOCGRAB = 0x40044590
 KEY_ESC, BTN_START = 1, 0x13b
@@ -153,7 +157,8 @@ class Control:
         self.busy = 0
         self.last = 0.0
         self.on = False
-        self.grabbed = {}  # fd -> device node
+        self.grabbed = {}  # fd -> device node (opened; held exclusively only while self.exclusive)
+        self.exclusive = False
         self.overlay = None
         threading.Thread(target=self.watch, daemon=True).start()
 
@@ -183,6 +188,13 @@ class Control:
             self.last = time.monotonic()
             if not self.on:
                 self.start()
+            if tool in INPUT_TOOLS and not self.exclusive:
+                self.exclusive = True
+                for fd in self.grabbed:
+                    try:
+                        fcntl.ioctl(fd, EVIOCGRAB, 1)
+                    except OSError:
+                        pass
         return True
 
     def end(self):
@@ -212,6 +224,7 @@ class Control:
 
     def finish(self):
         self.on = False
+        self.exclusive = False
         for fd in list(self.grabbed):
             try:
                 fcntl.ioctl(fd, EVIOCGRAB, 0)
@@ -244,11 +257,12 @@ class Control:
                 fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
             except OSError:
                 continue
-            try:
-                fcntl.ioctl(fd, EVIOCGRAB, 1)
-            except OSError:
-                os.close(fd)
-                continue
+            if self.exclusive:
+                try:
+                    fcntl.ioctl(fd, EVIOCGRAB, 1)
+                except OSError:
+                    os.close(fd)
+                    continue
             self.grabbed[fd] = node
 
     def owner_stop(self):
