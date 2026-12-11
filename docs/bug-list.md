@@ -174,3 +174,7 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
   It came back only after the owner used the touchpad (mouse) to pick Restart, which did not
   actually restart anything. To check: urax-ai idle release (IDLE_AFTER) after a pad replug
   (stale grabbed fds?), and what the Restart item ran.
+62. **Controller dead after Home from the overlay Quick Menu** (owner, 2026-12-11; explains #61).
+  Home runs `urax-shell`, whose second instance asks the running one to show Home; that path
+  showed the console page without waking it from its hidden freeze, so the page read no pad and
+  PS was ignored (onScreen). Fix: wake the page (and hide the Quick Menu) on that path.

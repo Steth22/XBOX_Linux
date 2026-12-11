@@ -576,6 +576,11 @@ int main(int argc, char *argv[]) {
         v->activateWindow();
         continue;
       }
+      // Any other line (a second "urax-shell" start, e.g. Home in the Quick Menu over a game):
+      // bring Home forward. The page sleeps while hidden (freezeWhenHidden), so wake it first, or
+      // it shows but reads no controller and ignores PS (owner report 2026-12-11).
+      if (qmView && qmView->isVisible()) qmView->hide();
+      wake(v);
       v->showFullScreen();
       v->raise();
       v->activateWindow();
