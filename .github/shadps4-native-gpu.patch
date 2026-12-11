@@ -282,10 +282,10 @@ index ee0dfe80..08d8393d 100644
  
 diff --git a/src/core/native_gpu.cpp b/src/core/native_gpu.cpp
 new file mode 100644
-index 00000000..d5b534d7
+index 00000000..6214faac
 --- /dev/null
 +++ b/src/core/native_gpu.cpp
-@@ -0,0 +1,748 @@
+@@ -0,0 +1,880 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// UraxOS: run PS4 GPU work on the PS4's own GPU (Liverpool) through amdgpu, on a real PS4.
 +// libdrm_amdgpu is loaded at run time: without it (any other PC) this file does nothing.
@@ -986,8 +986,126 @@ index 00000000..d5b534d7
 +             an.reg_min[2], an.reg_max[2], an.reg_count[3], an.reg_min[3], an.reg_max[3],
 +             an.addr_mirrored, an.addr_unmirrored, an.addr_high, an.gds, an.eop_irq, an.wait_reg,
 +             an.ib_depth_cut, ex);
++    std::string rej;
++    for (const auto& [w, n] : san.rejects) {
++        rej += fmt::format(" {}:{}", w, n);
++    }
++    LOG_INFO(Render, "NativeGpu sanitize: {} of {} submits clean (host waits {}, host writes {}) | "
++             "rejected:{}", san.clean, san.frames, san.host_waits, san.host_writes, rej);
 +    LOG_INFO(Render, "NativeGpu analyze: addresses by opcode (mirrored/not/above):{} | dma:{}", by_op,
 +             dma);
++}
++} // namespace
++
++
++// ---- Step 2c: sanitize a flat DCB for native submission (dry run: built and counted only) ----
++namespace {
++struct HostOp {
++    bool wait;      // true: wait on the CPU before the IB; false: write after its fence
++    u64 addr;
++    u32 value, mask, func;
++};
++struct SanStats {
++    u64 frames = 0, clean = 0, nopped_dma = 0, host_waits = 0, host_writes = 0;
++    std::map<std::string, u64> rejects;
++} san;
++
++// Rewrites the DCB in `out`; false (and a reason) if it cannot run natively as is.
++bool SanitizeDcb(const u32* p, u64 dw, std::vector<u32>& out, std::vector<HostOp>& ops,
++                 std::string& why) {
++    out.assign(p, p + dw);
++    const auto nop = [&](u64 at, u64 len) {
++        out[at] = (3u << 30) | (u32(len - 2) << 16) | (0x10u << 8);
++        std::fill(out.begin() + at + 1, out.begin() + at + len, 0u);
++    };
++    const auto mirrored = [&](u64 va, u64 size) {
++        std::scoped_lock lk{mutex};
++        return IsMirroredLocked(va, size);
++    };
++    const auto lo_hi = [](u32 lo, u32 hi) { return u64(lo) | (u64(hi & 0xFFFF) << 32); };
++    for (u64 i = 0; i < dw;) {
++        const u32 h = p[i], type = h >> 30;
++        if (type == 2) {
++            ++i;
++            continue;
++        }
++        const u64 len = ((h >> 16) & 0x3FFF) + 2;
++        if (type != 3 || i + len > dw) {
++            why = type == 0 ? "type-0 packet" : "malformed";
++            return false;
++        }
++        const u32* d = p + i;
++        switch ((h >> 8) & 0xFF) {
++        case 0x3F:
++        case 0x33:
++            why = "indirect buffer";
++            return false;
++        case 0x1D:
++            why = "GDS";
++            return false;
++        case 0x3C: { // WAIT_REG_MEM
++            if (!((d[1] >> 4) & 1)) {
++                why = "register wait";
++                return false;
++            }
++            const u64 a = lo_hi(d[2] & ~3u, d[3]);
++            if (!mirrored(a, 4)) { // an emulator label: the CPU waits for it instead
++                ops.push_back({true, a, d[4], d[5], d[1] & 7});
++                nop(i, len);
++            }
++            break;
++        }
++        case 0x37: { // WRITE_DATA
++            const u64 a = lo_hi(d[2], d[3]);
++            if (!mirrored(a, (len - 4) * 4)) {
++                if (len != 5) {
++                    why = "multi-dword host write";
++                    return false;
++                }
++                ops.push_back({false, a, d[4], ~0u, 0});
++                nop(i, len);
++            }
++            break;
++        }
++        case 0x47: // EVENT_WRITE_EOP
++            if ((d[3] >> 24) & 3) {
++                why = "EOP interrupt";
++                return false;
++            }
++            if (((d[3] >> 29) & 7) && !mirrored(lo_hi(d[2], d[3]), 8)) {
++                why = "EOP to unmirrored memory";
++                return false;
++            }
++            break;
++        case 0x50: { // DMA_DATA
++            const u32 cmd = d[6];
++            const bool das = (cmd >> 27) & 1, sas = (cmd >> 26) & 1;
++            const u32 src_sel = (d[1] >> 29) & 3, dst_sel = (d[1] >> 20) & 3;
++            if (das && d[4] == 0x3022C) { // CP_DMA_READ_TAGS: an L2 prefetch, no visible effect
++                nop(i, len);
++                break;
++            }
++            if (das || sas || src_sel == 1 || dst_sel == 1) {
++                why = "DMA to/from registers or GDS";
++                return false;
++            }
++            const u32 bytes = cmd & 0x1FFFFF;
++            if ((src_sel != 2 && !mirrored(lo_hi(d[2], d[3]), bytes)) ||
++                !mirrored(lo_hi(d[4], d[5]), bytes)) {
++                why = "DMA to unmirrored memory";
++                return false;
++            }
++            break;
++        }
++        case 0x68: // SET_CONFIG_REG: the kernel owns config registers
++            why = fmt::format("config reg {:#x}", d[1] & 0xFFFF);
++            return false;
++        default:
++            break;
++        }
++        i += len;
++    }
++    return true;
 +}
 +} // namespace
 +
@@ -1001,6 +1119,20 @@ index 00000000..d5b534d7
 +    }
 +    Walk(dcb, dcb_bytes / 4, 0);
 +    Walk(ccb, ccb_bytes / 4, 0);
++    {
++        std::vector<u32> clean;
++        std::vector<HostOp> ops;
++        std::string why;
++        ++san.frames;
++        if (SanitizeDcb(dcb, dcb_bytes / 4, clean, ops, why)) {
++            ++san.clean;
++            for (const auto& o : ops) {
++                ++(o.wait ? san.host_waits : san.host_writes);
++            }
++        } else {
++            ++san.rejects[why];
++        }
++    }
 +    if (++an.submits % 600 == 0) {
 +        ++an.reports;
 +        ReportLocked();
