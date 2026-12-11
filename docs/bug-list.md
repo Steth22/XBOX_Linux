@@ -150,3 +150,12 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
   85-95% of one core (idle in menus: ~13%); KWin drops to 2-5% while playing, so compositing is
   not the cause. Same bottleneck as Rayman: GPU command translation on one Jaguar core queues
   frames, which is the delay the owner feels. Fix path: native GPU (PM4 to the real Liverpool).
+
+56. **Share button reached games as a touchpad press** (owner, 2026-12-11). shadPS4's default
+  controller file binds `touchpad_center = back`. Fix in pack 125: the installer comments that
+  line out on every PS4 launch (`shadps4_share_defaults`). Verify after the next game launch.
+57. **Game still read the controller under Home / the Quick Menu** (owner, 2026-12-11). The
+  `background_controller_input=False` default (pack 123) applies only at the next game launch;
+  no launch had happened since. Verify after relaunching a game.
+58. **Overlay Quick Menu looked different from Home's** (owner, 2026-12-11). Pack 125 copies
+  Home's Quick Menu stage, rows, colours and Cairo font, plus 15 Codex audit fixes.
