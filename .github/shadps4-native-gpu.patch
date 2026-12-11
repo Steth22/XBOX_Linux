@@ -363,10 +363,10 @@ index ee0dfe80..08d8393d 100644
  
 diff --git a/src/core/native_gpu.cpp b/src/core/native_gpu.cpp
 new file mode 100644
-index 00000000..70eabd8e
+index 00000000..0ce427df
 --- /dev/null
 +++ b/src/core/native_gpu.cpp
-@@ -0,0 +1,1023 @@
+@@ -0,0 +1,1041 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// UraxOS: run PS4 GPU work on the PS4's own GPU (Liverpool) through amdgpu, on a real PS4.
 +// libdrm_amdgpu is loaded at run time: without it (any other PC) this file does nothing.
@@ -380,6 +380,7 @@ index 00000000..70eabd8e
 +#include <chrono>
 +#include <ctime>
 +#include <cerrno>
++#include <cstdio>
 +#include <cstdlib>
 +#include <cstring>
 +#include <map>
@@ -1307,10 +1308,27 @@ index 00000000..70eabd8e
 +    const auto us = std::chrono::duration_cast<std::chrono::microseconds>(
 +                        std::chrono::steady_clock::now() - t0).count();
 +    const u64 after = rt_ok ? Fnv(reinterpret_cast<const u8*>(rt), RtProbe) : 0;
++    // Keep the frame the GPU drew (a 1920x1080 32-bit target) for a look from outside.
++    u64 nonzero = 0;
++    if (rt_ok && signaled) {
++        constexpr u64 FrameBytes = 1920ULL * 1080 * 4;
++        std::scoped_lock lk{mutex};
++        if (IsMirroredLocked(rt, FrameBytes)) {
++            const auto* px = reinterpret_cast<const u32*>(rt);
++            for (u64 i = 0; i < FrameBytes / 4; i += 7) {
++                nonzero += px[i] != 0;
++            }
++            if (FILE* f = std::fopen("/tmp/ngpu-frame.bin", "wb")) {
++                std::fwrite(px, 1, FrameBytes, f);
++                std::fclose(f);
++            }
++        }
++    }
 +    LOG_INFO(Render,
 +             "NativeGpu replay: {} dwords, {} BOs, submit {}, fence {} signaled {} in {} us | "
-+             "colour target {:#x} mirrored {} changed {}",
-+             dcb.size(), bos.size(), sub, fst, signaled, us, rt, rt_ok, rt_ok && before != after);
++             "colour target {:#x} mirrored {} changed {} nonzero-samples {}",
++             dcb.size(), bos.size(), sub, fst, signaled, us, rt, rt_ok, rt_ok && before != after,
++             nonzero);
 +    if (sub == 0 && !signaled) {
 +        // The GPU may still be using these: leak them rather than free memory it reads.
 +        LOG_ERROR(Render, "NativeGpu replay: fence did not signal; leaving its buffers allocated");
@@ -1350,7 +1368,7 @@ index 00000000..70eabd8e
 +                const char* e = std::getenv("URAX_NATIVE_GPU_REPLAY");
 +                return e && e[0] == '1';
 +            }();
-+            if (replay && san.clean == 900) { // the DCB has no CE waits (analyzer), so DE-only is safe
++            if (replay && san.clean == 2700) { // the DCB has no CE waits (analyzer), so DE-only is safe
 +                ReplayOnce(clean);
 +            }
 +        } else {
