@@ -1231,7 +1231,26 @@
       toast('Choose a picture in the window that opens');
       lib('set-art', { key: it.key || it.n }).then(r => { if (r.ok) { toast('Picture changed'); loadLib(); } else if (r.error !== 'cancelled') toast(r.error || 'Could not change the picture'); });
     } });
+    // Hide a game or app from the Library (gamer request: hide demos and games you never play).
+    // Hidden items still turn up when you search for them, where they can be shown again.
+    if (!it.add) {
+      const id = libHideId(it), hidden = HIDDEN.has(id);
+      b.push({ t: hidden ? 'Show in Library' : 'Hide from Library', dn: 1, f() {
+        if (hidden) HIDDEN.delete(id); else HIDDEN.add(id);
+        pref('hiddenLib', [...HIDDEN]);
+        toast(hidden ? 'Shown in your Library again' : 'Hidden. Search for it to find it again');
+        libCloseDet();
+      } });
+    }
     return b;
+  };
+  const libHideId = it => String(it.sid || it.key || it.n);
+  const HIDDEN = new Set();
+  startupPrefs.then(p => { (p.hiddenLib || []).forEach(x => HIDDEN.add(String(x))); if (HIDDEN.size && libOpen) libDraw(); });
+  const _libItems = libItems;
+  libItems = function () {
+    const a = _libItems();
+    return libQ ? a : a.filter(x => x.add || !HIDDEN.has(libHideId(x)));
   };
 
   // Storage cleaner in Settings > Storage and games.
