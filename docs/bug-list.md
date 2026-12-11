@@ -131,3 +131,11 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
   "err"; once the socket refused connections until the overlay was restarted.
 - Owner saw a black screen after choosing Rest mode at the moment Rayman crashed (12:56); the
   journal shows no rest-now call. The shell was restarted to recover; check Rest mode on its own.
+
+## 54. Screen stays black after Rest mode on the PS4 (OPEN)
+- Rest mode turns the screen off with `kscreen-doctor --dpms off`. On wake (`--dpms on`) the PS4
+  HDMI bridge refuses: kernel `ps4_bridge_enable: mode not available` / `enable failed`
+  (2026-12-11 12:57, again 13:21 when cycled by hand). KScreen still reports dpms "on".
+- Recovered by a mode change: 1280x720 (mode 9), then back to 1920x1080 (mode 1), "enable ok".
+- Fix options: on the PS4, rest_wake bounces the mode when the bridge fails, or Rest mode stops
+  using DPMS off (keeps the black rest screen only).

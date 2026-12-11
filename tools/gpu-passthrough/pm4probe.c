@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/ioctl.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -137,7 +138,7 @@ int main(void) {
 
     // 4. shared memfd memory (shadPS4 backs PS4 "direct memory" with a memfd) high in the
     //    40-bit range, again at GPU address == CPU address. Tries several guest-like addresses.
-    uint64_t highs[] = { 0x1000000000ull, 0x8000000000ull, 0xf000000000ull };
+    uint64_t highs[] = { 0x600000000ull, 0x680000000ull, 0x700000000ull };  // inside the 32 GB GPU VA
     int mfd = memfd_create("probe-dmem", 0);
     ftruncate(mfd, sz);
     for (int i = 0; i < 3; i++) {
@@ -160,7 +161,7 @@ int main(void) {
         struct bo_alloc g = { sz, 4096, GEM_GTT, 0 };
         bo_t g_bo; uint32_t dfd = 0; uint64_t gg = 0;
         void *w = (void *)(uintptr_t)(highs[i] + 0x10000000ull);
-        int st = bo_alloc(dev, &g, &g_bo) ? 1 : bo_export(g_bo, 3 /* dma_buf_fd */, &dfd) ? 2 : 0;
+        int st = bo_alloc(dev, &g, &g_bo) ? 1 : bo_export(g_bo, 2 /* dma_buf_fd */, &dfd) ? 2 : 0;
         void *m = st ? MAP_FAILED : mmap(w, sz, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED_NOREPLACE, (int)dfd, 0);
         if (!st && m != w) st = 3;
         if (!st && (va_alloc(dev, 0, sz, 4096, (uint64_t)(uintptr_t)w, &gg, &vh, 0) || gg != (uint64_t)(uintptr_t)w)) st = 4;
@@ -168,6 +169,27 @@ int main(void) {
         bo_t l6[2] = { ib_bo, g_bo };
         if (!st && run_write(ib_bo, ib_cpu, ib_va, l6, 2, gg + 256, (uint32_t *)((char *)m + 256), 0xC0FFEE06)) st = 6;
         printf("6 GPU bo at 0x%010llx    : %s (step %d)\n", (unsigned long long)(uintptr_t)w, st ? "FAIL" : "OK", st);
+    }
+
+    // 7. shared memfd through the raw USERPTR ioctl without ANONONLY (libdrm always sets it):
+    //    this is how shadPS4's existing memfd-backed direct memory could be mirrored as it is.
+    {
+        int (*get_fd)(dev_t_) = sym(dlopen("libdrm_amdgpu.so.1", RTLD_NOW), "amdgpu_device_get_fd");
+        int (*bo_import)(dev_t_, int, uint32_t, void *) = sym(dlopen("libdrm_amdgpu.so.1", RTLD_NOW), "amdgpu_bo_import");
+        struct { uint64_t addr, size; uint32_t flags, handle; } up = { 0 };
+        uint64_t at = 0x780000000ull, ug = 0;
+        int st = 0;
+        void *m = mmap((void *)(uintptr_t)at, sz, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED_NOREPLACE, mfd, 0);
+        if (m != (void *)(uintptr_t)at) st = 1;
+        up.addr = at; up.size = sz; up.flags = 4 | 8;  // VALIDATE | REGISTER
+        if (!st && ioctl(get_fd(dev), 0xC0186451, &up)) { st = 2; perror("  userptr ioctl"); }
+        struct { bo_t bo; uint64_t size; } imp = { 0 };
+        if (!st && bo_import(dev, 1 /* kms */, up.handle, &imp)) st = 3;
+        if (!st && (va_alloc(dev, 0, sz, 4096, at, &ug, &vh, 0) || ug != at)) st = 4;
+        if (!st && bo_va_op(imp.bo, 0, sz, at, PAGE_RWX, VA_MAP)) st = 5;
+        bo_t l7[2] = { ib_bo, imp.bo };
+        if (!st && run_write(ib_bo, ib_cpu, ib_va, l7, 2, at + 512, (uint32_t *)((char *)m + 512), 0xC0FFEE07)) st = 6;
+        printf("7 memfd raw userptr       : %s (step %d)\n", st ? "FAIL" : "OK", st);
     }
 
     // 5. cost of one submit (the per-frame overhead a passthrough path pays instead of per-draw work)
