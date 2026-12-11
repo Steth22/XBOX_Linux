@@ -438,3 +438,17 @@ bundle, last release pack, pack tools).
   Minecraft ran the full 180 s test: GTT used 975 MB (was 4.6 GB needed), MemAvailable steady at
   ~2.5 GB, no watchdog kill, unit result success. Picture not checked yet (screenshot bug #53):
   owner to confirm the game looked normal. Next: step 2, native submit of one frame.
+
+## 2026-12-11 Native GPU step 2 plan (Codex read-mode review)
+- Hook: capture DCB/CCB in gnmdriver PerformSubmit (both submit paths meet there), replay a
+  validated GTT copy through NativeGpu; Vulkan path stays the reference.
+- Submit DE-only first on GFX ring 0 (CE later; some kernels reject CE), no PREAMBLE/PREEMPT.
+- Sanitize: keep Sony NOP markers; ACQUIRE_MEM -> GFX7 SURFACE_SYNC; WAIT_REG_MEM on guest labels
+  -> bounded host wait; allowlist SET_*_REG (reject CP/VM/IRQ/GRBM); replace CONTEXT_CONTROL /
+  CLEAR_STATE with known GFX7 setup; reject GDS/GWS for now.
+- EOP: strip IRQ bits, wait on the Linux fence, then write the guest label and signal GfxEop.
+- Shaders: guest GCN binaries usable as-is if the 256-byte-aligned VA is in the VM.
+- First experiment: WRITE_DATA sentinel + fence, then one DE-only constant-colour draw into
+  linear RGBA8; pass = fences OK, bytes match Vulkan, guards intact, zero VM faults/resets.
+- Risks: orphaned waits, unmapped IB/shader VAs, bad CP/VGT state. Keep SSH; on timeout stop,
+  save IB + dmesg, let amdgpu recovery run (reboot if it fails).
