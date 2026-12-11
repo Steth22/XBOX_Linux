@@ -282,10 +282,10 @@ index ee0dfe80..08d8393d 100644
  
 diff --git a/src/core/native_gpu.cpp b/src/core/native_gpu.cpp
 new file mode 100644
-index 00000000..bf30f128
+index 00000000..9e70ed88
 --- /dev/null
 +++ b/src/core/native_gpu.cpp
-@@ -0,0 +1,890 @@
+@@ -0,0 +1,1021 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// UraxOS: run PS4 GPU work on the PS4's own GPU (Liverpool) through amdgpu, on a real PS4.
 +// libdrm_amdgpu is loaded at run time: without it (any other PC) this file does nothing.
@@ -296,6 +296,7 @@ index 00000000..bf30f128
 +#include <algorithm>
 +#include <array>
 +#include <atomic>
++#include <chrono>
 +#include <ctime>
 +#include <cerrno>
 +#include <cstdlib>
@@ -1119,6 +1120,129 @@ index 00000000..bf30f128
 +}
 +} // namespace
 +
++
++// ---- Step 2d: submit ONE sanitized DCB natively (URAX_NATIVE_GPU_REPLAY=1) ----
++// Shadow run: emulator labels are neither waited on nor written (the Vulkan path keeps doing
++// that), nothing is presented. Pass = fence signals in time, the colour target's bytes change,
++// and the kernel logs no VM fault / reset (checked from outside with dmesg).
++namespace {
++u64 Fnv(const u8* p, u64 n) {
++    u64 h = 1469598103934665603ULL;
++    for (u64 i = 0; i < n; i += 64) { // every 64th byte is enough to see a frame change
++        h = (h ^ p[i]) * 1099511628211ULL;
++    }
++    return h;
++}
++
++bool ReplayOnce(const std::vector<u32>& dcb) {
++    static bool done = false;
++    if (done) {
++        return false;
++    }
++    done = true;
++    const SelfTestApi t{
++        reinterpret_cast<decltype(SelfTestApi::ctx_create)>(dlsym(amdgpu_lib, "amdgpu_cs_ctx_create")),
++        reinterpret_cast<decltype(SelfTestApi::ctx_free)>(dlsym(amdgpu_lib, "amdgpu_cs_ctx_free")),
++        reinterpret_cast<decltype(SelfTestApi::submit)>(dlsym(amdgpu_lib, "amdgpu_cs_submit")),
++        reinterpret_cast<decltype(SelfTestApi::query_fence_status)>(
++            dlsym(amdgpu_lib, "amdgpu_cs_query_fence_status")),
++        reinterpret_cast<decltype(SelfTestApi::bo_cpu_map)>(dlsym(amdgpu_lib, "amdgpu_bo_cpu_map")),
++        reinterpret_cast<decltype(SelfTestApi::bo_cpu_unmap)>(dlsym(amdgpu_lib, "amdgpu_bo_cpu_unmap")),
++        reinterpret_cast<decltype(SelfTestApi::bo_free)>(dlsym(amdgpu_lib, "amdgpu_bo_free")),
++        reinterpret_cast<decltype(SelfTestApi::bo_list_create)>(dlsym(amdgpu_lib, "amdgpu_bo_list_create")),
++        reinterpret_cast<decltype(SelfTestApi::bo_list_destroy)>(dlsym(amdgpu_lib, "amdgpu_bo_list_destroy")),
++    };
++    if (!t.ctx_create || !t.submit || !t.query_fence_status || !t.bo_cpu_map || !t.bo_list_create) {
++        LOG_ERROR(Render, "NativeGpu replay: libdrm functions missing");
++        return false;
++    }
++
++    // Colour target 0: the last CB_COLOR0_BASE (context reg 0x318) the frame writes.
++    u64 rt = 0;
++    for (u64 i = 0; i < dcb.size();) {
++        const u32 h = dcb[i];
++        if ((h >> 30) == 2) {
++            ++i;
++            continue;
++        }
++        const u64 len = ((h >> 16) & 0x3FFF) + 2;
++        if ((h >> 30) == 3 && ((h >> 8) & 0xFF) == 0x69) {
++            const u32 reg = dcb[i + 1] & 0xFFFF;
++            if (reg <= 0x318 && 0x318 < reg + (len - 2)) {
++                rt = u64(dcb[i + 2 + (0x318 - reg)]) << 8;
++            }
++        }
++        i += len;
++    }
++    constexpr u64 RtProbe = 1ULL << 20;
++    bool rt_ok;
++    std::vector<Handle> bos;
++    {
++        std::scoped_lock lk{mutex};
++        rt_ok = rt && IsMirroredLocked(rt, RtProbe);
++        for (const auto& [idx, c] : chunks) {
++            bos.push_back(c.bo);
++        }
++    }
++    const u64 before = rt_ok ? Fnv(reinterpret_cast<const u8*>(rt), RtProbe) : 0;
++
++    const u64 ib_dw = (dcb.size() + 7) & ~7ULL;
++    const u64 ib_bytes = (ib_dw * 4 + 4095) & ~4095ULL;
++    Handle ib{}, va_range{}, ctx{}, list{};
++    u64 ib_va = 0;
++    void* cpu = nullptr;
++    BoAlloc alloc{ib_bytes, 4096, GemGtt, 0};
++    if (api.bo_alloc(dev, &alloc, &ib) != 0 ||
++        api.va_alloc(dev, 0, ib_bytes, 4096, 0, &ib_va, &va_range, 0) != 0 ||
++        api.bo_va_op(ib, 0, ib_bytes, ib_va, PageRwx, VaMap) != 0 || t.bo_cpu_map(ib, &cpu) != 0) {
++        LOG_ERROR(Render, "NativeGpu replay: IB allocation failed");
++        return false;
++    }
++    auto* w = static_cast<u32*>(cpu);
++    std::copy(dcb.begin(), dcb.end(), w);
++    std::fill(w + dcb.size(), w + ib_dw, 0x80000000u); // type-2 NOP padding
++    bos.push_back(ib);
++    if (t.ctx_create(dev, &ctx) != 0 ||
++        t.bo_list_create(dev, u32(bos.size()), bos.data(), nullptr, &list) != 0) {
++        LOG_ERROR(Render, "NativeGpu replay: context / BO list failed ({} BOs)", bos.size());
++        return false;
++    }
++    CsIbInfo info{0, ib_va, u32(ib_dw)};
++    CsRequest req{};
++    req.ip_type = 0;
++    req.resources = list;
++    req.number_of_ibs = 1;
++    req.ibs = &info;
++    const auto t0 = std::chrono::steady_clock::now();
++    const int sub = t.submit(ctx, 0, &req, 1);
++    u32 signaled = 0;
++    int fst = -1;
++    if (sub == 0) {
++        CsFence f{ctx, 0, 0, 0, req.seq_no};
++        fst = t.query_fence_status(&f, 2'000'000'000ULL, 0, &signaled);
++    }
++    const auto us = std::chrono::duration_cast<std::chrono::microseconds>(
++                        std::chrono::steady_clock::now() - t0).count();
++    const u64 after = rt_ok ? Fnv(reinterpret_cast<const u8*>(rt), RtProbe) : 0;
++    LOG_INFO(Render,
++             "NativeGpu replay: {} dwords, {} BOs, submit {}, fence {} signaled {} in {} us | "
++             "colour target {:#x} mirrored {} changed {}",
++             dcb.size(), bos.size(), sub, fst, signaled, us, rt, rt_ok, rt_ok && before != after);
++    if (sub == 0 && !signaled) {
++        // The GPU may still be using these: leak them rather than free memory it reads.
++        LOG_ERROR(Render, "NativeGpu replay: fence did not signal; leaving its buffers allocated");
++        return false;
++    }
++    t.bo_list_destroy(list);
++    t.ctx_free(ctx);
++    t.bo_cpu_unmap(ib);
++    api.bo_va_op(ib, 0, ib_bytes, ib_va, PageRwx, VaUnmap);
++    api.va_free(va_range);
++    t.bo_free(ib);
++    return sub == 0 && signaled;
++}
++} // namespace
++
 +void AnalyzeSubmit(const u32* dcb, u32 dcb_bytes, const u32* ccb, u32 ccb_bytes) {
 +    if (!Enabled()) {
 +        return;
@@ -1138,6 +1262,13 @@ index 00000000..bf30f128
 +            ++san.clean;
 +            for (const auto& o : ops) {
 +                ++(o.wait ? san.host_waits : san.host_writes);
++            }
++            static const bool replay = [] {
++                const char* e = std::getenv("URAX_NATIVE_GPU_REPLAY");
++                return e && e[0] == '1';
++            }();
++            if (replay && san.clean == 900) { // the DCB has no CE waits (analyzer), so DE-only is safe
++                ReplayOnce(clean);
 +            }
 +        } else {
 +            ++san.rejects[why];
