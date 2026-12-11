@@ -983,6 +983,28 @@ def shadps4_focus_defaults():
     marker.touch()
 
 
+def shadps4_share_defaults():
+    """Share is the system's button (screenshot / Create menu, urax-guide), not the game's: shadPS4's
+    default controller file binds it to the touchpad ("touchpad_center = back"), so games saw a
+    touchpad press (owner report 2026-12-11). The real touchpad click still reaches the game.
+    Runs on every launch: shadPS4 writes default.ini (and per-game files) on first use."""
+    folder = shadps4_data() / 'input_config'
+    try:
+        files = list(folder.glob('*.ini'))
+    except OSError:
+        return
+    for f in files:
+        try:
+            text = f.read_text()
+        except OSError:
+            continue
+        new = re.sub(r'(?m)^(\s*touchpad_center\s*=\s*(back|share)\s*)$', r'# \1  (UraxOS: Share belongs to the system)', text)
+        if new != text:
+            tmp = f.with_suffix('.urax-tmp')
+            tmp.write_text(new)
+            os.replace(tmp, f)
+
+
 def shadps4_speed_defaults():
     """Frame rate on the PS4 (bug #10, 7-8 FPS in a Minecraft world), set once like the above.
 
@@ -1123,6 +1145,7 @@ def launch_ps4(tid: str):
     shadps4_console_defaults()
     shadps4_speed_defaults()
     shadps4_focus_defaults()
+    shadps4_share_defaults()
     shadps4_session_hotkeys()
     os.chdir(PS4_APPS / tid)
     os.execvp(command[0], command)

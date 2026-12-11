@@ -27,6 +27,7 @@
 #include <signal.h>
 #include <unistd.h>
 #include <QApplication>
+#include <QElapsedTimer>
 #include <QCloseEvent>
 #include <QFile>
 #include <QFileInfo>
@@ -431,6 +432,10 @@ int main(int argc, char *argv[]) {
       // Shown only once its page is loaded; a crashed page process hides it (it reloads by itself),
       // so a blank overlay never holds the keyboard.
       qmView->setProperty("qmReady", false);
+      QObject::connect(qmView->page(), &QWebEnginePage::loadStarted, qmView, [qmView] {
+        qmView->setProperty("qmReady", false);  // a reload: never leave a blank overlay up
+        qmView->hide();
+      });
       QObject::connect(qmView->page(), &QWebEnginePage::loadFinished, qmView, [qmView](bool ok) { qmView->setProperty("qmReady", ok); });
       QObject::connect(qmView->page(), &QWebEnginePage::renderProcessTerminated, qmView, [qmView] {
         qmView->setProperty("qmReady", false);
@@ -506,6 +511,10 @@ int main(int argc, char *argv[]) {
         // PS button over a game or app: the Quick Menu surface (pressed again: closed). Home and
         // the console page are not touched.
         if (qmView && (line == "guide" || line == "guide-hold")) {
+          // One PS gesture can report both a tap and a hold: one toggle per 400 ms.
+          static QElapsedTimer qmLast;
+          if (qmLast.isValid() && qmLast.elapsed() < 400) continue;
+          qmLast.start();
           if (qmView->isVisible()) {
             qmView->page()->runJavaScript("window.qmClose ? qmClose() : 0");
             continue;
@@ -520,7 +529,10 @@ int main(int argc, char *argv[]) {
             continue;
           }
         }
-        if (qmView && qmView->isVisible() && line == "capture-menu") qmView->hide();  // Create menu needs the screen
+        if (qmView && qmView->isVisible() && line == "capture-menu") {
+          qmView->page()->runJavaScript("window.qmClose ? qmClose(true) : 0");
+          qmView->hide();
+        }  // Create menu needs the screen
         if (onScreen) continue;
         wake(v);
         if (line == "share" || line == "shot" || line == "capture-save") {
