@@ -59,10 +59,10 @@ index 4096517c..ecbb6030 100644
      {"libSceRtc.sprx", &Libraries::Rtc::RegisterLib},
 diff --git a/src/core/libraries/ult/ult.cpp b/src/core/libraries/ult/ult.cpp
 new file mode 100644
-index 00000000..996c9bef
+index 00000000..c77bb9ab
 --- /dev/null
 +++ b/src/core/libraries/ult/ult.cpp
-@@ -0,0 +1,206 @@
+@@ -0,0 +1,208 @@
 +// SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
@@ -83,6 +83,8 @@ index 00000000..996c9bef
 +#include <mutex>
 +#include <thread>
 +#include <unordered_map>
++
++#include <fmt/format.h>
 +
 +#include "common/logging/log.h"
 +#include "core/libraries/libs.h"
