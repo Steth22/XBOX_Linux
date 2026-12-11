@@ -97,3 +97,12 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
     animation paused while another app is in front (the flags keep the shell un-throttled).
   - Five controller-polling requestAnimationFrame loops (~430 getGamepads reads/s): the rest.
     Pack 118: timer-based requestAnimationFrame; pack 119: one shared controller read per 8 ms.
+  - Pack 120/121: memory guard in urax-shell (main.cpp). Every 30 s it reads the console page's
+    PSS; past URAX_PAGE_MEM_MB (default 320) it asks the page (uxCanReload) and, when an app is
+    in front or Home was untouched for 10 min (3 min past twice the limit), ends the page process;
+    the crash path loads the page fresh, without the launch screen (sessionStorage flag).
+    A plain reload kept the memory (same process). Verified on the PS4 with a 130 MB limit:
+    after 10 idle minutes the page went 188 -> 114 MB (new process). Pack 119 alone: 119 -> 175 MB
+    in 10 min, MemAvailable 3.0 -> 4.4 GB after the animation fixes.
+  - Still to check: the page restart while a game is in front (no focus steal, the game keeps
+    running), and the screen right after a guard restart.
