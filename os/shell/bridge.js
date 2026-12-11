@@ -22,6 +22,16 @@
     const i = q.findIndex(x => x[0] === id);
     if (i >= 0) q.splice(i, 1);
   };
+  // Every loop read the controller on its own (~430 reads/s); one read per 8 ms is shared.
+  if (navigator.getGamepads) {
+    const read = navigator.getGamepads.bind(navigator);
+    let at = -1, pads = null;
+    navigator.getGamepads = () => {
+      const now = performance.now();
+      if (now - at > 8) { pads = read(); at = now; }
+      return pads;
+    };
+  }
 })();
 (function () {
   const q = [];
