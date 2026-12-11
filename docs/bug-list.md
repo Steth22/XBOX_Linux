@@ -188,3 +188,5 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
   (scratchpad aitest/shot.py saves it directly).
 - #63 follow-up: the PS4 HDMI bridge ignores overscan, so Adjust Screen now scales the UI itself
   (pack 129); games need the TV's picture-size setting.
+- Controller replug in a running game: fix shipped (emulator rev 4, pack 131, release
+  shadps4-jaguar; old build kept as shadps4-prev.xz). Takes effect at the next game launch. Verify.

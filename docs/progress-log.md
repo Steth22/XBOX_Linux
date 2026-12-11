@@ -452,3 +452,11 @@ bundle, last release pack, pack tools).
   linear RGBA8; pass = fences OK, bytes match Vulkan, guards intact, zero VM faults/resets.
 - Risks: orphaned waits, unmapped IB/shader VAs, bad CP/VGT state. Keep SSH; on timeout stop,
   save IB + dmesg, let amdgpu recovery run (reboot if it fails).
+- 2026-12-11 step 2a PASSED on the PS4 (run 48810281370, URAX_NATIVE_GPU_SELFTEST=1, Minecraft):
+  "WRITE_DATA self-test passed (fence 0, signaled 1, target[0] 0x55aa1234, guard intact true)".
+  A GTT IB on GFX ring 0 runs under Linux and writes through the GPU VM; no VM fault or reset.
+  Game kept running with ~970 MB in GTT. Note: the shadPS4 log on the device is
+  log/shad_log.txt (shadps4.log only holds the start).
+- Seen: guest mapping 0xfe0000000+0x10000 is above the 32 GB GPU VA limit (amdgpu.vm_size). Step 2
+  must remap such ranges (or skip them) before replaying a frame that touches them.
+- Next (2b): capture one DCB at PerformSubmit, sanitize, replay DE-only into a private target.
