@@ -1220,6 +1220,7 @@ def close_ps4(tid: str) -> dict:
     if not pid:
         return {'ok': True, 'closed': False}
     try:
+        os.kill(pid, signal.SIGCONT)  # a game paused behind Home must run to handle SIGTERM
         os.kill(pid, signal.SIGTERM)
         for _ in range(30):  # shadPS4 often ignores SIGTERM: 3 s, then end it
             time.sleep(0.1)
@@ -1228,6 +1229,19 @@ def close_ps4(tid: str) -> dict:
     except ProcessLookupError:
         pass
     return {'ok': True, 'closed': True}
+
+
+def pause_ps4(on: bool) -> dict:
+    """Home or the Quick Menu over a PS4 game: hold the game like the PS4 does, so it neither
+    plays sound nor reads the controller (shadPS4 reads it without window focus). SIGSTOP holds
+    every thread; SIGCONT lets it go on where it was."""
+    pids = running_ps4_pids()
+    for pid in pids.values():
+        try:
+            os.kill(pid, signal.SIGSTOP if on else signal.SIGCONT)
+        except ProcessLookupError:
+            pass
+    return {'ok': True, 'paused': bool(on and pids), 'games': sorted(pids)}
 
 
 # Several saves per PS4 game (owner decision 2026-12-10): the active one sits where shadPS4
@@ -1342,6 +1356,8 @@ def main():
     op = r.get('op')
     if op == 'ps4-running':
         return {'ok': True, 'result': sorted(running_ps4_pids())}
+    if op == 'ps4-pause':
+        return pause_ps4(bool(r.get('on')))
     if op == 'ps4-close':
         tid = str(r.get('tid') or '')
         if not TITLE_ID.match(tid):

@@ -2766,6 +2766,27 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
       { n: 'Close game', f() { const run = RUN; qpClose(); if (run) askClose(run); } },
       ...(RUN && RUN.tid ? [{ n: 'Saved data', f() { const run = RUN; qpClose(); if (run && run.tid) savesUI(run.tid, run.name); } }] : [])]; },
   };
+  // A PS4 game behind Home or the Quick Menu is held (svc/installer ps4-pause): shadPS4 reads the
+  // controller without window focus and keeps its sound going, so on the PS4's model the game
+  // waits while the console is in front. Held only when the console itself is the active window,
+  // let go before the game comes back (uxRaise) and whenever the game is active again.
+  let held = false;
+  const setHeld = on => { if (on === held) return; held = on; inst('ps4-pause', { on }); };
+  function syncHeld() {
+    U.windows(list => {
+      list = Array.isArray(list) ? list : [];
+      const act = list.find(w => w.active);
+      const game = list.some(w => w.app && !/^uraxos/i.test(w.app) && tidOf(w.title));
+      if (!game) { held = false; return; }
+      if (act) setHeld(/^uraxos/i.test(act.app || ''));
+    });
+  }
+  const _raise = window.uxRaise;
+  window.uxRaise = app => { setHeld(false); _raise(app); };
+  inst('ps4-pause', { on: false });  // a shell that restarted never leaves a game held
+  // (U.onWindows keeps one listener, protectConsole: poll instead.)
+  document.addEventListener('visibilitychange', syncHeld);
+  setInterval(syncHeld, 1000);
   QRALL.splice(0, 0, runRow);
   const _qpOpen = qpOpen;
   qpOpen = function () {

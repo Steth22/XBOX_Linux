@@ -74,3 +74,10 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
   (title ID, version, size, add-ons), Delete (game + update + add-ons; saves stay), Close.
 - Several saves per PS4 game: new save = the game starts as the first time; switching only with
   the game closed. Verified on the PS4: new empty save, back to the main save byte for byte.
+
+## 50. A PS4 game kept its sound and controller input behind Home (FIXED pack 116)
+- Seen 2026-12-11 (owner): back on Home, Minecraft's sound kept playing and the controller still
+  moved the game (shadPS4 reads the controller without window focus).
+- Fix: while the console is the active window over a running PS4 game, the game is held
+  (svc/installer ps4-pause: SIGSTOP), and let go (SIGCONT) before it comes back, when it is
+  active again, and when the shell starts. Close game sends SIGCONT before SIGTERM.
