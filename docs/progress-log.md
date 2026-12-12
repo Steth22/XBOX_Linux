@@ -555,3 +555,10 @@ bundle, last release pack, pack tools).
   Remote management and the greeter service returned. The greeter had no signed-in
   user, and graphical recovery could not be verified. The native opt-in remained
   disabled, and all three installed audio files still matched the package hashes.
+
+- Black-screen follow-up: remote control was still available at the login screen.
+  The default greeter repeatedly encountered graphics-ring timeouts. Restarted
+  the existing greeter using the Pixman CPU renderer through a temporary
+  `/run` configuration, retaining its normal authentication path. The new process
+  remained active and reported no ring timeouts in the next 12-second check.
+  Physical HDMI output still needs confirmation.
