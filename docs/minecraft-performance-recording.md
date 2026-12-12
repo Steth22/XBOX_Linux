@@ -96,6 +96,26 @@ events, or identified GPU faults were emitted in this capture. Klog exposed
 application and system diagnostics but did not provide a hardware performance
 timeline for the race.
 
+### GoldHEN overlay snapshots on the physical PS4
+
+The owner supplied two screenshots for the same game on PlayStation system
+software. The values below are transcribed as displayed:
+
+| Overlay label | Minecraft main menu | In the world |
+| --- | ---: | ---: |
+| CPU Usage Average | 8% | 34% |
+| CPU Usage (first displayed value) | 10% | 48% |
+| RAM | 2,322 / 6,144 MB (38%) | 2,329 / 6,144 MB (38%) |
+| VRAM | 111 / 2,560 MB (4%) | 111 / 2,560 MB (4%) |
+| CPU temperature | 66 °C | 67 °C |
+| SoC temperature | 63 °C | 64 °C |
+
+The displayed average CPU utilization rose by 26 percentage points, and RAM
+rose by 7 MB between these two readings. This is a point comparison, not a
+time series or a measurement of Minecraft's process-specific memory. VRAM
+occupancy is distinct from GPU execution utilization. The frames are not
+counted in either screenshot.
+
 ## Collect the equivalent trace from PlayStation system software
 
 The comparison requires an authorized PS4 development environment that can run
