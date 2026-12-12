@@ -7,7 +7,6 @@ import json
 import math
 import os
 from pathlib import Path
-import re
 import shutil
 import signal
 import statistics
@@ -336,71 +335,6 @@ def summarize(output):
     }
 
 
-
-def find_ffmpeg():
-    executable = shutil.which("ffmpeg")
-    if executable:
-        return executable
-    try:
-        from imageio_ffmpeg import get_ffmpeg_exe
-    except ImportError:
-        raise ValueError("FFmpeg is missing; use ffmpeg in PATH or the imageio-ffmpeg package.") from None
-    return get_ffmpeg_exe()
-
-
-def analyze_reference(ffmpeg, video, start, window):
-    filters = "crop=iw*0.6:ih*0.6,scale=160:90:flags=area,format=gray,showinfo,mpdecimate,showinfo"
-    command = [
-        ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "info",
-        "-protocol_whitelist", "file,pipe", "-ss", str(start), "-t", str(window),
-        "-i", str(video), "-map", "0:v:0", "-an", "-sn", "-dn",
-        "-vf", filters, "-fps_mode", "passthrough", "-f", "null", "-",
-    ]
-    result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
-    if result.returncode:
-        detail = "\n".join(result.stderr.splitlines()[-4:])
-        raise ValueError(f"Could not read the reference clip at {start}s.\n{detail}")
-    timestamps = {}
-    for index, stamp in re.findall(
-        r"Parsed_showinfo_(\d+) @ [^\]]+\] n:\s*\d+.*?pts_time:\s*([-+0-9.eE]+)",
-        result.stderr,
-    ):
-        when = as_number(stamp)
-        if when is not None and 0 <= when < window:
-            timestamps.setdefault(int(index), []).append(when)
-    indexes = sorted(timestamps)
-    if len(indexes) != 2:
-        raise ValueError(f"No comparable video frames at {start}s. Check the clip and start time.")
-    decoded, changed = (timestamps[index] for index in indexes)
-    span = decoded[-1] - decoded[0]
-    cadence = (len(decoded) - 1) / span if span > 0 else 0
-    complete = cadence > 0 and span + max(0.15, 2 / cadence) >= window
-    return {
-        "clip_start_s": start,
-        "window_s": window,
-        "complete_window": complete,
-        "video_frames": len(decoded),
-        "visibly_changed_frames_estimate": len(changed),
-        "capture_rate_fps": round(cadence, 2) if cadence else None,
-        "visible_update_rate_estimate_fps": round(len(changed) / window, 2) if complete else None,
-        "capture_can_sample_60_fps": complete and cadence >= 59,
-    }
-
-
-def reference(args):
-    video = args.video.resolve()
-    if not video.is_file():
-        raise ValueError("Choose a local gameplay video file.")
-    if any(not math.isfinite(start) or start < 0 for start in args.at):
-        raise ValueError("Use non-negative start times in seconds.")
-    ffmpeg = find_ffmpeg()
-    print(json.dumps({
-        "measurement": "Visible changes in the center of the captured image during movement",
-        "windows": [analyze_reference(ffmpeg, video, start, args.window) for start in args.at],
-    }, indent=2))
-
-
 def duration(value):
     seconds = int(value)
     if not 1 <= seconds <= 3600:
@@ -420,17 +354,11 @@ def main():
     mark.add_argument("label")
     report = commands.add_parser("report", help="Summarize an existing recording.")
     report.add_argument("output", type=Path)
-    stock = commands.add_parser("reference", help="Measure visible updates in a stock PS4 gameplay clip.")
-    stock.add_argument("video", type=Path)
-    stock.add_argument("--at", type=float, action="append", required=True, help="Start time in the clip; repeat for each camera movement.")
-    stock.add_argument("--window", type=int, choices=range(1, 61), default=10, metavar="SECONDS")
     args = parser.parse_args()
     if args.action == "record":
         return record(args)
     if args.action == "mark":
         record_marker(args)
-    elif args.action == "reference":
-        reference(args)
     else:
         print(json.dumps(summarize(args.output), indent=2))
 

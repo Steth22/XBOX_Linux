@@ -51,34 +51,27 @@ To collect system counters from a process that is already running, add
 Keep the raw frame logs and hardware traces local. MangoHud includes hardware
 and software details in its logs.
 
-## Compare with the official PS4 system
+## Collect the equivalent trace from PlayStation system software
 
-Record the same camera movements in the same version of Minecraft using the PS4
-SHARE feature or an available HDMI recorder. Use the same capture method for both
-systems whenever comparing video. Confirm that the capture actually preserves
-60 images per second before using it to verify 60 FPS. On a moving view, count
-distinct rendered frames over equal windows. A 60 Hz signal can contain repeated
-frames, and a 30 FPS export cannot verify 60 distinct frames. Official recording
-does not expose the original game's internal CPU or GPU counters.
+The comparison requires an authorized PS4 development environment that can run
+and profile Minecraft: PlayStation 4 Edition (CUSA00265 v01.95) or a matching
+build supplied by its publisher. Access to the developer tools alone does not
+establish that the retail executable can be profiled. Confirm title support
+with the publisher or Sony before collecting measurements.
 
-Copy the original clip from Capture Gallery using the controller's OPTIONS
-button and Copy to USB Storage Device. Note the start times of the movements
-within the clip. Run the comparison on the computer with FFmpeg in PATH or
-with the Python package imageio-ffmpeg installed:
+Capture matched ten-second windows of the same offline camera route after
+approximately 1, 5, and 12 minutes:
 
-```sh
-python urax-mc-record.py reference minecraft-stock.mp4 --at 60 --at 300 --at 720
-```
+- CPU timeline with per-thread running and blocked time, sampled stacks where
+  available, and game-to-render-thread dependencies.
+- GPU timeline with graphics and compute queue activity, frame boundaries,
+  queue waits, and CPU-to-GPU synchronization when the profiler exposes it.
+- Memory and I/O counters where supported, alongside the exact game build,
+  system version, console model, and trace timestamps.
 
-The report separates the capture rate from an estimate of how often the image
-changed in the center of the screen. Camera movement is required for interpreting
-that estimate. A recording that samples fewer than 60 images per second is
-insufficient to establish a 60 FPS result. Incomplete intervals are flagged
-and omitted from the estimated rate.
+Use the same world, settings, and camera route in UraxOS. Compare event order
+and elapsed times at each frame boundary. Keep any publisher-provided trace
+in the approved project environment.
 
-Sony's public recording instructions are at
-[How to capture gameplay on PS4](https://www.playstation.com/en-us/support/games/ps4-capture-gameplay-screenshots/).
-MangoHud's options are documented in the
-[MangoHud README](https://github.com/flightlessmango/MangoHud#hud-configuration).
-Sony also documents
-[copying a PS4 capture to USB](https://www.playstation.com/en-gb/support/games/ps4-edit-share-screenshots-clips/).
+[SN Systems Razor CPU presentation](https://llvm.org/devmtg/2017-03/assets/slides/delivering_sample_based_pgo_for_playstation_r_4.pdf)
+and [Sony PlayStation developer access](https://sonyinteractive.com/en/news/blog/showing-your-game-to-playstation/).
