@@ -216,3 +216,8 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
 69. **Native GPU world load times out an AMDGPU graphics fence** (2026-12-12).
    The kernel soft-recovered the graphics and compute rings; the Vulkan presenter
    lost its device and exited. The candidate remains available for diagnosis only.
+
+70. **Home Quick Menu shows the old volume after switching audio outputs** (2026-12-12).
+   Reproduced switching from DualShock 4 at 30% to HDMI at 50%. The menu now reads
+   the active output volume without writing the reading back. Installed locally
+   on the test PS4 in c0b84c7 and verified 50% to 55% to 50% from the Home slider.

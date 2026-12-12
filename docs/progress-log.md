@@ -562,3 +562,15 @@ bundle, last release pack, pack tools).
   `/run` configuration, retaining its normal authentication path. The new process
   remained active and reported no ring timeouts in the next 12-second check.
   Physical HDMI output still needs confirmation.
+
+### 2026-12-12: Recovery after full restart and Home audio verification
+
+- After the owner performed a full restart, the PS4 Home screen captured
+  normally and the graphics driver reported no recent timeouts. The native GPU
+  opt-in remained disabled.
+- The controller initially was the default audio output. Selected HDMI through
+  the Quick Menu and found that the slider retained the controller's 30% reading
+  while PipeWire reported 50% for HDMI. Local commit c0b84c7 refreshes Home's
+  slider from the selected output. The installed slider displayed 50%; moving
+  it right then left changed the HDMI sink to 55% and restored 50%. The
+  DualShock 4 output remained at 30%. The public update was unchanged.
