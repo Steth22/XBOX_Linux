@@ -629,3 +629,7 @@ Reading (analysis, not verified against a primary source):
   parallel. Use `--pid PID --seconds 11` after entering the same race view for
   roughly ten one-second CPU deltas. The first sample establishes the baseline.
   No CPU work was moved based on the unmatched results.
+- Baseline addendum (2026-12-12, owner photo, native PS4): in play CPU 37% (5/100/2/6/5/20/27 %),
+  average 25%, RAM 2329/6144 MB, CPU 69 C / SoC 66 C. The game stayed smooth the whole time even
+  with one core at 100%: on Sony's OS the main thread owns a core and nothing else runs on it.
+  Goal set by the owner: make games run on UraxOS the way they run on the PS4's own OS.
