@@ -334,7 +334,7 @@ index 09fae0bd..39c96889 100644
                  rasterizer->MapMemory(entry->start, entry->Size());
              }
 diff --git a/src/core/libraries/gnmdriver/gnmdriver.cpp b/src/core/libraries/gnmdriver/gnmdriver.cpp
-index ee0dfe80..2d1988f6 100644
+index ee0dfe80..07ebad84 100644
 --- a/src/core/libraries/gnmdriver/gnmdriver.cpp
 +++ b/src/core/libraries/gnmdriver/gnmdriver.cpp
 @@ -21,10 +21,13 @@
@@ -351,7 +351,21 @@ index ee0dfe80..2d1988f6 100644
  
  extern Frontend::WindowSDL* g_window;
  std::unique_ptr<Vulkan::Presenter> presenter;
-@@ -2338,6 +2341,34 @@ static inline s32 PerformSubmit(u32 count, const u32* dcb_gpu_addrs[], u32* dcb_
+@@ -1484,8 +1487,11 @@ s32 PS4_SYSV_ABI sceGnmRequestFlipAndSubmitDoneForWorkload(u64 workload, u32* gp
+     }
+     liverpool->SubmitGfx(dcb_span, {});
+ 
+-    if (!liverpool->IsGpuIdle()) {
+-        submission_lock = true;
++    {
++        std::scoped_lock lock{m_wait_idle};
++        if (!liverpool->IsGpuIdle()) {
++            submission_lock = true;
++        }
+     }
+     liverpool->SubmitDone();
+     send_init_packet = true;
+@@ -2338,6 +2344,34 @@ static inline s32 PerformSubmit(u32 count, const u32* dcb_gpu_addrs[], u32* dcb_
          const auto* ccb = ccb_gpu_addrs ? ccb_gpu_addrs[cbpair] : nullptr;
          const auto ccb_size_in_bytes = ccb_sizes_in_bytes ? ccb_sizes_in_bytes[cbpair] : 0;
  
@@ -386,6 +400,20 @@ index ee0dfe80..2d1988f6 100644
          const auto dcb_size_dw = dcb_sizes_in_bytes[cbpair] >> 2;
          const auto ccb_size_dw = ccb_size_in_bytes >> 2;
  
+@@ -2487,8 +2521,11 @@ s32 PS4_SYSV_ABI sceGnmSubmitDone() {
+     LOG_DEBUG(Lib_GnmDriver, "called");
+     std::scoped_lock lk{m_submit_lock};
+     WaitGpuIdle();
+-    if (!liverpool->IsGpuIdle()) {
+-        submission_lock = true;
++    {
++        std::scoped_lock lock{m_wait_idle};
++        if (!liverpool->IsGpuIdle()) {
++            submission_lock = true;
++        }
+     }
+     liverpool->SubmitDone();
+     send_init_packet = true;
 diff --git a/src/core/native_gpu.cpp b/src/core/native_gpu.cpp
 new file mode 100644
 index 00000000..5567c9f8
@@ -1798,10 +1826,38 @@ index 00000000..540277b9
 +void MirrorUnmap(u64 vaddr, u64 size);
 +
 +} // namespace NativeGpu
+diff --git a/src/video_core/amdgpu/liverpool.cpp b/src/video_core/amdgpu/liverpool.cpp
+index 3dc74e0c..9fca7ee3 100644
+--- a/src/video_core/amdgpu/liverpool.cpp
++++ b/src/video_core/amdgpu/liverpool.cpp
+@@ -172,13 +172,12 @@ void Liverpool::Process(std::stop_token stoken) {
+             }
+         }
+ 
+-        if (submit_done) {
++        if (submit_done.exchange(false)) {
+             VideoCore::EndCapture();
+             if (rasterizer) {
+                 rasterizer->OnSubmit();
+                 rasterizer->Flush();
+             }
+-            submit_done = false;
+         }
+ 
+         Platform::IrqC::Instance()->Signal(Platform::InterruptId::GpuIdle);
 diff --git a/src/video_core/amdgpu/liverpool.h b/src/video_core/amdgpu/liverpool.h
-index d512ee58..75506fca 100644
+index d512ee58..23190a82 100644
 --- a/src/video_core/amdgpu/liverpool.h
 +++ b/src/video_core/amdgpu/liverpool.h
+@@ -79,7 +79,7 @@ public:
+         mapped_queues[GfxQueueId].ccb_buffer_offset = 0;
+         mapped_queues[GfxQueueId].dcb_buffer_offset = 0;
+         submit_done = true;
+-        submit_cv.notify_one();
++        submit_cv.notify_all();
+     }
+ 
+     void WaitGpuIdle() noexcept {
 @@ -99,6 +99,11 @@ public:
          rasterizer = rasterizer_;
      }
