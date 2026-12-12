@@ -939,14 +939,19 @@ def install_ps4(job: Path, src: Path, info: dict):
 NATIVE_GPU = HOME / '.local/state/urax-native-gpu'
 
 
-def native_gpu_on() -> bool:
-    return (NATIVE_GPU / 'shadps4').is_file() and (NATIVE_GPU / 'enabled').is_file()
+def native_gpu_on(tid: str) -> bool:
+    # Loading a Minecraft world on the native renderer can hang the PS4 display (bug #69).
+    return (
+        tid != 'CUSA00265'
+        and (NATIVE_GPU / 'shadps4').is_file()
+        and (NATIVE_GPU / 'enabled').is_file()
+    )
 
 
 def ps4_command(tid: str) -> list:
     """shadPS4 started straight into the game (no launcher window)."""
     eboot = PS4_APPS / tid / 'eboot.bin'
-    if not cpu_has_avx2() and native_gpu_on():
+    if not cpu_has_avx2() and native_gpu_on(tid):
         return [str(NATIVE_GPU / 'shadps4'), *SHADPS4_ARGS, str(eboot)]
     if not cpu_has_avx2():
         return [str(SHADPS4_JAGUAR), *SHADPS4_ARGS, str(eboot)]
@@ -1141,7 +1146,8 @@ def launch_ps4(tid: str):
                         'Close it first (Quick Menu > Close), then start this game.'], capture_output=True)
         raise SystemExit(1)
     command = ps4_command(tid)
-    if not cpu_has_avx2() and not jaguar_ready() and not native_gpu_on():  # first launch, or an older build on the device
+    native_gpu = command[0] == str(NATIVE_GPU / 'shadps4')
+    if command[0] == str(SHADPS4_JAGUAR) and not jaguar_ready():  # first launch or an older build
         try:
             get_shadps4_jaguar(RUN / f'launch-{tid}.json', tid)
             (RUN / f'launch-{tid}.json').unlink(missing_ok=True)
@@ -1159,7 +1165,7 @@ def launch_ps4(tid: str):
     shadps4_focus_defaults()
     shadps4_share_defaults()
     shadps4_session_hotkeys()
-    if command[0] == str(NATIVE_GPU / 'shadps4'):
+    if native_gpu:
         os.environ.update(URAX_NATIVE_GPU='1', URAX_NATIVE_GPU_RUN='1', URAX_NATIVE_GPU_BUDGET_MB='1536')
     os.chdir(PS4_APPS / tid)
     os.execvp(command[0], command)
