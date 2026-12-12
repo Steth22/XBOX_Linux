@@ -613,3 +613,19 @@ Reading (analysis, not verified against a primary source):
 2. The VRAM figure is constant in all three scenes: PS4 memory is unified, the counter likely
    reads a fixed reservation, so it is not useful for comparison.
 3. Temperatures are normal under load.
+
+### Per-thread Elytra comparison status
+
+- The native firmware overlay reported a sampled core at 93% in the race. The
+  overlay identifies the core, not the thread that ran on it.
+- A previously profiled Vulkan run in a Minecraft world (bug #10) saturated
+  GpuComm at about 100% of one Jaguar core. That earlier run was not the matched
+  Elytra scene; there is no sampled Game:Main/Present comparison for this race.
+- The console responded on the Sony Klog endpoint. The UraxOS diagnostic endpoint
+  timed out, so neither requested Elytra emulator trace was collected. Keep the
+  experimental native path disabled on this device pending a safe candidate;
+  the previous native world load caused AMDGPU ring timeouts and a display hang.
+- The UraxOS recorder now samples Game:Main, GpuComm, and shadPS4:Present in
+  parallel. Use `--pid PID --seconds 11` after entering the same race view for
+  roughly ten one-second CPU deltas. The first sample establishes the baseline.
+  No CPU work was moved based on the unmatched results.

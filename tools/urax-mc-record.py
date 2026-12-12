@@ -18,8 +18,13 @@ PROC = Path("/proc")
 SYS = Path("/sys")
 INSTALLER = "/usr/libexec/urax/svc/installer"
 TITLE = "CUSA00265"
+THREAD_METRICS = {
+    "Game:Main": "game_main_cpu_pct",
+    "GpuComm": "gpucomm_cpu_pct",
+    "shadPS4:Present": "present_cpu_pct",
+}
 COLUMNS = (
-    "elapsed_s", "pid", "process_cpu_pct", "gpucomm_cpu_pct", "process_rss_kib",
+    "elapsed_s", "pid", "process_cpu_pct", *THREAD_METRICS.values(), "process_rss_kib",
     "mem_available_kib", "swap_used_kib", "io_read_bytes", "io_write_bytes",
     "cpu_mhz_mean", "cpu_mhz_low", "cpu_temp_c", "gpu_busy_pct", "gpu_mhz",
     "gpu_temp_c", "gpu_vram_mib", "gpu_gtt_mib",
@@ -97,24 +102,29 @@ class Sampler:
             SYS / "class/drm/unavailable",
         )
         self.gpu_hwmon = sorted((self.gpu / "hwmon").glob("hwmon*"))
-        self.thread = None
+        self.threads = {}
         self.started = None
-        self.previous = (0, None, None)
+        self.previous = (0, None, {})
+
+    def thread_stats(self):
+        for name, stat in list(self.threads.items()):
+            if not stat.exists():
+                del self.threads[name]
+        if len(self.threads) < len(THREAD_METRICS):
+            for task in (self.process / "task").glob("[0-9]*"):
+                name = read(task / "comm")
+                if name in THREAD_METRICS:
+                    self.threads.setdefault(name, task / "stat")
+        return {name: process_stat(path) for name, path in self.threads.items()}
 
     def sample(self, elapsed):
         current = process_stat(self.process / "stat")
         if current is None or (self.started is not None and current[0] != self.started):
             return None
         self.started = current[0]
-        if self.thread is None or not self.thread.exists():
-            self.thread = next(
-                (task / "stat" for task in (self.process / "task").glob("[0-9]*")
-                 if read(task / "comm") == "GpuComm"),
-                None,
-            )
-        thread = process_stat(self.thread) if self.thread else None
-        last, last_process, last_thread = self.previous
-        self.previous = elapsed, current, thread
+        threads = self.thread_stats()
+        last, last_process, last_threads = self.previous
+        self.previous = elapsed, current, threads
         mem = fields(PROC / "meminfo")
         status = fields(self.process / "status")
         io = fields(self.process / "io")
@@ -123,7 +133,8 @@ class Sampler:
         return (
             round(elapsed, 3), self.process.name,
             cpu_usage(current, last_process, elapsed - last, self.ticks),
-            cpu_usage(thread, last_thread, elapsed - last, self.ticks),
+            *(cpu_usage(threads.get(name), last_threads.get(name), elapsed - last, self.ticks)
+              for name in THREAD_METRICS),
             field_number(status, "VmRSS"), field_number(mem, "MemAvailable"),
             swap_total - swap_free if swap_total is not None and swap_free is not None else None,
             field_number(io, "read_bytes"), field_number(io, "write_bytes"),
@@ -297,6 +308,15 @@ def frame_metrics(values):
     }
 
 
+def thread_summary(rows, column):
+    values = [float(row[column]) for row in rows if row.get(column)]
+    return {
+        "samples": len(values),
+        "mean": round(statistics.mean(values), 1) if values else None,
+        "peak": max(values, default=None),
+    }
+
+
 def summarize(output):
     with (output / "telemetry.csv").open(encoding="utf-8", newline="") as file:
         telemetry = list(csv.DictReader(file))
@@ -325,9 +345,12 @@ def summarize(output):
         "frames_by_minute": windows,
         "marked_10s_repeats": repeats,
         "gpucomm_cpu_pct_max": max(
-            (float(row["gpucomm_cpu_pct"]) for row in telemetry if row["gpucomm_cpu_pct"]),
+            (float(row["gpucomm_cpu_pct"]) for row in telemetry if row.get("gpucomm_cpu_pct")),
             default=None,
         ),
+        "threads_cpu_pct": {
+            name: thread_summary(telemetry, column) for name, column in THREAD_METRICS.items()
+        },
         "process_rss_kib_peak": max(
             (float(row["process_rss_kib"]) for row in telemetry if row["process_rss_kib"]),
             default=None,
