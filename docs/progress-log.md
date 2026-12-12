@@ -594,3 +594,22 @@ bundle, last release pack, pack tools).
   ignored it in previous tests. A compositor viewport implementation needs
   to scale the final output, map pointer coordinates, and preserve a 1:1 reset.
   The PS4 has no matching KWin development package installed.
+
+## Baseline: Minecraft PS4 Edition on the real PS4 OS (reference, not a bug)
+Recorded 2026-12-12 by the owner from Sony's own firmware (performance overlay over the game).
+Minecraft PlayStation 4 Edition = 4J Studios Legacy Console Edition, C++.
+
+| Scene | CPU avg | Per core (7 game cores) | Temp | RAM | VRAM |
+|---|---|---|---|---|---|
+| Main menu | 10% | 3 / 1 / 0 / 1 / 4 / 18 / 26 % | 66 / 63 | ~2.3 / 6 GB | 111 / 2560 MB |
+| Elytra race lobby | 48% | 12 / 60 / 29 / 39 / 34 / 21 / 31 % | 67 / 64 | ~2.3 / 6 GB | 111 / 2560 MB |
+| In the race | 56% (30% avg shown) | 14 / 93 / 8 / 10 / 9 / 21 / 29 % | 69 / 66 | ~2.3 / 6 GB | 111 / 2560 MB |
+
+Reading (analysis, not verified against a primary source):
+1. Natively the main game thread nearly fills one Jaguar core (93% in the race) while the others
+   are mostly idle. Any extra emulation work on that same thread under UraxOS (HLE calls, memory
+   tracking faults, label waits, shader/pipeline work done inline) slows the game below native.
+   Next measurement: per-thread CPU on UraxOS in the same race, compared with these numbers.
+2. The VRAM figure is constant in all three scenes: PS4 memory is unified, the counter likely
+   reads a fixed reservation, so it is not useful for comparison.
+3. Temperatures are normal under load.
