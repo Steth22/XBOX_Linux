@@ -549,3 +549,9 @@ bundle, last release pack, pack tools).
   final value. The public update manifest stayed on its existing release.
 - The PS4 exposes a maximum-scale control in Gamescope, which applies to
   clients inside its own session. Adjust Screen remains UI-only.
+
+- AMDGPU ring timeouts persisted after restarting Console Mode and after a
+  userspace-only restart (five timeouts over the final 20-second check at 09:11).
+  Remote management and the greeter service returned. The greeter had no signed-in
+  user, and graphical recovery could not be verified. The native opt-in remained
+  disabled, and all three installed audio files still matched the package hashes.
