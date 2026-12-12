@@ -200,10 +200,19 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
    Game:Main was blocked in the GNM submit wait with the submission lock set. The
    candidate synchronizes lock writes, consumes the pending idle request before
    flushing, and wakes all waiters on the shared condition variable. Hardware
-   verification is pending.
+   testing progressed through the save load, then failed on a graphics-ring fence.
+   Native GPU was disabled on the test PS4. Keep this open until the cause of the
+   GPU timeout is isolated.
 67. **Minecraft menus and UI stutter with native GPU enabled** (2026-12-12).
    The 60 flips/s measurement counts submitted flips. Presented-frame pacing is
    unverified. Reimporting the tiled VideoOut image every flip is a candidate cost.
+   The world-load GPU timeout blocks a useful in-world pacing comparison.
 68. **Quick Menu volume changes do not reliably reach the PS4 HDMI sink** (2026-12-12).
    The HDMI sink accepted and reported a direct 43% test, then returned to 50%.
    The candidate serializes slider requests and resolves the default sink at write time.
+   The HDMI service accepted 43% and 61% after the local update. The slider bridge
+   also passed a rapid-input test with a mocked service.
+
+69. **Native GPU world load times out an AMDGPU graphics fence** (2026-12-12).
+   The kernel soft-recovered the graphics and compute rings; the Vulkan presenter
+   lost its device and exited. The candidate remains available for diagnosis only.

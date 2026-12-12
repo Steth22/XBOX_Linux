@@ -531,3 +531,21 @@ bundle, last release pack, pack tools).
   serializes slider updates and applies volume and mute through the settings service.
 - Adjust Screen is currently applied by the UI. The existing HDMI overscan
   control changes modes and the PS4 bridge ignores the overscan value (#63).
+
+#### Physical PS4 verification
+
+- The emulator-only build reported 60 FPS (16.7 ms) in the menus. On entering the
+  offline test world, the native submit succeeded but its fence did not signal
+  within 2 seconds. AMDGPU recorded graphics/compute ring timeouts and soft
+  recovery. The Vulkan presenter then reported device loss and exited. This
+  blocks any claim of an in-world FPS or frame-pacing gain.
+- Disabled the native opt-in and restored the previous native binary on disk.
+  The game launcher now selects the normal emulator. Restored the previously
+  active save. Both owner saves retained their original file sizes.
+- Built and verified the three-file audio pack (settings, bridge, Quick Menu)
+  and applied it directly on the PS4 using the existing updater transaction.
+  The installed service set the routed HDMI sink to 43% and 61% and restored
+  the starting 50%. A bridge test confirmed rapid slider changes preserve the
+  final value. The public update manifest stayed on its existing release.
+- The PS4 exposes a maximum-scale control in Gamescope, which applies to
+  clients inside its own session. Adjust Screen remains UI-only.
