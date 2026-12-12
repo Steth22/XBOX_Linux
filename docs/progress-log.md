@@ -574,3 +574,23 @@ bundle, last release pack, pack tools).
   slider from the selected output. The installed slider displayed 50%; moving
   it right then left changed the HDMI sink to 55% and restored 50%. The
   DualShock 4 output remained at 30%. The public update was unchanged.
+
+### 2026-12-12: Minecraft fallback and follow-up native experiment
+
+- Local launcher commit 598211a routes CUSA00265 through the standard Jaguar
+  Vulkan build even when the experimental opt-in exists. The physical PS4
+  loaded the same offline world in the separate s1 save. The FPS overlay
+  displayed 30 FPS (33.6 ms) upon entry, then 13 FPS (74.2 ms) and 12 FPS
+  (80.3 ms) after movement. These are spot readings, not a benchmark or a
+  measured improvement. Restored save s2 and verified both owner save entries
+  matched their pre-test state and sizes.
+- Native source commit 87b7cbf5 routes submissions with constant command
+  buffers to Liverpool and removes repeated exact color-target invalidations
+  before the flip callback. The full workflow patch sequence applied cleanly
+  to the pinned source revision in an isolated Git index. This candidate was
+  not built or run, and the GPU timeout and frame pacing remain open.
+- The PS4 is using KWin 6.8.3. Its Zoom effect clamps the output magnification
+  to 1.0 or higher. KScreen exports HDMI overscan, but this PS4's display bridge
+  ignored it in previous tests. A compositor viewport implementation needs
+  to scale the final output, map pointer coordinates, and preserve a 1:1 reset.
+  The PS4 has no matching KWin development package installed.

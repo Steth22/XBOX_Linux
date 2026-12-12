@@ -334,13 +334,14 @@ index 09fae0bd..39c96889 100644
                  rasterizer->MapMemory(entry->start, entry->Size());
              }
 diff --git a/src/core/libraries/gnmdriver/gnmdriver.cpp b/src/core/libraries/gnmdriver/gnmdriver.cpp
-index ee0dfe80..07ebad84 100644
+index ee0dfe80..634b2858 100644
 --- a/src/core/libraries/gnmdriver/gnmdriver.cpp
 +++ b/src/core/libraries/gnmdriver/gnmdriver.cpp
-@@ -21,10 +21,13 @@
+@@ -21,10 +21,14 @@
  #include "core/libraries/kernel/process.h"
  #include "core/libraries/libs.h"
  #include "core/libraries/videoout/video_out.h"
++#include <algorithm>
 +#include <cstdlib>
 +#include "core/native_gpu.h"
  #include "core/platform.h"
@@ -351,7 +352,7 @@ index ee0dfe80..07ebad84 100644
  
  extern Frontend::WindowSDL* g_window;
  std::unique_ptr<Vulkan::Presenter> presenter;
-@@ -1484,8 +1487,11 @@ s32 PS4_SYSV_ABI sceGnmRequestFlipAndSubmitDoneForWorkload(u64 workload, u32* gp
+@@ -1484,8 +1488,11 @@ s32 PS4_SYSV_ABI sceGnmRequestFlipAndSubmitDoneForWorkload(u64 workload, u32* gp
      }
      liverpool->SubmitGfx(dcb_span, {});
  
@@ -365,7 +366,17 @@ index ee0dfe80..07ebad84 100644
      }
      liverpool->SubmitDone();
      send_init_packet = true;
-@@ -2338,6 +2344,34 @@ static inline s32 PerformSubmit(u32 count, const u32* dcb_gpu_addrs[], u32* dcb_
+@@ -2334,10 +2341,45 @@ static inline s32 PerformSubmit(u32 count, const u32* dcb_gpu_addrs[], u32* dcb_
+         send_init_packet = false;
+     }
+
++    // The native renderer only consumes drawing commands. Keep the entire submission in
++    // Liverpool when a constant command buffer is present so its ordering is preserved.
++    const bool has_ccb = ccb_gpu_addrs && ccb_sizes_in_bytes &&
++                         std::any_of(ccb_sizes_in_bytes, ccb_sizes_in_bytes + count,
++                                     [](u32 bytes) { return bytes != 0; });
++
+     for (auto cbpair = 0u; cbpair < count; ++cbpair) {
          const auto* ccb = ccb_gpu_addrs ? ccb_gpu_addrs[cbpair] : nullptr;
          const auto ccb_size_in_bytes = ccb_sizes_in_bytes ? ccb_sizes_in_bytes[cbpair] : 0;
  
@@ -393,14 +404,15 @@ index ee0dfe80..07ebad84 100644
 +            return true;
 +        }();
 +        (void)native_flip_hooked;
-+        if (NativeGpu::SubmitNative(dcb_gpu_addrs[cbpair], dcb_sizes_in_bytes[cbpair])) {
++        if (!has_ccb &&
++            NativeGpu::SubmitNative(dcb_gpu_addrs[cbpair], dcb_sizes_in_bytes[cbpair])) {
 +            continue;
 +        }
 +
          const auto dcb_size_dw = dcb_sizes_in_bytes[cbpair] >> 2;
          const auto ccb_size_dw = ccb_size_in_bytes >> 2;
  
-@@ -2487,8 +2521,11 @@ s32 PS4_SYSV_ABI sceGnmSubmitDone() {
+@@ -2487,8 +2529,11 @@ s32 PS4_SYSV_ABI sceGnmSubmitDone() {
      LOG_DEBUG(Lib_GnmDriver, "called");
      std::scoped_lock lk{m_submit_lock};
      WaitGpuIdle();
@@ -416,10 +428,10 @@ index ee0dfe80..07ebad84 100644
      send_init_packet = true;
 diff --git a/src/core/native_gpu.cpp b/src/core/native_gpu.cpp
 new file mode 100644
-index 00000000..5567c9f8
+index 00000000..27ee45ef
 --- /dev/null
 +++ b/src/core/native_gpu.cpp
-@@ -0,0 +1,1342 @@
+@@ -0,0 +1,1344 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// UraxOS: run PS4 GPU work on the PS4's own GPU (Liverpool) through amdgpu, on a real PS4.
 +// libdrm_amdgpu is loaded at run time: without it (any other PC) this file does nothing.
@@ -1576,6 +1588,8 @@ index 00000000..5567c9f8
 +            if (j.flip) {
 +                ++flips;
 +                if (on_flip) {
++                    std::sort(targets.begin(), targets.end());
++                    targets.erase(std::unique(targets.begin(), targets.end()), targets.end());
 +                    on_flip(std::move(targets));
 +                }
 +                targets.clear();
