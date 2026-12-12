@@ -447,7 +447,10 @@
     if (bt !== last.bt) U.setBt(bt);
     last = { vol, wifi, bt };
   }, 400);
-  U.volume(v => { if (typeof v === 'number' && v >= 0) { vol = v; last.vol = v; } });
+  window.uxSyncVolume = v => {
+    if (typeof v === 'number' && v >= 0) { vol = v; last.vol = v; }
+  };
+  U.volume(window.uxSyncVolume);
 
   // 7) Real Wi-Fi networks (NetworkManager).
   function loadNets(done, rescan) {
@@ -3014,7 +3017,12 @@ if (window.urax && window.urax.mode() === 'window' && typeof restEnter === 'func
 
   // ---- Sound state from the system --------------------------------------------------------
   let A = { outputs: [], inputs: [], muted: false };
-  const load = () => svc('audio-get').then(r => { if (r.ok) { A = r.result; if (qpo && isSound()) qsDraw(); } }).catch(() => {});
+  const load = () => svc('audio-get').then(r => {
+    if (!r.ok) return;
+    A = r.result;
+    if (mode !== 'vol') window.uxSyncVolume(A.outputs.find(output => output.default)?.vol);
+    if (qpo && isSound()) qsDraw();
+  }).catch(() => {});
   let mode = null;  // null | 'vol' | { kind: 'out' | 'in', i }
   const isSound = () => typeof QR !== 'undefined' && QR[pr] === soundRow;
   const curName = list => (list.find(x => x.default) || {}).n || 'None';
