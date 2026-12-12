@@ -51,6 +51,24 @@ To collect system counters from a process that is already running, add
 Keep the raw frame logs and hardware traces local. MangoHud includes hardware
 and software details in its logs.
 
+## Capture an existing PS4 Klog stream
+
+If the owner's PS4 already provides a GoldHEN Klog stream on the local network,
+run the read-only recorder from the computer:
+
+```sh
+python ps4-klog-record.py PS4_ADDRESS ps4-klog-run --seconds 900
+```
+
+The command saves the exact received bytes in `kernel.log`. The offsets and
+local receipt times are in `receipts.jsonl`; those times include network delay.
+The recorder sends no commands, stops at the requested duration or 32 MiB,
+and refuses to overwrite a previous run. Leave raw kernel logs local.
+
+Klog records only the messages the console emits. A Klog recording does not
+guarantee Minecraft thread scheduling, GPU submissions, or per-frame events.
+If those events are absent, use the authorized profiling path below.
+
 ## Collect the equivalent trace from PlayStation system software
 
 The comparison requires an authorized PS4 development environment that can run
