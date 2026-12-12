@@ -515,3 +515,19 @@ bundle, last release pack, pack tools).
   on screen with shadPS4's counter at "60 FPS (16.7 ms)": docs/img/native-gpu-60fps.jpg.
   Open: occasional VM read faults at page 0 from TC (a texture fetch with a null base; no hang),
   in-world gameplay not yet checked by the owner, sound/inputs untouched by this work.
+
+### 2026-12-12: Native GPU freeze, frame pacing, and HDMI volume
+
+- Attached to the frozen Minecraft process before closing it. Game:Main waited
+  on the GNM submission condition variable with the submission lock still set.
+  The Liverpool and native workers were sleeping. The candidate takes the wait
+  mutex when setting the lock, consumes pending submit completion before the
+  flush, and wakes the shared condition variable's waiters. Native source commit
+  `c218819b`, downstream patch commit `43279ca`, Actions run `48938735813`.
+- The native GPU's earlier 60 flips/s measured submission cadence. In-world
+  rendering and displayed frame pacing remain unverified.
+- On the physical PS4, PipeWire accepted a 43% write on the routed HDMI sink
+  and reported 43%; the original 50% level was restored. The Quick Menu candidate
+  serializes slider updates and applies volume and mute through the settings service.
+- Adjust Screen is currently applied by the UI. The existing HDMI overscan
+  control changes modes and the PS4 bridge ignores the overscan value (#63).

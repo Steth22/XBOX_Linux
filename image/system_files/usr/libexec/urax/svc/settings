@@ -162,6 +162,12 @@ def audio_default(i, kind=None):
 
 
 def audio_volume(i, pct):
+    if i == 'default':
+        level = max(0, min(100, int(pct)))
+        target = '@DEFAULT_AUDIO_SINK@'
+        if sh('wpctl', 'set-volume', target, f'{level}%')[0] != 0:
+            return {'ok': False, 'error': 'Could not set the output volume'}
+        return audio_mute(level == 0)
     target = '@DEFAULT_AUDIO_SOURCE@' if i == 'mic' else str(int(i))
     return ok() if sh('wpctl', 'set-volume', target, f'{max(0, min(150, int(pct)))}%')[0] == 0 else {'ok': False}
 

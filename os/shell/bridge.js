@@ -53,6 +53,24 @@
       call('svc', [id, name, JSON.stringify(req || {})]);
     });
   }
+  let pendingVolume = null;
+  let writingVolume = false;
+  async function setVolume(value, callback) {
+    pendingVolume = { value, callback };
+    if (writingVolume) return;
+    writingVolume = true;
+    try {
+      while (pendingVolume) {
+        const { value, callback } = pendingVolume;
+        pendingVolume = null;
+        const response = await svc('settings', { op: 'audio-volume', id: 'default', pct: value });
+        if (!pendingVolume) callback?.(response);
+      }
+    } finally {
+      writingVolume = false;
+    }
+  }
+
   // Non-blocking system calls (Wi-Fi, screenshot, volume): answered by reply(id, text).
   const waiting = new Map();
   let rseq = 0;
@@ -99,7 +117,7 @@
     // What apps print goes to ~/.local/state/uraxos/apps.log (trimmed at sign-in), so a game or
     // Steam that fails to start leaves a reason behind. The exit status is still the app's.
     launch: c => call('launch', [c + ' >>"$HOME/.local/state/uraxos/apps.log" 2>&1']),
-    setVolume: v => call('setVolume', [v]),
+    setVolume,
     volume: cb => ask('vol', '', '', t => cb && cb(parseInt(t, 10))),
     setWifi: b => call('setWifi', [!!b]),
     setBt: b => call('setBt', [!!b]),

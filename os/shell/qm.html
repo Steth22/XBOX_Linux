@@ -284,9 +284,12 @@
   }
   function side(dx) {
     if (mode === 'vol') {
-      if (A.muted) setMute(false);
       vol = Math.max(0, Math.min(100, vol + (dx > 0 ? 5 : -5)));
-      if (U()) U().setVolume(vol);
+      if (U()) U().setVolume(vol, r => {
+        if (!r.ok) { toast(r.error || 'Could not change the output volume'); return; }
+        A.muted = vol === 0;
+        updateSub();
+      });
       updateSub();
       return;
     }

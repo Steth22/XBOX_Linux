@@ -195,3 +195,15 @@ Status: OPEN, WORKING, FIXED (pack/commit), WONTFIX (reason).
   GPU VA 0 or skip it.
 - #65 Test runs started with systemd-run stay behind the console (protectConsole keeps desktop
   windows under the shell); start test games from the console tile to see them.
+
+66. **Minecraft freezes when entering a world with native GPU enabled** (2026-12-12).
+   Game:Main was blocked in the GNM submit wait with the submission lock set. The
+   candidate synchronizes lock writes, consumes the pending idle request before
+   flushing, and wakes all waiters on the shared condition variable. Hardware
+   verification is pending.
+67. **Minecraft menus and UI stutter with native GPU enabled** (2026-12-12).
+   The 60 flips/s measurement counts submitted flips. Presented-frame pacing is
+   unverified. Reimporting the tiled VideoOut image every flip is a candidate cost.
+68. **Quick Menu volume changes do not reliably reach the PS4 HDMI sink** (2026-12-12).
+   The HDMI sink accepted and reported a direct 43% test, then returned to 50%.
+   The candidate serializes slider requests and resolves the default sink at write time.
