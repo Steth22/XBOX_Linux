@@ -69,6 +69,19 @@ Klog records only the messages the console emits. A Klog recording does not
 guarantee Minecraft thread scheduling, GPU submissions, or per-frame events.
 If those events are absent, use the authorized profiling path below.
 
+### First Minecraft Klog capture
+
+A physical PS4 running PlayStation system software with GoldHEN emitted a real
+Klog stream during Minecraft CUSA00265 gameplay. The observed game startup was
+38.8 seconds after the recorder connected. The snapshot through 255.2 seconds
+contained 662 lines, including 19 save-service messages after startup. The owner
+reported smooth play on the Elytra map.
+
+There were no identified per-frame timing events, GPU command submissions, or
+scheduler switches in that gameplay segment. This stream verifies application
+startup and save-service activity. It does not establish an FPS number or show
+how Minecraft's render work was scheduled.
+
 ## Collect the equivalent trace from PlayStation system software
 
 The comparison requires an authorized PS4 development environment that can run
