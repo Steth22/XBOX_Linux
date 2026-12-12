@@ -82,6 +82,20 @@ scheduler switches in that gameplay segment. This stream verifies application
 startup and save-service activity. It does not establish an FPS number or show
 how Minecraft's render work was scheduled.
 
+### Dedicated Elytra race capture
+
+The live Klog connection was restarted before the race. The start signal was
+logged at about 54 seconds and the owner reported the race complete at about
+261 seconds. The finished recording contains 5,935 bytes across 66 lines.
+All bytes match the receipt index. The stream included save activity and one
+system memory snapshot at 68.72 seconds. Its printed RSS value was 752.8 and
+swap-out was 0.0; the message did not label units or attribute RSS to Minecraft.
+
+No frame timings, CPU utilization counters, GPU command submissions, scheduler
+events, or identified GPU faults were emitted in this capture. Klog exposed
+application and system diagnostics but did not provide a hardware performance
+timeline for the race.
+
 ## Collect the equivalent trace from PlayStation system software
 
 The comparison requires an authorized PS4 development environment that can run
